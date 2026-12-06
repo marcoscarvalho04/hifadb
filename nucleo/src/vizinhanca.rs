@@ -93,8 +93,17 @@ impl Vizinhanca {
     }
 
     /// Lê o fluxo até `maximo` entradas por partição, grava as ligações de volta, sincroniza e só então grava a
-    /// posição do leitor.
+    /// posição do leitor. Se gravar as ligações falha, o leitor volta à última posição confirmada, e o trecho é
+    /// entregue de novo na próxima chamada.
     pub fn processar_pendentes(&mut self, eco: &Ecossistema, maximo: usize) -> io::Result<u64> {
+        let resultado = self.processar(eco, maximo);
+        if resultado.is_err() {
+            self.leitor.desfazer();
+        }
+        resultado
+    }
+
+    fn processar(&mut self, eco: &Ecossistema, maximo: usize) -> io::Result<u64> {
         let mut novas: Vec<(String, Ligacao)> = Vec::new();
         let resultado = self.leitor.entregar(eco, maximo, |entrada: &Entrada| {
             for (papel, entidade) in entrada.ligacoes() {

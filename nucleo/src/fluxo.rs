@@ -41,6 +41,8 @@ pub struct Leitor {
     marcas: BTreeMap<(String, u32), Marca>,
     /// A posição em memória está à frente da gravada.
     pendente: bool,
+    /// A última posição gravada, para `desfazer` voltar a ela.
+    confirmadas: BTreeMap<(String, u32), Marca>,
 }
 
 fn nome_valido(nome: &str) -> bool {
@@ -81,6 +83,7 @@ impl Leitor {
         Ok(Leitor {
             nome: nome.into(),
             caminho,
+            confirmadas: marcas.clone(),
             marcas,
             pendente: false,
         })
@@ -100,6 +103,7 @@ impl Leitor {
                     .insert((particao.fonte.clone(), particao.indice), marca);
             }
             leitor.gravar()?;
+            leitor.confirmadas = leitor.marcas.clone();
         }
         Ok(leitor)
     }
@@ -146,9 +150,16 @@ impl Leitor {
     pub fn confirmar(&mut self) -> io::Result<()> {
         if self.pendente {
             self.gravar()?;
+            self.confirmadas = self.marcas.clone();
             self.pendente = false;
         }
         Ok(())
+    }
+
+    /// Volta à última posição gravada: o que foi entregue e não confirmado será entregue de novo.
+    pub fn desfazer(&mut self) {
+        self.marcas = self.confirmadas.clone();
+        self.pendente = false;
     }
 
     /// Por partição, até onde o leitor chegou: a marca de frescor (P20).

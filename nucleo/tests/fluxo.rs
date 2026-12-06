@@ -180,3 +180,20 @@ fn c12_nome_invalido_e_recusado() {
         assert!(Leitor::abrir(&mundo.eco, nome).is_err(), "{nome:?}");
     }
 }
+
+#[test]
+fn desfazer_volta_a_ultima_posicao_confirmada() {
+    let mut mundo = Mundo::novo(100_000);
+    for k in 1..=4 {
+        mundo.escrever(emissao(CARTAO, k));
+    }
+    let mut leitor = Leitor::abrir(&mundo.eco, "desfaz").unwrap();
+    leitor.entregar(&mundo.eco, 2, |_| Ok(())).unwrap();
+    leitor.confirmar().unwrap();
+    leitor.entregar(&mundo.eco, 2, |_| Ok(())).unwrap();
+    leitor.desfazer();
+    leitor.confirmar().unwrap();
+    assert_eq!(leitor.frescor()[&("banco".to_string(), 0)].posicao, 2);
+    let reaberto = &mut Leitor::abrir(&mundo.eco, "desfaz").unwrap();
+    assert_eq!(ids(&ler_tudo(&mundo, reaberto)), ids_do_banco(3, 4));
+}
