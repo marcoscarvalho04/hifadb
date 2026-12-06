@@ -77,3 +77,17 @@ troca atômica de arquivo (temporário `.tmp`, depois troca de nome). O nome só
 
 `posicao` é quantas entradas da partição o leitor já tratou: a próxima a entregar é a `posicao + 1`. `instante` é o da
 última tratada, ou `null` se nenhuma foi. Uma partição ausente da lista ainda não foi lida.
+
+## Vizinhança
+
+O sentido de volta das ligações (spec 12) fica em `<diretório do ecossistema>/vizinhanca/v<i>.jsonl`, uma ligação por
+linha, terminada em LF. A ligação vai para a parte `i` da **entidade citada**, pelo CRC-32 da chave de agrupamento
+módulo o número de partes, a mesma regra das partições: o sentido de volta mora com a entidade.
+
+```json
+{"entidade":"pessoa:Maria","acontecimento":"marketplace/p0/7","tipo":"pedido_criado","papel":"comprador","instante":1764979200000,"sensibilidade":"comum"}
+```
+
+Os arquivos são uma projeção do registro: podem ser apagados e refeitos lendo o fluxo desde o início. Uma linha
+repetida (mesma entidade, acontecimento e papel) vale uma vez só; uma linha final cortada por queda é ignorada. A
+posição do leitor `vizinhanca` só é gravada depois de as linhas do trecho estarem sincronizadas.

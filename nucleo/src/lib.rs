@@ -12,6 +12,7 @@ pub mod particao;
 pub mod regras;
 pub mod segmentos;
 pub mod valor;
+pub mod vizinhanca;
 
 pub use acontecimento::{Acontecimento, Decisao, Entrada, Recusa};
 pub use dominio::Dominio;
@@ -19,3 +20,4 @@ pub use ecossistema::{Ecossistema, Opcoes, Relogio, indice_da_particao};
 pub use fluxo::{Leitor, Marca};
 pub use particao::{Memoria, Particao};
 pub use valor::{TipoDeValor, Valor};
+pub use vizinhanca::{Filtro, Ligacao, Vizinhanca};

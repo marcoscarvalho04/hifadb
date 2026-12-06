@@ -39,6 +39,8 @@ pub struct Leitor {
     pub nome: String,
     caminho: PathBuf,
     marcas: BTreeMap<(String, u32), Marca>,
+    /// A posição em memória está à frente da gravada.
+    pendente: bool,
 }
 
 fn nome_valido(nome: &str) -> bool {
@@ -80,6 +82,7 @@ impl Leitor {
             nome: nome.into(),
             caminho,
             marcas,
+            pendente: false,
         })
     }
 
@@ -101,34 +104,51 @@ impl Leitor {
         Ok(leitor)
     }
 
-    /// Entrega, partição a partição e na ordem do registro, até `maximo` entradas pendentes de cada partição.
-    /// Devolve quantas foram tratadas. Se `tratar` falha, a posição fica na última tratada e o erro volta.
+    /// Entrega, partição a partição e na ordem do registro, até `maximo` entradas pendentes de cada partição, e
+    /// grava a posição. Devolve quantas foram tratadas. Se `tratar` falha, a posição fica na última tratada e o erro
+    /// volta.
     pub fn processar_pendentes(
+        &mut self,
+        eco: &Ecossistema,
+        maximo: usize,
+        tratar: impl FnMut(&Entrada) -> io::Result<()>,
+    ) -> io::Result<u64> {
+        let resultado = self.entregar(eco, maximo, tratar);
+        self.confirmar()?;
+        resultado
+    }
+
+    /// Como `processar_pendentes`, mas só avança a posição em memória: quem trata grava o que produziu e então chama
+    /// `confirmar`, para a posição nunca passar à frente do que foi gravado.
+    pub fn entregar(
         &mut self,
         eco: &Ecossistema,
         maximo: usize,
         mut tratar: impl FnMut(&Entrada) -> io::Result<()>,
     ) -> io::Result<u64> {
         let mut tratadas = 0;
-        let mut resultado = Ok(());
-        'particoes: for particao in eco.particoes() {
+        for particao in eco.particoes() {
             let chave = (particao.fonte.clone(), particao.indice);
             let marca = self.marcas.get(&chave).copied().unwrap_or_default();
             for entrada in particao.trecho(marca.posicao, maximo)? {
-                if let Err(e) = tratar(&entrada) {
-                    resultado = Err(e);
-                    break 'particoes;
-                }
+                tratar(&entrada)?;
                 let marca = self.marcas.entry(chave.clone()).or_default();
                 marca.posicao += 1;
                 marca.instante = Some(entrada.instante);
+                self.pendente = true;
                 tratadas += 1;
             }
         }
-        if tratadas > 0 {
+        Ok(tratadas)
+    }
+
+    /// Grava a posição alcançada, se ela mudou desde a última gravação.
+    pub fn confirmar(&mut self) -> io::Result<()> {
+        if self.pendente {
             self.gravar()?;
+            self.pendente = false;
         }
-        resultado.map(|()| tratadas)
+        Ok(())
     }
 
     /// Por partição, até onde o leitor chegou: a marca de frescor (P20).
