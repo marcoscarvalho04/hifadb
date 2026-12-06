@@ -334,8 +334,8 @@ máquina; a latência de rede entre regiões não está nos números.
 | Troca de decisor | — | 1,1 s sem escrita, com arrendamento de 1 s: o tempo é o do arrendamento |
 | Análise colunar | — | `agregar` sobre 100.000 linhas: 67 ms |
 | Leitura fria | — | 30 µs por entrada, contra 29 µs no morno, com o frio no mesmo disco |
-| Vazão com as partições em nós | Cresce com os nós | Três partições do banco, 64 chamadores, cada escrita mandada ao dono: 18.236/s num nó, 20.337/s em dois, 24.182/s em três, com os nós dividindo os núcleos e o disco desta máquina. Nos três containers, 5.900 a 8.600/s, com as portas publicadas pelo Docker Desktop no caminho |
-| Escrita levada a outro nó | Uma ida e volta a mais | 1,17 ms de mediana e 2,75 ms de p99, contra 0,59 ms e 1,98 ms mandada ao dono: 0,6 ms a mais, que é o custo de uma conexão HTTP nova a cada pedido levado |
+| Vazão com as partições em nós | Cresce com os nós | Três partições do banco, 64 chamadores, cada escrita mandada ao dono: 18.236/s num nó, 20.337/s em dois, 24.182/s em três, com os nós dividindo os núcleos e o disco desta máquina. Nos três containers, 8.588/s, com as portas publicadas pelo Docker Desktop no caminho (uma rodada anterior deu 5.860/s: o número dos containers varia entre rodadas) |
+| Escrita levada a outro nó | Uma ida e volta a mais | 1,17 ms de mediana e 2,75 ms de p99, contra 0,59 ms e 1,98 ms mandada ao dono: 0,6 ms a mais. A medição não separa as partes; a suspeita é a conexão HTTP nova aberta a cada pedido levado |
 
 O que os números pedem, em ordem:
 
@@ -351,7 +351,7 @@ O que os números pedem, em ordem:
    Nesta máquina os nós ainda dividem o disco, e a vazão de três nós fica em 1,3 vez a de um. Medir em máquinas
    separadas é o que falta para saber se ela cresce em linha reta.
 7. **Conexões mantidas entre nós:** cada pedido levado a outro nó abre uma conexão HTTP nova (`Connection: close`).
-   Manter uma conexão por nó tira a maior parte dos 0,6 ms que a escrita levada custa a mais.
+   Manter uma conexão por nó deve tirar boa parte dos 0,6 ms que a escrita levada custa a mais; medir antes e depois confirma.
 
 ---
 

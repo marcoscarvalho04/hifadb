@@ -59,3 +59,11 @@ A lista do que os números pedem também mudou. O item 6 foi riscado, com a obse
 
 - a vazão dos containers aparece como "5.900 a 8.600/s", mas o arquivo gravado só traz 8588/s;
 - atribuir os 0,6 ms à conexão HTTP nova é uma explicação, e a medição não a isola.
+
+## Execução como prova (ROTEIRO, decisão 5)
+
+O arquivo `docs/medicoes/2026-12-06-nos.md` saiu de `cargo run --release --example medicao_nos -p porta -- --containers`, rodado sem intervenção. O programa subiu e derrubou os containers sozinho.
+
+Sobre as ressalvas do C10:
+- a ARQUITETURA agora traz só o número do arquivo gravado (8.588/s). A rodada anterior (5.860/s) aparece como nota de variação;
+- a explicação dos 0,6 ms aparece como suspeita, e não como medida.
