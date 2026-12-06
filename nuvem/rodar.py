@@ -1,0 +1,110 @@
+"""Uma rodada na nuvem (spec 31): sobe os três nós e a testadora em VMs spot no GCP, espera os testes, grava o
+resultado e derruba tudo.
+
+    python nuvem/rodar.py [--sim] [--manter] [--projeto P] [--zona Z] [--maquina T]
+
+Usa o projeto do gcloud se --projeto não vier, e pergunta antes de criar qualquer coisa (--sim pula a pergunta).
+O destroy roda mesmo quando algo falha; --manter deixa tudo no ar. Precisa de gcloud autenticado, Terraform e Docker.
+"""
+
+from __future__ import annotations
+
+import datetime
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+AQUI = Path(__file__).resolve().parent
+RAIZ = AQUI.parent
+FIM = "=== novo-db: fim ==="
+PRAZO_DOS_TESTES = 30 * 60
+
+
+def argumento(nome: str, padrao: str | None = None) -> str | None:
+    return sys.argv[sys.argv.index(nome) + 1] if nome in sys.argv else padrao
+
+
+def rodar(*comando: str, capturar: bool = False, cwd: Path = RAIZ) -> str:
+    """Roda o comando (achando gcloud.cmd no Windows) e para se ele falhar."""
+    executavel = shutil.which(comando[0]) or comando[0]
+    print(f"$ {' '.join(comando)}", flush=True)
+    resultado = subprocess.run([executavel, *comando[1:]], cwd=cwd, check=True, text=True, encoding="utf-8",
+                               capture_output=capturar)
+    return resultado.stdout if capturar else ""
+
+
+def trecho(texto: str, inicio: str, fim_prefixo: str) -> tuple[str, str]:
+    """O que está entre a marca `inicio` e a linha que começa com `fim_prefixo`, e o resto dessa linha."""
+    depois = texto.split(inicio, 1)[1]
+    corpo, linha_final = depois.split(fim_prefixo, 1)
+    return corpo.strip("\n"), linha_final.split("===", 1)[0].strip()
+
+
+def main() -> int:
+    sys.stdout.reconfigure(encoding="utf-8")
+    projeto = argumento("--projeto") or rodar("gcloud", "config", "get-value", "project", capturar=True).strip()
+    zona = argumento("--zona", "us-central1-a")
+    regiao = zona.rsplit("-", 1)[0]
+    maquina = argumento("--maquina", "e2-standard-2")
+    etiqueta = rodar("git", "rev-parse", "--short", "HEAD", capturar=True).strip()
+    print(f"Projeto {projeto}, zona {zona}: 4 VMs spot {maquina}, uma VPC, um repositório de imagens.")
+    if "--sim" not in sys.argv and input("Criar? [s/N] ").strip().lower() != "s":
+        return 1
+
+    variaveis = ["-var", f"projeto={projeto}", "-var", f"regiao={regiao}", "-var", f"zona={zona}",
+                 "-var", f"tipo_de_maquina={maquina}", "-var", f"etiqueta={etiqueta}"]
+    rodar("terraform", "init", "-input=false", "-upgrade", cwd=AQUI)
+    codigo = 1
+    try:
+        rodar("terraform", "apply", "-input=false", "-auto-approve", *variaveis, cwd=AQUI)
+        repositorio = rodar("terraform", "output", "-raw", "repositorio", capturar=True, cwd=AQUI).strip()
+        registro = rodar("terraform", "output", "-raw", "registro", capturar=True, cwd=AQUI).strip()
+
+        # As VMs já estão de pé e tentam baixar as imagens até elas chegarem.
+        rodar("gcloud", "auth", "configure-docker", registro, "--quiet")
+        rodar("docker", "build", "-q", "-t", f"{repositorio}/porta:{etiqueta}", ".")
+        rodar("docker", "build", "-q", "--target", "testador", "-t", f"{repositorio}/testador:{etiqueta}", ".")
+        rodar("docker", "push", "-q", f"{repositorio}/porta:{etiqueta}")
+        rodar("docker", "push", "-q", f"{repositorio}/testador:{etiqueta}")
+
+        inicio = time.monotonic()
+        serial = ""
+        while FIM not in serial:
+            if time.monotonic() - inicio > PRAZO_DOS_TESTES:
+                print("a testadora não terminou no prazo")
+                return 1
+            time.sleep(20)
+            serial = rodar("gcloud", "compute", "instances", "get-serial-port-output", "testadora",
+                           f"--zone={zona}", f"--project={projeto}", capturar=True).replace("\r", "")
+            print(f"  esperando a testadora ({time.monotonic() - inicio:.0f} s)", flush=True)
+
+        cenario, saida_do_cenario = trecho(serial, "=== novo-db: cenario ===\n", "=== novo-db: cenario saiu com ")
+        medicao, saida_da_medicao = trecho(serial, "=== novo-db: medicao ===\n", "=== novo-db: medicao saiu com ")
+        print(cenario)
+        print(medicao)
+        hoje = datetime.date.today().isoformat()
+        destino = RAIZ / "docs" / "medicoes" / f"{hoje}-nuvem.md"
+        destino.write_text(
+            f"{medicao}\n\n## Conferências\n\n`cenario.py --so-rede` rodado na testadora, contra os nós pelos nomes "
+            f"internos (C6 a C8 da spec 27). Saiu com {saida_do_cenario}.\n\n```\n{cenario}\n```\n\n"
+            f"Gerado por `python nuvem/rodar.py` (spec 31), commit {etiqueta}, projeto com 4 VMs spot `{maquina}` "
+            f"em `{zona}`.\n",
+            encoding="utf-8", newline="\n")
+        print(f"gravado em {destino}")
+        codigo = 0 if saida_do_cenario == "0" and saida_da_medicao == "0" else 1
+    finally:
+        if "--manter" in sys.argv:
+            print("--manter: a infraestrutura continua no ar; derrube com terraform destroy em nuvem/")
+        else:
+            rodar("terraform", "destroy", "-input=false", "-auto-approve", *variaveis, cwd=AQUI)
+            restante = rodar("terraform", "state", "list", capturar=True, cwd=AQUI).strip()
+            print("estado vazio: nada ficou no ar" if not restante else f"AINDA NO ESTADO:\n{restante}")
+            if restante:
+                codigo = 1
+    return codigo
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -2,6 +2,7 @@
 //! mandada a um nó que não é o dono. Com `--containers`, mede também os três nós de `implantacao/docker-compose.yml`.
 //!
 //!     cargo run --release --example medicao_nos -p porta [-- --containers]
+//!     medicao_nos --contra a=no-a:7000,b=no-b:7000,c=no-c:7000 --mapa config/no-a.json [--rotulo T] [--saida -]
 
 #[path = "../tests/comum.rs"]
 mod comum;
@@ -171,15 +172,15 @@ fn compose(args: &[&str]) {
     assert!(status.success(), "docker compose {args:?} falhou");
 }
 
-/// O endereço publicado do dono de cada partição do banco, pelo mapa da configuração dos containers.
-fn donos_nos_containers() -> Vec<SocketAddr> {
-    let texto = fs::read_to_string(implantacao().join("config/no-a.json")).unwrap();
+/// O endereço do dono de cada partição do banco, pelo mapa de `configuracao` (um JSON de nó) e pelos endereços de
+/// cada nó.
+fn donos_pelo_mapa(configuracao: &Path, enderecos: &[(&str, SocketAddr)]) -> Vec<SocketAddr> {
+    let texto = fs::read_to_string(configuracao).unwrap();
     let configuracao: Value = serde_json::from_str(&texto).unwrap();
-    let portas = [("a", 7001), ("b", 7002), ("c", 7003)];
     (0..PARTICOES)
         .map(|i| {
             let particao = format!("banco/p{i}");
-            let (_, porta) = portas
+            let (_, endereco) = enderecos
                 .iter()
                 .find(|(no, _)| {
                     configuracao["nos"]["mapa"][no]["particoes"]
@@ -189,7 +190,7 @@ fn donos_nos_containers() -> Vec<SocketAddr> {
                         .any(|p| p == particao.as_str())
                 })
                 .unwrap();
-            SocketAddr::from(([127, 0, 0, 1], *porta))
+            *endereco
         })
         .collect()
 }
@@ -209,36 +210,123 @@ fn esperar_no_ar(endereco: SocketAddr) {
     }
 }
 
-struct Containers {
+/// O que se mede contra nós que já estão no ar.
+struct Externos {
     vazao: (usize, f64),
     dono: Vec<Duration>,
     levada: Vec<Duration>,
 }
 
-fn medir_containers() -> Containers {
-    compose(&["down", "-v", "--remove-orphans"]);
-    compose(&["up", "-d", "--build", "--quiet-pull"]);
-    let donos = donos_nos_containers();
-    for endereco in &donos {
+fn medir_contra(donos: &[SocketAddr]) -> Externos {
+    for endereco in donos {
         esperar_no_ar(*endereco);
     }
     let dono_de_p1 = donos[1];
     let outro = *donos.iter().find(|e| **e != dono_de_p1).unwrap();
-    eprintln!("containers: escrita isolada no dono");
+    eprintln!("escrita isolada no dono");
     let dono = isoladas(dono_de_p1);
-    eprintln!("containers: escrita isolada levada");
+    eprintln!("escrita isolada levada");
     let levada = isoladas(outro);
-    eprintln!("containers: vazão");
-    let vazao = vazao(&donos);
-    compose(&["down", "-v"]);
-    Containers {
+    eprintln!("vazão");
+    let vazao = vazao(donos);
+    Externos {
         vazao,
         dono,
         levada,
     }
 }
 
+fn medir_containers() -> Externos {
+    compose(&["down", "-v", "--remove-orphans"]);
+    compose(&["up", "-d", "--build", "--quiet-pull"]);
+    let publicados = [
+        ("a", SocketAddr::from(([127, 0, 0, 1], 7001))),
+        ("b", SocketAddr::from(([127, 0, 0, 1], 7002))),
+        ("c", SocketAddr::from(([127, 0, 0, 1], 7003))),
+    ];
+    let donos = donos_pelo_mapa(&implantacao().join("config/no-a.json"), &publicados);
+    let medido = medir_contra(&donos);
+    compose(&["down", "-v"]);
+    medido
+}
+
+/// A vazão e a tabela da escrita isolada, em markdown.
+fn escrever_externos(s: &mut String, e: &mut Externos) {
+    let (dono_m, dono_p) = resumo(&mut e.dono);
+    let (levada_m, levada_p) = resumo(&mut e.levada);
+    let (aceitas, por_segundo) = e.vazao;
+    writeln!(
+        s,
+        "Vazão: {CHAMADORES} chamadores, cada um com a própria conexão e {POR_CHAMADOR} escritas, cada escrita \
+         mandada ao nó dono da partição: {aceitas} escritas aceitas, **{por_segundo:.0} escritas/s**.\n"
+    )
+    .unwrap();
+    writeln!(
+        s,
+        "| Escrita isolada mandada a | Amostras | Mediana | p99 |\n|---|---|---|---|"
+    )
+    .unwrap();
+    writeln!(s, "| o nó dono | {AMOSTRAS} | {dono_m} | {dono_p} |").unwrap();
+    writeln!(
+        s,
+        "| outro nó, que leva ao dono | {AMOSTRAS} | {levada_m} | {levada_p} |\n"
+    )
+    .unwrap();
+}
+
+/// O valor depois de `--nome` na linha de comando.
+fn argumento(nome: &str) -> Option<String> {
+    let args: Vec<String> = std::env::args().collect();
+    args.iter()
+        .position(|a| a == nome)
+        .and_then(|i| args.get(i + 1).cloned())
+}
+
+/// `--contra a=END,b=END,c=END --mapa <config> [--rotulo <texto>] [--saida <arquivo>|-]`: mede contra nós que já
+/// estão no ar (spec 31). Os endereços podem ser nomes (`no-a:7000`).
+fn medir_nos_externos(contra: &str) {
+    use std::net::ToSocketAddrs;
+    let enderecos: Vec<(String, SocketAddr)> = contra
+        .split(',')
+        .map(|par| {
+            let (no, endereco) = par.split_once('=').expect("--contra a=END,b=END,c=END");
+            let alvo = endereco
+                .to_socket_addrs()
+                .unwrap_or_else(|e| panic!("{endereco}: {e}"))
+                .next()
+                .unwrap();
+            (no.to_string(), alvo)
+        })
+        .collect();
+    let referencias: Vec<(&str, SocketAddr)> =
+        enderecos.iter().map(|(n, e)| (n.as_str(), *e)).collect();
+    let mapa = argumento("--mapa").expect("--mapa <configuração de um nó>");
+    let donos = donos_pelo_mapa(Path::new(&mapa), &referencias);
+    let mut medido = medir_contra(&donos);
+    let rotulo = argumento("--rotulo").unwrap_or_else(|| "nós externos".into());
+    let mut s = String::new();
+    writeln!(s, "# Medição dos nós em máquinas separadas — {}\n", hoje()).unwrap();
+    writeln!(
+        s,
+        "Gerado por `medicao_nos --contra` (spec 31), rodado numa máquina da mesma rede dos nós: {rotulo}. Cada nó \
+         tem a sua máquina e o seu disco, com uma partição do banco por nó (`implantacao/config`).\n"
+    )
+    .unwrap();
+    escrever_externos(&mut s, &mut medido);
+    match argumento("--saida").as_deref() {
+        None | Some("-") => print!("{s}"),
+        Some(arquivo) => {
+            fs::write(arquivo, &s).unwrap();
+            print!("{s}");
+        }
+    }
+}
+
 fn main() {
+    if let Some(contra) = argumento("--contra") {
+        medir_nos_externos(&contra);
+        return;
+    }
     let containers = std::env::args().any(|a| a == "--containers");
     let mut saida = String::new();
     let s = &mut saida;
@@ -311,9 +399,6 @@ fn main() {
 
     if containers {
         let mut c = medir_containers();
-        let (dono_m, dono_p) = resumo(&mut c.dono);
-        let (levada_m, levada_p) = resumo(&mut c.levada);
-        let (aceitas, por_segundo) = c.vazao;
         writeln!(s, "## Nos containers\n").unwrap();
         writeln!(
             s,
@@ -322,22 +407,7 @@ fn main() {
              (7001 a 7003), como um cliente de fora.\n"
         )
         .unwrap();
-        writeln!(
-            s,
-            "Vazão: {CHAMADORES} chamadores, {aceitas} escritas aceitas, **{por_segundo:.0} escritas/s**.\n"
-        )
-        .unwrap();
-        writeln!(
-            s,
-            "| Escrita isolada mandada a | Amostras | Mediana | p99 |\n|---|---|---|---|"
-        )
-        .unwrap();
-        writeln!(s, "| o nó dono | {AMOSTRAS} | {dono_m} | {dono_p} |").unwrap();
-        writeln!(
-            s,
-            "| outro nó, que leva ao dono | {AMOSTRAS} | {levada_m} | {levada_p} |\n"
-        )
-        .unwrap();
+        escrever_externos(s, &mut c);
     }
 
     let destino = Path::new(env!("CARGO_MANIFEST_DIR"))

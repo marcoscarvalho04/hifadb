@@ -1,0 +1,43 @@
+#cloud-config
+# A testadora (spec 31): espera a imagem, roda o cenário e a medição contra os nós pelos nomes internos, e escreve
+# tudo na porta serial entre marcas, para o rodar.py ler sem SSH.
+write_files:
+  - path: /etc/novo-db/testar.sh
+    permissions: "0755"
+    content: |
+      #!/bin/bash
+      export HOME=/var/lib/novo-db/home
+      mkdir -p "$HOME"
+      docker-credential-gcr configure-docker --registries ${registro} || exit 1
+      # Sem a imagem ainda, a unidade tenta de novo.
+      docker pull -q ${imagem} || exit 1
+      {
+        echo "=== novo-db: cenario ==="
+        docker run --rm --network host ${imagem} python cenario.py --so-rede \
+          --nos a=http://no-a:7000,b=http://no-b:7000,c=http://no-c:7000
+        echo "=== novo-db: cenario saiu com $? ==="
+        echo "=== novo-db: medicao ==="
+        docker run --rm --network host ${imagem} medicao_nos \
+          --contra a=no-a:7000,b=no-b:7000,c=no-c:7000 --mapa config/no-a.json \
+          --rotulo "${rotulo}" 2>/dev/null
+        echo "=== novo-db: medicao saiu com $? ==="
+        echo "=== novo-db: fim ==="
+      } > /dev/ttyS0 2>&1
+      exit 0
+  - path: /etc/systemd/system/novo-db-testes.service
+    content: |
+      [Unit]
+      Description=testes do novo-db
+      Wants=network-online.target
+      After=network-online.target docker.service
+      Requires=docker.service
+
+      [Service]
+      Type=oneshot
+      ExecStart=/bin/bash /etc/novo-db/testar.sh
+      Restart=on-failure
+      RestartSec=10
+
+runcmd:
+  - systemctl daemon-reload
+  - systemctl start --no-block novo-db-testes.service

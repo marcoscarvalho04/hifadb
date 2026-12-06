@@ -1,0 +1,31 @@
+#cloud-config
+# Um nó da porta numa VM Container-Optimized OS (spec 31). A unidade tenta de novo até a imagem existir no registro.
+write_files:
+  - path: /etc/novo-db/no.json
+    encoding: b64
+    content: ${no}
+  - path: /etc/novo-db/dominio.json
+    encoding: b64
+    content: ${dominio}
+  - path: /etc/systemd/system/novo-db.service
+    content: |
+      [Unit]
+      Description=porta do novo-db
+      Wants=network-online.target
+      After=network-online.target docker.service
+      Requires=docker.service
+
+      [Service]
+      Environment=HOME=/var/lib/novo-db/home
+      ExecStartPre=/bin/mkdir -p /var/lib/novo-db/dados /var/lib/novo-db/home
+      ExecStartPre=/bin/chown 10001 /var/lib/novo-db/dados
+      ExecStartPre=/usr/bin/docker-credential-gcr configure-docker --registries ${registro}
+      ExecStartPre=-/usr/bin/docker rm -f porta
+      ExecStart=/usr/bin/docker run --rm --name porta --network host -v /var/lib/novo-db/dados:/dados -v /etc/novo-db:/config:ro ${imagem} /config/no.json
+      ExecStop=/usr/bin/docker stop porta
+      Restart=always
+      RestartSec=5
+
+runcmd:
+  - systemctl daemon-reload
+  - systemctl start novo-db.service
