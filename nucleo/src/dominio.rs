@@ -81,6 +81,26 @@ pub struct Relacao {
     pub cotas: Option<u32>,
     /// O valor é conteúdo pessoal: no grafo fica só a referência ao cofre (MODELO 11.1).
     pub pessoal: bool,
+    /// Em quais projeções físicas a relação aparece (MODELO 13).
+    pub perfil_de_uso: Option<String>,
+}
+
+/// Os perfis de uso do MODELO 13.
+pub const PERFIS_DE_USO: [&str; 4] = [
+    "quente_pontual",
+    "ligacao",
+    "historico_analitico",
+    "textual",
+];
+
+impl Relacao {
+    /// A relação tem projeção colunar.
+    pub fn colunar(&self) -> bool {
+        matches!(
+            self.perfil_de_uso.as_deref(),
+            Some("quente_pontual" | "historico_analitico")
+        )
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -286,6 +306,7 @@ struct RelacaoDeclarada {
     cotas: Option<u32>,
     #[serde(default)]
     pessoal: bool,
+    perfil_de_uso: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -529,6 +550,7 @@ impl Dominio {
                 invariantes: Vec::new(),
                 cotas: None,
                 pessoal: false,
+                perfil_de_uso: None,
             },
         );
         let situacao = Efeito {
@@ -608,6 +630,7 @@ impl Dominio {
                 invariantes: Vec::new(),
                 cotas: None,
                 pessoal: false,
+                perfil_de_uso: None,
             },
         );
         let mut testemunho = tipo_interno(
@@ -701,6 +724,14 @@ impl Dominio {
                 })
             })
             .collect::<Result<_, String>>()?;
+        if let Some(perfil) = &dado.perfil_de_uso
+            && !PERFIS_DE_USO.contains(&perfil.as_str())
+        {
+            return Err(format!(
+                "{}: perfil de uso desconhecido: {perfil}",
+                dado.nome
+            ));
+        }
         if let Some(n) = dado.cotas {
             // Cada cota >= 0 garante total >= 0; com outro limite ou outra comparação a soma não preserva nada.
             let somavel = tipo.e_quantia()
@@ -722,6 +753,7 @@ impl Dominio {
             invariantes,
             cotas: dado.cotas,
             pessoal: dado.pessoal,
+            perfil_de_uso: dado.perfil_de_uso,
         })
     }
 

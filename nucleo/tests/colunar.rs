@@ -1,0 +1,456 @@
+//! Spec 21-colunar, critérios C1 a C15.
+
+use std::cell::Cell;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use nucleo::{Acontecimento, Colunar, Dominio, Ecossistema, Opcoes, Valor};
+use serde_json::{Value, json};
+
+const DIA: i64 = 86_400_000;
+const ANA: &str = "cliente:ana";
+const BIA: &str = "cliente:bia";
+const TITULAR: &str = "cliente:t-91af";
+const TUDO: (i64, i64) = (i64::MIN, i64::MAX);
+
+fn relacao(nome: &str, tipo: Value, perfil: Option<&str>) -> Value {
+    let mut r = json!({"nome": nome, "significado": nome, "tipo": tipo, "dona": "loja"});
+    if let Some(p) = perfil {
+        r["perfil_de_uso"] = json!(p);
+    }
+    r
+}
+
+fn tipo(nome: &str, relacao: &str, sensibilidade: &str) -> Value {
+    json!({"nome": nome, "fonte": "loja", "papeis": ["cliente"], "ancora": "cliente",
+           "permissao": {"texto": "Teste.", "autores": ["sistema:loja"], "proposito": "registrar"},
+           "efeitos": [{"papel": "cliente", "relacao": relacao, "operacao": "=", "campo": "v"}],
+           "sensibilidade": sensibilidade})
+}
+
+fn dominio() -> Value {
+    let mut nome = relacao("nome", json!("texto"), None);
+    nome["pessoal"] = json!(true);
+    json!({
+        "relacoes": [
+            relacao("valor_da_compra", json!({"quantia": "BRL"}), Some("historico_analitico")),
+            relacao("gasto_medico", json!({"quantia": "BRL"}), Some("quente_pontual")),
+            relacao("apelido", json!("texto"), None),
+            relacao("endereco", json!("texto"), Some("ligacao")),
+            nome
+        ],
+        "tipos": [
+            tipo("compra", "valor_da_compra", "comum"),
+            tipo("consulta", "gasto_medico", "saude"),
+            tipo("apelidar", "apelido", "comum"),
+            tipo("mudar", "endereco", "comum")
+        ],
+        "propositos": {"analise": ["comum"], "medico": ["comum", "saude"]}
+    })
+}
+
+struct Limpeza(PathBuf);
+
+impl Drop for Limpeza {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+struct Mundo {
+    diretorio: PathBuf,
+    agora: Rc<Cell<i64>>,
+    eco: Ecossistema,
+    limpeza: Limpeza,
+}
+
+fn diretorio_novo() -> PathBuf {
+    static N: AtomicU32 = AtomicU32::new(0);
+    let d = std::env::temp_dir().join(format!(
+        "nucleo-spec21-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::SeqCst)
+    ));
+    let _ = fs::remove_dir_all(&d);
+    d
+}
+
+impl Mundo {
+    fn novo() -> Mundo {
+        let diretorio = diretorio_novo();
+        let agora = Rc::new(Cell::new(0));
+        let relogio = {
+            let agora = Rc::clone(&agora);
+            Box::new(move || {
+                agora.set(agora.get() + 1);
+                agora.get()
+            })
+        };
+        let dominio = Dominio::de_json(&dominio().to_string()).unwrap();
+        let particoes = BTreeMap::from([("loja".to_string(), 2), ("cofre".to_string(), 1)]);
+        let eco =
+            Ecossistema::abrir(&diretorio, dominio, particoes, relogio, Opcoes::default()).unwrap();
+        let limpeza = Limpeza(diretorio.clone());
+        Mundo {
+            diretorio,
+            agora,
+            eco,
+            limpeza,
+        }
+    }
+
+    fn escrever(&mut self, tipo: &str, cliente: &str, v: Value) {
+        let a: Acontecimento =
+            serde_json::from_value(json!({"tipo": tipo, "papeis": {"cliente": cliente},
+            "dados": {"v": v}, "autor": "sistema:loja", "proposito": "registrar"}))
+            .unwrap();
+        assert!(self.eco.escrever(&a).unwrap().aceita());
+    }
+
+    fn compra(&mut self, cliente: &str, reais: i64) {
+        self.escrever(
+            "compra",
+            cliente,
+            json!({"t": "quantia", "q": reais, "u": "BRL"}),
+        );
+    }
+
+    fn esquecer(&mut self, titular: &str) {
+        let a: Acontecimento = serde_json::from_value(json!({"tipo": "titular_esquecido",
+            "papeis": {"titular": titular},
+            "dados": {"finalidades": {"t": "texto", "v": "marketing"}, "base": {"t": "texto", "v": "pedido"}},
+            "autor": "sistema:cofre", "proposito": "esquecer"}))
+        .unwrap();
+        assert!(self.eco.escrever(&a).unwrap().aceita());
+    }
+
+    fn colunar(&self) -> Colunar {
+        Colunar::abrir(&self.eco).unwrap()
+    }
+
+    fn processar(&self, c: &mut Colunar) -> u64 {
+        c.processar_pendentes(&self.eco, usize::MAX).unwrap()
+    }
+}
+
+fn linhas(c: &Colunar, relacao: &str, proposito: &str) -> Vec<nucleo::Linha> {
+    c.linhas(relacao, proposito, TUDO.0, TUDO.1).unwrap()
+}
+
+fn bytes(pasta: &Path) -> u64 {
+    fs::read_dir(pasta)
+        .unwrap()
+        .map(|i| i.unwrap().metadata().unwrap().len())
+        .sum()
+}
+
+fn segmentos(colunar: &Path) -> Vec<PathBuf> {
+    let mut todos = Vec::new();
+    for relacao in fs::read_dir(colunar).unwrap() {
+        let relacao = relacao.unwrap().path();
+        if relacao.is_dir() {
+            todos.extend(fs::read_dir(relacao).unwrap().map(|i| i.unwrap().path()));
+        }
+    }
+    todos
+}
+
+#[test]
+fn c1_perfil_de_uso_desconhecido_falha_ao_carregar() {
+    for perfil in [
+        "quente_pontual",
+        "ligacao",
+        "historico_analitico",
+        "textual",
+    ] {
+        let mut d = dominio();
+        d["relacoes"][0]["perfil_de_uso"] = json!(perfil);
+        assert!(Dominio::de_json(&d.to_string()).is_ok(), "{perfil}");
+    }
+    let mut d = dominio();
+    d["relacoes"][0]["perfil_de_uso"] = json!("frio");
+    assert!(Dominio::de_json(&d.to_string()).is_err());
+}
+
+#[test]
+fn c2_linhas_trazem_cada_efeito() {
+    let mut m = Mundo::novo();
+    m.compra(ANA, 100);
+    m.compra(BIA, 300);
+    m.escrever(
+        "consulta",
+        ANA,
+        json!({"t": "quantia", "q": 50, "u": "BRL"}),
+    );
+    let mut c = m.colunar();
+    m.processar(&mut c);
+    let compras = linhas(&c, "valor_da_compra", "analise");
+    assert_eq!(compras.len(), 2);
+    let ana = compras.iter().find(|l| l.entidade == ANA).unwrap();
+    assert_eq!(ana.valor, Valor::quantia(100, "BRL"));
+    assert_eq!(ana.instante, 1);
+    assert!(ana.efeito.starts_with("loja/p") && ana.efeito.ends_with("#0"));
+    assert_eq!(linhas(&c, "gasto_medico", "medico").len(), 1);
+}
+
+#[test]
+fn c3_relacao_sem_perfil_colunar_nao_ganha_arquivo() {
+    let mut m = Mundo::novo();
+    m.escrever("apelidar", ANA, json!({"t": "texto", "v": "Aninha"}));
+    m.escrever("mudar", ANA, json!({"t": "texto", "v": "Rua A"}));
+    m.compra(ANA, 1);
+    let mut c = m.colunar();
+    m.processar(&mut c);
+    let colunar = m.diretorio.join("colunar");
+    assert!(colunar.join("valor_da_compra").exists());
+    assert!(!colunar.join("apelido").exists());
+    assert!(!colunar.join("endereco").exists());
+}
+
+#[test]
+fn c4_agregar_conta_e_totaliza_por_unidade() {
+    let mut m = Mundo::novo();
+    for v in [100, 300, 200] {
+        m.compra(ANA, v);
+    }
+    let mut c = m.colunar();
+    m.processar(&mut c);
+    let a = c
+        .agregar("valor_da_compra", "analise", TUDO.0, TUDO.1)
+        .unwrap();
+    assert_eq!(a.contagem, 3);
+    assert_eq!(
+        a.por_unidade["BRL"],
+        nucleo::Totais {
+            soma: 600,
+            minimo: 100,
+            maximo: 300
+        }
+    );
+}
+
+#[test]
+fn c5_analise_nao_toca_o_registro() {
+    let mut m = Mundo::novo();
+    for (i, cliente) in [ANA, BIA, ANA].into_iter().enumerate() {
+        m.compra(cliente, 10 * (i as i64 + 1));
+    }
+    let mut c = m.colunar();
+    m.processar(&mut c);
+    let antes = (
+        linhas(&c, "valor_da_compra", "analise"),
+        c.agregar("valor_da_compra", "analise", TUDO.0, TUDO.1)
+            .unwrap(),
+    );
+    let Mundo {
+        diretorio,
+        eco,
+        limpeza,
+        ..
+    } = m;
+    drop(eco);
+    fs::remove_dir_all(diretorio.join("loja")).unwrap();
+    fs::remove_dir_all(diretorio.join("cofre")).unwrap();
+    let depois = (
+        linhas(&c, "valor_da_compra", "analise"),
+        c.agregar("valor_da_compra", "analise", TUDO.0, TUDO.1)
+            .unwrap(),
+    );
+    assert_eq!(antes.0.len(), 3);
+    assert_eq!(depois, antes);
+    drop(limpeza);
+}
+
+#[test]
+fn c6_analise_de_um_dia_abre_um_arquivo() {
+    let mut m = Mundo::novo();
+    for dia in 0..3 {
+        m.agora.set(dia * DIA + 10);
+        m.compra(ANA, 1);
+    }
+    let mut c = m.colunar();
+    m.processar(&mut c);
+    let antes = c.arquivos_lidos();
+    let um_dia = c
+        .linhas("valor_da_compra", "analise", DIA, 2 * DIA)
+        .unwrap();
+    assert_eq!(um_dia.len(), 1);
+    assert_eq!(c.arquivos_lidos() - antes, 1);
+}
+
+#[test]
+fn c7_colunar_ocupa_no_maximo_um_terco_do_registro() {
+    let mut m = Mundo::novo();
+    for i in 0..10_000 {
+        m.compra(&format!("cliente:{}", i % 500), 1000 + i % 97);
+    }
+    let mut c = m.colunar();
+    m.processar(&mut c);
+    let registro: u64 = m
+        .eco
+        .particoes()
+        .flat_map(|p| p.trecho(0, usize::MAX).unwrap())
+        .filter(|e| e.tipo == "compra")
+        .map(|e| serde_json::to_vec(&e).unwrap().len() as u64 + 1)
+        .sum();
+    let colunar = bytes(&m.diretorio.join("colunar/valor_da_compra"));
+    assert!(
+        colunar * 3 <= registro,
+        "colunar {colunar} bytes, registro {registro} bytes"
+    );
+}
+
+#[test]
+fn c8_sensibilidade_nao_alcancada_fica_de_fora() {
+    let mut m = Mundo::novo();
+    m.escrever(
+        "consulta",
+        ANA,
+        json!({"t": "quantia", "q": 50, "u": "BRL"}),
+    );
+    let mut c = m.colunar();
+    m.processar(&mut c);
+    assert!(linhas(&c, "gasto_medico", "analise").is_empty());
+    assert_eq!(
+        c.agregar("gasto_medico", "analise", TUDO.0, TUDO.1)
+            .unwrap()
+            .contagem,
+        0
+    );
+    assert_eq!(linhas(&c, "gasto_medico", "medico").len(), 1);
+}
+
+#[test]
+fn c9_reprocessar_nao_duplica() {
+    let mut m = Mundo::novo();
+    m.compra(ANA, 1);
+    m.compra(BIA, 2);
+    let mut c = m.colunar();
+    m.processar(&mut c);
+    drop(c);
+    fs::remove_file(m.diretorio.join("leitores/colunar.json")).unwrap();
+    let mut c = m.colunar();
+    assert_eq!(m.processar(&mut c), 2);
+    assert_eq!(linhas(&c, "valor_da_compra", "analise").len(), 2);
+}
+
+#[test]
+fn c10_reconstruida_do_registro() {
+    let mut m = Mundo::novo();
+    for dia in 0..3 {
+        m.agora.set(dia * DIA);
+        m.compra(ANA, dia + 1);
+        m.compra(BIA, dia + 10);
+    }
+    let mut c = m.colunar();
+    m.processar(&mut c);
+    let antes = linhas(&c, "valor_da_compra", "analise");
+    drop(c);
+    fs::remove_dir_all(m.diretorio.join("colunar")).unwrap();
+    fs::remove_file(m.diretorio.join("leitores/colunar.json")).unwrap();
+    let mut c = m.colunar();
+    m.processar(&mut c);
+    assert_eq!(linhas(&c, "valor_da_compra", "analise"), antes);
+}
+
+#[test]
+fn c11_reabrir_continua_da_posicao() {
+    let mut m = Mundo::novo();
+    m.compra(ANA, 1);
+    m.compra(BIA, 2);
+    let mut c = m.colunar();
+    m.processar(&mut c);
+    drop(c);
+    m.compra(ANA, 3);
+    let mut c = m.colunar();
+    assert_eq!(c.atraso(&m.eco), 1);
+    assert_eq!(m.processar(&mut c), 1);
+    assert_eq!(linhas(&c, "valor_da_compra", "analise").len(), 3);
+}
+
+#[test]
+fn c12_escrever_nao_espera_a_projecao() {
+    let mut m = Mundo::novo();
+    let mut c = m.colunar();
+    for v in 1..=3 {
+        m.compra(ANA, v);
+    }
+    assert_eq!(c.atraso(&m.eco), 3);
+    assert!(linhas(&c, "valor_da_compra", "analise").is_empty());
+    m.processar(&mut c);
+    assert_eq!(c.atraso(&m.eco), 0);
+    assert_eq!(linhas(&c, "valor_da_compra", "analise").len(), 3);
+}
+
+#[test]
+fn c13_esquecido_some_dos_segmentos_e_vira_anonimo() {
+    let mut m = Mundo::novo();
+    m.compra(TITULAR, 100);
+    m.compra(ANA, 5);
+    let mut c = m.colunar();
+    m.processar(&mut c);
+    m.esquecer(TITULAR);
+    m.processar(&mut c);
+    for segmento in segmentos(&m.diretorio.join("colunar")) {
+        assert!(
+            !fs::read_to_string(&segmento).unwrap().contains(TITULAR),
+            "{}",
+            segmento.display()
+        );
+    }
+    let compras = linhas(&c, "valor_da_compra", "analise");
+    let anonima = compras
+        .iter()
+        .find(|l| l.valor == Valor::quantia(100, "BRL"))
+        .unwrap();
+    assert!(
+        anonima.entidade.starts_with("anonimo:"),
+        "{}",
+        anonima.entidade
+    );
+    assert!(compras.iter().any(|l| l.entidade == ANA));
+}
+
+#[test]
+fn c14_totais_permanecem_depois_do_esquecimento() {
+    let mut m = Mundo::novo();
+    m.compra(TITULAR, 100);
+    m.compra(ANA, 5);
+    let mut c = m.colunar();
+    m.processar(&mut c);
+    let antes = c
+        .agregar("valor_da_compra", "analise", TUDO.0, TUDO.1)
+        .unwrap();
+    m.esquecer(TITULAR);
+    m.processar(&mut c);
+    assert_eq!(
+        c.agregar("valor_da_compra", "analise", TUDO.0, TUDO.1)
+            .unwrap(),
+        antes
+    );
+}
+
+#[test]
+fn c15_efeito_de_esquecido_entra_anonimo() {
+    let mut m = Mundo::novo();
+    m.esquecer(TITULAR);
+    let mut c = m.colunar();
+    m.processar(&mut c);
+    m.compra(TITULAR, 7);
+    m.processar(&mut c);
+    drop(c);
+    // Reprocessar do zero, trecho a trecho, com o fato antes do esquecimento na ordem de entrega.
+    fs::remove_dir_all(m.diretorio.join("colunar/valor_da_compra")).unwrap();
+    fs::remove_file(m.diretorio.join("leitores/colunar.json")).unwrap();
+    let mut c = m.colunar();
+    while c.processar_pendentes(&m.eco, 1).unwrap() > 0 {}
+    let compras = linhas(&c, "valor_da_compra", "analise");
+    assert_eq!(compras.len(), 1);
+    assert!(compras[0].entidade.starts_with("anonimo:"));
+    for segmento in segmentos(&m.diretorio.join("colunar")) {
+        assert!(!fs::read_to_string(&segmento).unwrap().contains(TITULAR));
+    }
+}
