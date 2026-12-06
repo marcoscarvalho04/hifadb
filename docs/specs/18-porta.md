@@ -26,7 +26,7 @@ Sistemas e agentes falam com o ecossistema pela rede, em HTTP/1.1 com JSON. A po
 ## Contrato técnico
 - Só a biblioteca padrão para rede e threads: `std::net` e uma thread por conexão. Dependências do crate `porta`: `nucleo`, `serde` e `serde_json`.
 - Um único decisor: uma thread dona do `Ecossistema`, que recebe os pedidos por canal. A cada volta, ela junta todas as escritas que chegaram num só `escrever_lote` e responde cada chamador com a própria decisão, depois do sync. Quando não chega nada, ela processa os leitores (encaminhador, cartório se houver acordos, vizinhança, avisos) e os prazos.
-- Configuração em JSON: `{"endereco", "diretorio", "dominio": <caminho>, "particoes": {fonte: n}, "participantes": {<token>: {"nome", "propositos": [..]}}}`. O nome do inscrito é derivado do participante, trocando `:` por `-`.
+- Configuração em JSON: `{"endereco", "diretorio", "dominio": <caminho>, "particoes": {fonte: n}, "participantes": {<token>: {"nome", "propositos": [..]}}}`. O nome do inscrito é derivado do participante de forma injetiva: fora de `[a-z0-9]`, cada byte vira `_` e dois dígitos hexadecimais.
 - `GET /ler` e `GET /por-que` pedem `proposito` concedido ao participante, como a travessia.
 - Rotas: `POST /escrever`, `POST /lote`, `GET /ler`, `GET /por-que`, `POST /atravessar`, `POST /inscrever`, `GET /avisos`, `GET /saude`.
 

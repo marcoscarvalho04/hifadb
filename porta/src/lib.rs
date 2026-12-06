@@ -231,9 +231,18 @@ fn concedido(participante: &Participante, proposito: &str) -> Result<(), Saida> 
     }
 }
 
-/// O inscrito é o próprio participante: `agente:risco` vira `agente-risco`.
+/// O inscrito é o próprio participante. A conversão é injetiva: fora de `[a-z0-9]`, cada byte vira `_` e dois dígitos
+/// hexadecimais, então `agente:risco` (`agente_3arisco`) e `agente-risco` (`agente_2drisco`) não se confundem.
 fn nome_do_inscrito(participante: &Participante) -> String {
-    participante.nome.replace(':', "-")
+    let mut nome = String::new();
+    for b in participante.nome.bytes() {
+        if b.is_ascii_lowercase() || b.is_ascii_digit() {
+            nome.push(b as char);
+        } else {
+            nome.push_str(&format!("_{b:02x}"));
+        }
+    }
+    nome
 }
 
 fn decisao_json(decisao: &Decisao) -> Value {

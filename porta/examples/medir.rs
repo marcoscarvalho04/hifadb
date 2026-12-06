@@ -17,7 +17,12 @@ fn main() {
     let endereco = a.endereco();
     let sincronizacoes = |c: &mut Cliente| {
         let (_, saude) = c.pedir("GET", "/saude", Some("t-risco"), None);
-        saude["particoes"].as_array().unwrap().iter().find(|p| p["fonte"] == "banco").unwrap()["sincronizacoes"]
+        saude["particoes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["fonte"] == "banco")
+            .unwrap()["sincronizacoes"]
             .as_u64()
             .unwrap()
     };
@@ -39,7 +44,9 @@ fn main() {
     let aceitas: usize = chamadores.into_iter().map(|h| h.join().unwrap()).sum();
     let segundos = inicio.elapsed().as_secs_f64();
     let feitas = sincronizacoes(&mut a.cliente()) - antes;
-    println!("| chamadores | escritas aceitas | segundos | escritas/s | sincronizações | escritas por sync |");
+    println!(
+        "| chamadores | escritas aceitas | segundos | escritas/s | sincronizações | escritas por sync |"
+    );
     println!("|---|---|---|---|---|---|");
     println!(
         "| {CHAMADORES} | {aceitas} | {segundos:.2} | {:.0} | {feitas} | {:.1} |",

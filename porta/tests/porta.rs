@@ -319,3 +319,26 @@ fn c15_parar_e_reabrir_mantem_o_que_foi_aceito() {
         );
     }
 }
+
+#[test]
+fn c12_inscritos_de_nomes_parecidos_nao_se_confundem() {
+    let mut a = Ambiente::novo();
+    a.configuracao.participantes.insert(
+        "t-risco-hifen".into(),
+        porta::Participante {
+            nome: "agente-risco".into(),
+            propositos: ["atendimento".to_string()].into(),
+        },
+    );
+    a.reabrir();
+    let mut c = a.cliente();
+    let inscricao = json!({"relacao": "limite_disponivel", "proposito": "atendimento"});
+    let (_, um) = c.pedir("POST", "/inscrever", Some("t-risco"), Some(&inscricao));
+    let (_, outro) = c.pedir(
+        "POST",
+        "/inscrever",
+        Some("t-risco-hifen"),
+        Some(&inscricao),
+    );
+    assert_ne!(um["inscrito"], outro["inscrito"]);
+}
