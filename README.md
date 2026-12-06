@@ -17,6 +17,7 @@ dados carregam suas ligações; regras são locais e explicáveis; a escala vem 
 | `nucleo/` | Núcleo de partição em Rust |
 | `porta/`, `cofre/` | A porta HTTP (cada processo é um nó) e o cofre por titular |
 | `Dockerfile`, `implantacao/` | A imagem da porta, três nós em containers e a réplica do nó b |
+| `nuvem/` | Terraform e rodada de medição dos nós em VMs spot do GCP |
 
 ## Rodar
 
@@ -27,6 +28,7 @@ uv run python tests/gerar_registros.py   # regenera conformidade/registros/ a pa
 python implantacao/cenario.py # três nós em containers, conferidos de fora (precisa do Docker)
 python implantacao/troca.py   # o nó b com réplica em outro container, e a troca de decisor
 cargo run --release --example medicao_nos -p porta -- --containers   # vazão com 1, 2 e 3 nós, e nos containers
+python nuvem/rodar.py         # mede os três nós em VMs spot do GCP e derruba tudo (gcloud, Terraform, Docker)
 ```
 
 Para deixar os três nós no ar, use `python implantacao/cenario.py --manter` ou

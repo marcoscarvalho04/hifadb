@@ -317,7 +317,8 @@ Metas de ordem de grandeza. A coluna "medido" vem do Rust numa máquina só, com
 [docs/medicoes/2026-12-06.md](docs/medicoes/2026-12-06.md) para o núcleo, e
 [docs/medicoes/2026-12-06-final.md](docs/medicoes/2026-12-06-final.md) para a porta, a réplica e as peças do roteiro
 (spec 24). Os números dos nós (segunda etapa) estão em
-[docs/medicoes/2026-12-06-nos.md](docs/medicoes/2026-12-06-nos.md) (spec 30). Decisor, réplica e nós rodam na mesma
+[docs/medicoes/2026-12-06-nos.md](docs/medicoes/2026-12-06-nos.md) (spec 30). Os nós em máquinas separadas, em VMs spot do GCP, estão em
+[docs/medicoes/2026-12-06-nuvem.md](docs/medicoes/2026-12-06-nuvem.md) (spec 31). Decisor, réplica e nós rodam na mesma
 máquina; a latência de rede entre regiões não está nos números.
 
 | Operação | Meta | Medido |
@@ -336,6 +337,7 @@ máquina; a latência de rede entre regiões não está nos números.
 | Leitura fria | — | 30 µs por entrada, contra 29 µs no morno, com o frio no mesmo disco |
 | Vazão com as partições em nós | Cresce com os nós | Três partições do banco, 64 chamadores, cada escrita mandada ao dono: 18.236/s num nó, 20.337/s em dois, 24.182/s em três, com os nós dividindo os núcleos e o disco desta máquina. Nos três containers, 8.588/s, com as portas publicadas pelo Docker Desktop no caminho (uma rodada anterior deu 5.860/s: o número dos containers varia entre rodadas) |
 | Escrita levada a outro nó | Uma ida e volta a mais | 1,17 ms de mediana e 2,75 ms de p99, contra 0,59 ms e 1,98 ms mandada ao dono: 0,6 ms a mais. A medição não separa as partes; a suspeita é a conexão HTTP nova aberta a cada pedido levado |
+| Nós em máquinas separadas | — | Três VMs `e2-standard-2` no GCP, uma partição por nó, medidas de uma quarta VM na mesma VPC: 12.067 escritas/s com 64 chamadores; escrita isolada mandada ao dono, 1,86 ms de mediana e 2,60 ms de p99; levada por outro nó, 4,96 ms e 8,88 ms |
 
 O que os números pedem, em ordem:
 
@@ -350,8 +352,10 @@ O que os números pedem, em ordem:
 6. ~~**Partições em máquinas diferentes**~~: feito na segunda etapa (specs 25 a 30), com o mapa de partições por nó.
    Nesta máquina os nós ainda dividem o disco, e a vazão de três nós fica em 1,3 vez a de um. Medir em máquinas
    separadas é o que falta para saber se ela cresce em linha reta.
-7. **Conexões mantidas entre nós:** cada pedido levado a outro nó abre uma conexão HTTP nova (`Connection: close`).
-   Manter uma conexão por nó deve tirar boa parte dos 0,6 ms que a escrita levada custa a mais; medir antes e depois confirma.
+7. **Conexões mantidas entre nós:** cada pedido levado a outro nó abre uma conexão HTTP nova (`Connection: close`) e
+   resolve o nome do nó de novo. Entre VMs, a escrita levada custa 3,1 ms a mais que a mandada ao dono; nesta máquina,
+   0,6 ms. A suspeita é a conexão e a resolução a cada pedido. Manter uma conexão por nó e guardar o endereço
+   resolvido deve tirar boa parte disso; medir antes e depois confirma.
 
 ---
 
