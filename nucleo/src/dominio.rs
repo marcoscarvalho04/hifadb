@@ -126,6 +126,40 @@ pub struct Pedido {
     pub ao_aceitar: Option<String>,
 }
 
+/// Um modelo de acordo entre fontes (MODELO 12.4): os passos de cada parte e a compensação quando ele se desfaz.
+#[derive(Clone, Debug, Deserialize)]
+pub struct ModeloDeAcordo {
+    pub passos: Vec<PassoDeAcordo>,
+    #[serde(default)]
+    pub ao_desfazer: Vec<Compensacao>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct PassoDeAcordo {
+    pub nome: String,
+    /// O tipo de acontecimento que cumpre o passo.
+    pub tipo: String,
+    /// O papel cuja entidade é o objeto do passo (a reserva, o pedido).
+    pub objeto: String,
+    /// Tipos que, sobre o mesmo objeto, desfazem o passo.
+    #[serde(default)]
+    pub desfeito_por: Vec<String>,
+}
+
+/// O que o cartório pede a uma parte quando o acordo se desfaz. O dono decide pelas próprias regras.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Compensacao {
+    pub tipo: String,
+    /// Papel no acontecimento pedido -> `<passo>.<papel>` no acontecimento que cumpriu o passo.
+    pub papeis: BTreeMap<String, String>,
+    #[serde(default)]
+    pub dados: BTreeMap<String, Valor>,
+    pub proposito: String,
+}
+
+pub const FONTE_DO_CARTORIO: &str = "cartorio";
+pub const AUTOR_DO_CARTORIO: &str = "sistema:cartorio";
+
 /// O que uma fonte declara sobre si mesma.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Fonte {
@@ -141,6 +175,8 @@ pub struct Dominio {
     pub tipos: HashMap<String, TipoDeAcontecimento>,
     /// Propósito -> sensibilidades que ele alcança (MODELO 10.3).
     pub propositos: HashMap<String, HashSet<String>>,
+    /// Modelos de acordo entre fontes (spec 15).
+    pub acordos: BTreeMap<String, ModeloDeAcordo>,
 }
 
 // ---------- forma declarada ----------
@@ -155,6 +191,8 @@ struct DominioDeclarado {
     tipos: Vec<TipoDeclarado>,
     #[serde(default)]
     propositos: HashMap<String, HashSet<String>>,
+    #[serde(default)]
+    acordos: BTreeMap<String, ModeloDeAcordo>,
 }
 
 #[derive(Deserialize)]
@@ -224,6 +262,7 @@ impl Dominio {
         let mut dominio = Dominio {
             fontes: declarado.fontes,
             propositos: declarado.propositos,
+            acordos: declarado.acordos,
             ..Dominio::default()
         };
         for relacao in declarado.relacoes {
@@ -235,7 +274,93 @@ impl Dominio {
             dominio.tipos.insert(tipo.nome.clone(), tipo);
         }
         dominio.validar_pedidos()?;
+        dominio.validar_acordos()?;
+        if !dominio.acordos.is_empty() {
+            dominio.acrescentar_cartorio();
+        }
         Ok(dominio)
+    }
+
+    fn validar_acordos(&self) -> Result<(), String> {
+        for (nome, modelo) in &self.acordos {
+            for passo in &modelo.passos {
+                let Some(tipo) = self.tipos.get(&passo.tipo) else {
+                    return Err(format!(
+                        "acordo {nome}: passo {} de tipo desconhecido {}",
+                        passo.nome, passo.tipo
+                    ));
+                };
+                if !tipo.papeis.contains(&passo.objeto) {
+                    return Err(format!(
+                        "acordo {nome}: {} não tem o papel {}",
+                        tipo.nome, passo.objeto
+                    ));
+                }
+                if let Some(t) = passo
+                    .desfeito_por
+                    .iter()
+                    .find(|t| !self.tipos.contains_key(*t))
+                {
+                    return Err(format!("acordo {nome}: desfeito por tipo desconhecido {t}"));
+                }
+            }
+            for c in &modelo.ao_desfazer {
+                if !self.tipos.contains_key(&c.tipo) {
+                    return Err(format!(
+                        "acordo {nome}: compensação de tipo desconhecido {}",
+                        c.tipo
+                    ));
+                }
+                for origem in c.papeis.values() {
+                    let passo = origem.split('.').next().unwrap_or_default();
+                    if !modelo.passos.iter().any(|p| p.nome == passo) {
+                        return Err(format!(
+                            "acordo {nome}: compensação cita passo desconhecido {origem}"
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A situação de um acordo é estado da fonte do cartório, escrito por um tipo só dele.
+    fn acrescentar_cartorio(&mut self) {
+        self.relacoes.insert(
+            "situacao_do_acordo".into(),
+            Relacao {
+                nome: "situacao_do_acordo".into(),
+                significado: "Situação derivada de um acordo entre fontes".into(),
+                tipo: TipoDeValor::Texto,
+                dona: FONTE_DO_CARTORIO.into(),
+                invariantes: Vec::new(),
+            },
+        );
+        self.tipos.insert(
+            "testemunho".into(),
+            TipoDeAcontecimento {
+                nome: "testemunho".into(),
+                fonte: FONTE_DO_CARTORIO.into(),
+                papeis: vec!["acordo".into()],
+                ancora: "acordo".into(),
+                permissao: Permissao {
+                    texto: "Só o cartório testemunha acordos.".into(),
+                    autores: BTreeSet::from([AUTOR_DO_CARTORIO.to_string()]),
+                    proposito: "testemunhar".into(),
+                },
+                efeitos: vec![Efeito {
+                    papel: "acordo".into(),
+                    relacao: "situacao_do_acordo".into(),
+                    operacao: Operacao::Atribuir,
+                    campo: "situacao".into(),
+                }],
+                versao: 1,
+                prazo_campo: None,
+                ao_vencer: None,
+                sensibilidade: "comum".into(),
+                pedidos: Vec::new(),
+            },
+        );
     }
 
     /// Com o domínio inteiro carregado: o pedido cita tipos que existem e papéis que a origem tem; as respostas são
@@ -265,10 +390,10 @@ impl Dominio {
                 }
                 for resposta in pedido.ao_recusar.iter().chain(&pedido.ao_aceitar) {
                     match self.tipos.get(resposta) {
-                        Some(r) if r.fonte == tipo.fonte && tipo.papeis.contains(&r.ancora) => {}
+                        Some(r) if r.fonte == tipo.fonte && r.ancora == tipo.ancora => {}
                         Some(_) => {
                             return Err(format!(
-                                "{}: a resposta {resposta} precisa ser da fonte {} e ancorada num papel da origem",
+                                "{}: a resposta {resposta} precisa ser da fonte {} e ter a âncora da origem",
                                 tipo.nome, tipo.fonte
                             ));
                         }
