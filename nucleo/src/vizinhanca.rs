@@ -53,6 +53,22 @@ pub struct Vizinhanca {
     examinadas: Cell<u64>,
 }
 
+/// Uma queda no meio de uma linha a deixa sem LF; o que vier depois se colaria a ela. O resto incompleto sai: o
+/// leitor entrega de novo o que ele continha.
+fn cortar_linha_incompleta(caminho: &std::path::Path) -> io::Result<()> {
+    let conteudo = fs::read(caminho)?;
+    if conteudo.last().is_some_and(|b| *b != b'\n') {
+        let fim = conteudo
+            .iter()
+            .rposition(|b| *b == b'\n')
+            .map_or(0, |i| i + 1);
+        let arquivo = OpenOptions::new().write(true).open(caminho)?;
+        arquivo.set_len(fim as u64)?;
+        arquivo.sync_all()?;
+    }
+    Ok(())
+}
+
 impl Vizinhanca {
     /// Abre a vizinhança com `partes` arquivos, lendo as ligações já gravadas. Não processa o fluxo: isso é
     /// `processar_pendentes`.
@@ -71,6 +87,7 @@ impl Vizinhanca {
         for parte in 0..partes {
             let caminho = vizinhanca.diretorio.join(format!("v{parte}.jsonl"));
             if caminho.exists() {
+                cortar_linha_incompleta(&caminho)?;
                 for linha in BufReader::new(File::open(&caminho)?).lines() {
                     let linha = linha?;
                     if linha.trim().is_empty() {
@@ -118,8 +135,10 @@ impl Vizinhanca {
             }
             Ok(())
         });
+        // Grava tudo, sincroniza, e só então põe em memória: o que a memória mostra está no disco.
         let partes = self.arquivos.len() as u32;
-        let mut tocadas = HashSet::new();
+        let mut por_parte: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
+        let mut gravadas = Vec::new();
         for (entidade, ligacao) in novas {
             let chave = (
                 entidade.clone(),
@@ -134,14 +153,17 @@ impl Vizinhanca {
                 entidade: entidade.clone(),
                 ligacao: ligacao.clone(),
             };
-            let mut texto = serde_json::to_string(&linha).map_err(io::Error::other)?;
-            texto.push('\n');
-            self.arquivos[parte].write_all(texto.as_bytes())?;
-            tocadas.insert(parte);
-            self.indexar(entidade, ligacao);
+            let texto = por_parte.entry(parte).or_default();
+            serde_json::to_writer(&mut *texto, &linha).map_err(io::Error::other)?;
+            texto.push(b'\n');
+            gravadas.push((entidade, ligacao));
         }
-        for parte in tocadas {
-            self.arquivos[parte].sync_data()?;
+        for (parte, texto) in &por_parte {
+            self.arquivos[*parte].write_all(texto)?;
+            self.arquivos[*parte].sync_data()?;
+        }
+        for (entidade, ligacao) in gravadas {
+            self.indexar(entidade, ligacao);
         }
         self.leitor.confirmar()?;
         resultado

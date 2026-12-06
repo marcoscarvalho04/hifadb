@@ -88,6 +88,10 @@ pub fn atravessar(
     let mut atravessados = HashSet::new();
     let mut fronteira = vec![pedido.origem.clone()];
     for salto in 1..=orcamento.saltos {
+        if inicio.elapsed() >= orcamento.tempo {
+            resultado.interrompida = Some(Interrupcao::Tempo);
+            return Ok(resultado);
+        }
         let mut proxima = Vec::new();
         for entidade in &fronteira {
             for ligacao in vizinhanca.ligacoes_de(entidade, &filtro) {
@@ -104,8 +108,12 @@ pub fn atravessar(
                 let Some(entrada) = eco.entrada(&ligacao.acontecimento)? else {
                     continue;
                 };
+                // O detalhe acompanha a lista: o mesmo limite, e entra antes de qualquer interrupção.
                 if resultado.acontecimentos.len() < orcamento.acontecimentos {
                     resultado.acontecimentos.push(entrada.id.clone());
+                    if pedido.detalhe {
+                        resultado.detalhe.push(entrada.clone());
+                    }
                 } else {
                     resultado.acontecimentos_cortados = true;
                 }
@@ -119,9 +127,6 @@ pub fn atravessar(
                     }
                     resultado.entidades.insert(vizinha.clone(), salto);
                     proxima.push(vizinha);
-                }
-                if pedido.detalhe {
-                    resultado.detalhe.push(entrada);
                 }
             }
         }

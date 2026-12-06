@@ -224,3 +224,22 @@ fn c11_posicao_nunca_passa_das_ligacoes_gravadas() {
         );
     }
 }
+
+#[test]
+fn linha_cortada_por_queda_nao_contamina_a_seguinte() {
+    let mut mundo = Mundo::novo(100_000);
+    mundo.escrever(pedido(1, MARIA));
+    let mut v = Vizinhanca::abrir(&mundo.eco, 1).unwrap();
+    processar(&mundo, &mut v);
+    drop(v);
+    let arquivo = mundo.diretorio.join("vizinhanca/v0.jsonl");
+    let mut conteudo = fs::read(&arquivo).unwrap();
+    conteudo.extend_from_slice(b"{\"entidade\":\"pessoa:Maria\",\"acont");
+    fs::write(&arquivo, conteudo).unwrap();
+    mundo.escrever(pedido(2, MARIA));
+    let mut v = Vizinhanca::abrir(&mundo.eco, 1).unwrap();
+    processar(&mundo, &mut v);
+    drop(v);
+    let v = Vizinhanca::abrir(&mundo.eco, 1).unwrap();
+    assert_eq!(v.ligacoes_de(MARIA, &tudo()).len(), 2);
+}

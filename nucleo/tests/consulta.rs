@@ -190,3 +190,30 @@ fn c13_lista_de_acontecimentos_limitada() {
     assert_eq!(r.acontecimentos.len(), 1);
     assert!(r.acontecimentos_cortados);
 }
+
+#[test]
+fn tempo_zero_interrompe_mesmo_sem_ligacoes() {
+    let (mundo, v) = mundo();
+    let mut pedido = pedido_de("atendimento", 3);
+    pedido.origem = "pessoa:Ninguem".into();
+    pedido.orcamento.tempo = Duration::ZERO;
+    let r = atravessar(&mundo.eco, &v, &pedido).unwrap();
+    assert_eq!(r.interrompida, Some(Interrupcao::Tempo));
+}
+
+#[test]
+fn detalhe_segue_a_lista_de_acontecimentos() {
+    let (mundo, v) = mundo();
+    let mut pedido = pedido_de("atendimento", 2);
+    pedido.detalhe = true;
+    pedido.orcamento.acontecimentos = 1;
+    let r = atravessar(&mundo.eco, &v, &pedido).unwrap();
+    assert_eq!(r.detalhe.len(), 1);
+    pedido.orcamento.acontecimentos = 1_000;
+    pedido.orcamento.entidades = 3;
+    let r = atravessar(&mundo.eco, &v, &pedido).unwrap();
+    assert_eq!(
+        r.detalhe.iter().map(|e| e.id.clone()).collect::<Vec<_>>(),
+        r.acontecimentos
+    );
+}
