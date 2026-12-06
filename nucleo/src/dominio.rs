@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::valor::{TipoDeValor, Valor};
@@ -161,6 +161,37 @@ pub struct Compensacao {
 
 pub const FONTE_DO_CARTORIO: &str = "cartorio";
 pub const AUTOR_DAS_COTAS: &str = "sistema:cotas";
+pub const FONTE_DA_INFERENCIA: &str = "inferencia";
+pub const AUTOR_DA_INFERENCIA: &str = "agente:inferencia";
+
+/// O que a inferência barata compara (MODELO 8; MANIFESTO P21, P22).
+#[derive(Clone, Debug, Deserialize)]
+pub struct DeclaracaoDeInferencia {
+    pub chaves: Vec<ChaveDeIdentidade>,
+    /// Quem pode promover um entendimento a estado, e compensar a promoção.
+    #[serde(default)]
+    pub autoridades: Vec<String>,
+    /// Certeza, em milésimos, a partir da qual o próprio agente promove.
+    pub promover_a_partir_de: Option<i64>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct ChaveDeIdentidade {
+    pub nome: String,
+    pub degrau: Degrau,
+    /// Em milésimos.
+    pub certeza: i64,
+    /// Cada componente é uma lista de relações equivalentes (uma por fonte, em geral).
+    pub componentes: Vec<Vec<String>>,
+}
+
+/// Os degraus baratos da escada de custos, do mais barato ao mais caro (P21).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Degrau {
+    Identificador,
+    Estrutura,
+}
 pub const PROPOSITO_DAS_COTAS: &str = "repassar_cota";
 
 /// `repasse_de_<relacao>` e `recebimento_de_<relacao>`.
@@ -216,6 +247,8 @@ pub struct Dominio {
     pub propositos: HashMap<String, HashSet<String>>,
     /// Modelos de acordo entre fontes (spec 15).
     pub acordos: BTreeMap<String, ModeloDeAcordo>,
+    /// Chaves de identidade e autoridades da inferência barata (spec 19).
+    pub inferencia: Option<DeclaracaoDeInferencia>,
 }
 
 // ---------- forma declarada ----------
@@ -232,6 +265,7 @@ struct DominioDeclarado {
     propositos: HashMap<String, HashSet<String>>,
     #[serde(default)]
     acordos: BTreeMap<String, ModeloDeAcordo>,
+    inferencia: Option<DeclaracaoDeInferencia>,
 }
 
 #[derive(Deserialize)]
@@ -303,6 +337,7 @@ impl Dominio {
             fontes: declarado.fontes,
             propositos: declarado.propositos,
             acordos: declarado.acordos,
+            inferencia: declarado.inferencia,
             ..Dominio::default()
         };
         for relacao in declarado.relacoes {
@@ -314,6 +349,7 @@ impl Dominio {
             dominio.tipos.insert(tipo.nome.clone(), tipo);
         }
         dominio.acrescentar_repasses()?;
+        dominio.acrescentar_inferencia()?;
         dominio.validar_pedidos()?;
         dominio.validar_acordos()?;
         if !dominio.acordos.is_empty() {
@@ -417,6 +453,114 @@ impl Dominio {
             entrada.efeitos = vec![efeito("para", Operacao::Somar)];
             self.tipos.insert(repasse, saida);
             self.tipos.insert(recebimento, entrada);
+        }
+        Ok(())
+    }
+
+    /// O entendimento é entidade da fonte `inferencia`; sua situação é estado dela, e nunca das entidades comparadas.
+    fn acrescentar_inferencia(&mut self) -> Result<(), String> {
+        let Some(declaracao) = self.inferencia.clone() else {
+            return Ok(());
+        };
+        for chave in &declaracao.chaves {
+            if chave.componentes.is_empty() || chave.componentes.iter().any(Vec::is_empty) {
+                return Err(format!(
+                    "chave de identidade {}: componentes vazios",
+                    chave.nome
+                ));
+            }
+            if !(0..=1000).contains(&chave.certeza) {
+                return Err(format!(
+                    "chave de identidade {}: certeza fora de 0..=1000",
+                    chave.nome
+                ));
+            }
+            if let Some(r) = chave
+                .componentes
+                .iter()
+                .flatten()
+                .find(|r| !self.relacoes.contains_key(*r))
+            {
+                return Err(format!(
+                    "chave de identidade {}: relação desconhecida {r}",
+                    chave.nome
+                ));
+            }
+        }
+        self.relacoes.insert(
+            "situacao_do_entendimento".into(),
+            Relacao {
+                nome: "situacao_do_entendimento".into(),
+                significado:
+                    "Situação de um entendimento: vigente, a reavaliar, promovido ou desfeito"
+                        .into(),
+                tipo: TipoDeValor::Texto,
+                dona: FONTE_DA_INFERENCIA.into(),
+                invariantes: Vec::new(),
+                cotas: None,
+            },
+        );
+        let situacao = Efeito {
+            papel: "entendimento".into(),
+            relacao: "situacao_do_entendimento".into(),
+            operacao: Operacao::Atribuir,
+            campo: "situacao".into(),
+        };
+        let agente = [AUTOR_DA_INFERENCIA.to_string()];
+        // Um entendimento herda a sensibilidade da evidência (MODELO 10.3): uma variante por sensibilidade.
+        let mut sensibilidades: BTreeSet<String> = self
+            .tipos
+            .values()
+            .map(|t| t.sensibilidade.clone())
+            .collect();
+        sensibilidades.insert("comum".into());
+        for s in sensibilidades {
+            let nome = if s == "comum" {
+                "entendimento".to_string()
+            } else {
+                format!("entendimento_{s}")
+            };
+            let mut tipo = tipo_interno(
+                &nome,
+                FONTE_DA_INFERENCIA,
+                &["entendimento", "a", "b"],
+                &agente,
+                "inferir",
+            );
+            tipo.efeitos = vec![situacao.clone()];
+            tipo.sensibilidade = s;
+            self.tipos.insert(nome, tipo);
+        }
+        let mut reavaliacao = tipo_interno(
+            "reavaliacao",
+            FONTE_DA_INFERENCIA,
+            &["entendimento"],
+            &agente,
+            "reavaliar",
+        );
+        reavaliacao.efeitos = vec![situacao.clone()];
+        let mut promotores = declaracao.autoridades.clone();
+        if declaracao.promover_a_partir_de.is_some() {
+            promotores.push(AUTOR_DA_INFERENCIA.into());
+        }
+        let mut promocao = tipo_interno(
+            "promocao",
+            FONTE_DA_INFERENCIA,
+            &["entendimento"],
+            &promotores,
+            "promover",
+        );
+        promocao.efeitos = vec![situacao.clone()];
+        let mut compensacao = tipo_interno(
+            "compensacao_de_promocao",
+            FONTE_DA_INFERENCIA,
+            &["entendimento"],
+            &declaracao.autoridades,
+            "compensar_promocao",
+        );
+        compensacao.efeitos = vec![situacao];
+        for tipo in [reavaliacao, promocao, compensacao] {
+            self.tipos.insert(tipo.nome.clone(), tipo);
         }
         Ok(())
     }
