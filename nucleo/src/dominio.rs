@@ -108,8 +108,17 @@ pub struct TipoDeAcontecimento {
     pub sensibilidade: String,
 }
 
+/// O que uma fonte declara sobre si mesma.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Fonte {
+    /// Por quanto tempo (ms) uma chave de idempotência continua valendo, contado a partir do último instante do
+    /// registro da partição. Sem declaração, não expira.
+    pub janela_de_idempotencia: Option<i64>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Dominio {
+    pub fontes: HashMap<String, Fonte>,
     pub relacoes: HashMap<String, Relacao>,
     pub tipos: HashMap<String, TipoDeAcontecimento>,
 }
@@ -118,6 +127,8 @@ pub struct Dominio {
 
 #[derive(Deserialize)]
 struct DominioDeclarado {
+    #[serde(default)]
+    fontes: HashMap<String, Fonte>,
     #[serde(default)]
     relacoes: Vec<RelacaoDeclarada>,
     #[serde(default)]
@@ -186,7 +197,10 @@ impl Dominio {
 
     pub fn de_json(texto: &str) -> Result<Dominio, String> {
         let declarado: DominioDeclarado = serde_json::from_str(texto).map_err(|e| e.to_string())?;
-        let mut dominio = Dominio::default();
+        let mut dominio = Dominio {
+            fontes: declarado.fontes,
+            ..Dominio::default()
+        };
         for relacao in declarado.relacoes {
             let relacao = Self::relacao(relacao)?;
             dominio.relacoes.insert(relacao.nome.clone(), relacao);

@@ -11,6 +11,21 @@ use crate::valor::Valor;
 
 pub type Relogio = Box<dyn FnMut() -> i64>;
 
+/// Parâmetros físicos do ecossistema, que não mudam o comportamento observável.
+#[derive(Clone, Copy, Debug)]
+pub struct Opcoes {
+    /// Entradas por segmento do registro, antes de ele ser fechado (ARQUITETURA 4.2).
+    pub limite_de_segmento: usize,
+}
+
+impl Default for Opcoes {
+    fn default() -> Self {
+        Opcoes {
+            limite_de_segmento: 100_000,
+        }
+    }
+}
+
 /// `reserva:R1@cartao:4411` fica junto de `cartao:4411` (ARQUITETURA 3.5, âncora e agrupamento).
 pub fn chave_de_agrupamento(entidade: &str) -> &str {
     entidade.rsplit('@').next().unwrap_or(entidade)
@@ -37,15 +52,21 @@ impl Ecossistema {
         dominio: Dominio,
         particoes_por_fonte: BTreeMap<String, u32>,
         relogio: Relogio,
+        opcoes: Opcoes,
     ) -> io::Result<Self> {
         let mut particoes = BTreeMap::new();
         for (fonte, &total) in &particoes_por_fonte {
             for indice in 0..total {
-                let caminho = diretorio.join(fonte).join(format!("p{indice}.jsonl"));
-                particoes.insert(
-                    (fonte.clone(), indice),
-                    Particao::abrir(&dominio, fonte, indice, total, caminho)?,
-                );
+                let base = diretorio.join(fonte).join(format!("p{indice}"));
+                let particao = Particao::abrir(
+                    &dominio,
+                    fonte,
+                    indice,
+                    total,
+                    base,
+                    opcoes.limite_de_segmento,
+                )?;
+                particoes.insert((fonte.clone(), indice), particao);
             }
         }
         Ok(Ecossistema {
@@ -106,8 +127,17 @@ impl Ecossistema {
         Ok(decisoes)
     }
 
-    pub fn registro_de(&self, fonte: &str, entidade: &str) -> &[Entrada] {
-        self.particao_de(fonte, entidade).registro()
+    /// Grava a fotografia de todas as partições.
+    pub fn fotografar(&mut self) -> io::Result<()> {
+        self.particoes
+            .values_mut()
+            .try_for_each(Particao::fotografar)
+    }
+
+    /// O acontecimento que produziu o valor vigente de (entidade, relação).
+    pub fn por_que(&self, entidade: &str, relacao: &str) -> io::Result<Option<Entrada>> {
+        let dona = &self.dominio.relacoes[relacao].dona;
+        self.particao_de(dona, entidade).por_que(entidade, relacao)
     }
 
     /// Lê na partição da entidade dentro da fonte dona da relação.
@@ -116,7 +146,12 @@ impl Ecossistema {
         self.particao_de(dona, entidade).ler(entidade, relacao)
     }
 
-    pub fn ler_em(&self, entidade: &str, relacao: &str, instante: i64) -> Option<Valor> {
+    pub fn ler_em(
+        &self,
+        entidade: &str,
+        relacao: &str,
+        instante: i64,
+    ) -> io::Result<Option<Valor>> {
         let dona = &self.dominio.relacoes[relacao].dona;
         self.particao_de(dona, entidade)
             .ler_em(entidade, relacao, instante)

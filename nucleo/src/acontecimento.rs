@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 use crate::valor::Valor;
 
 /// O que um participante pede para registrar. A partição completa id, fonte e instante.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Acontecimento {
     pub tipo: String,
     pub papeis: BTreeMap<String, String>,

@@ -6,12 +6,14 @@
 pub mod acontecimento;
 pub mod dominio;
 pub mod ecossistema;
+pub mod fotografia;
 pub mod particao;
 pub mod regras;
+pub mod segmentos;
 pub mod valor;
 
 pub use acontecimento::{Acontecimento, Decisao, Entrada, Recusa};
 pub use dominio::Dominio;
-pub use ecossistema::{Ecossistema, Relogio, indice_da_particao};
-pub use particao::Particao;
+pub use ecossistema::{Ecossistema, Opcoes, Relogio, indice_da_particao};
+pub use particao::{Memoria, Particao};
 pub use valor::{TipoDeValor, Valor};

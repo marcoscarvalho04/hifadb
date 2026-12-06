@@ -25,6 +25,9 @@ conformidade/
 - `tipo` de relação: `"texto"`, `"instante"`, `"booleano"`, `{"quantia": "<unidade>"}`, `{"referencia": "<espécie>"}`
   ou `{"registro": {"<campo>": <tipo>, ...}}`.
 - `operacao`: `=`, `+=` ou `-=`. `comparacao`: `>=`, `<=`, `>`, `<` ou `==`.
+- `fontes` (opcional): `{"<fonte>": {"janela_de_idempotencia": <ms>}}`. Por quanto tempo uma chave de idempotência
+  continua valendo depois da fotografia, contado do último instante do registro da partição. Sem declaração, não expira.
+  A implementação de referência não fotografa e ignora este campo.
 - Opcionais e seus padrões: `invariantes` `[]`, `efeitos` `[]`, `versao` `1`, `prazo_campo` e `ao_vencer` ausentes,
   `sensibilidade` `"comum"`.
 - Carregar falha, antes de qualquer escrita, quando um efeito aponta para uma relação desconhecida, quando `+=`/`-=`

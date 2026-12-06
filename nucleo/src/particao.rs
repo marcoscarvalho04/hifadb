@@ -1,133 +1,272 @@
-//! Uma partição: decisor único, estado com histórico, registro JSONL (ARQUITETURA.md, seções 3 e 4).
+//! Uma partição: decisor único, estado vigente em memória, registro em segmentos (ARQUITETURA.md, 3 e 4).
+//!
+//! Em memória fica só o que é quente: o valor vigente de cada par, os prazos pendentes, as chaves de idempotência
+//! e o segmento aberto. Histórico, ligações e origem dos valores são lidos dos segmentos.
 
 use std::collections::{BTreeMap, HashMap};
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io;
 use std::path::PathBuf;
 
 use crate::acontecimento::{Acontecimento, Decisao, Entrada};
 use crate::dominio::Dominio;
 use crate::ecossistema::indice_da_particao;
+use crate::fotografia::{ChaveAceita, Fotografia, PrazoPendente, ValorVigente};
 use crate::regras::decidir;
+use crate::segmentos::{Segmentos, posicao_do_id};
 use crate::valor::Valor;
 
-/// Um acontecimento de prazo agendado: vence em `vence_em`; `ordem` desempata.
-struct Prazo {
-    vence_em: i64,
-    ordem: u64,
-    acontecimento: Acontecimento,
+struct Vigente {
+    valor: Valor,
+    instante: i64,
+    acontecimento: String,
 }
 
-/// [(instante, valor, acontecimento)], em ordem de instante.
-type Historico = Vec<(i64, Valor, String)>;
+/// Uma decisão lembrada pela chave. Recusas ficam só em memória (`instante` vazio); aceitas vão para a fotografia.
+struct Lembrada {
+    decisao: Decisao,
+    instante: Option<i64>,
+}
+
+/// O que a partição guarda em memória, para observação (spec 04, C10).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Memoria {
+    pub pares: usize,
+    pub entradas_do_segmento_aberto: usize,
+    pub chaves: usize,
+    pub prazos: usize,
+}
 
 pub struct Particao {
     pub fonte: String,
     pub indice: u32,
     total: u32,
-    caminho: PathBuf,
-    arquivo: File,
-    estado: HashMap<(String, String), Historico>,
-    ligacoes: HashMap<String, BTreeMap<String, String>>,
-    idempotencia: HashMap<String, Decisao>,
-    registro: Vec<Entrada>,
-    prazos: Vec<Prazo>,
+    caminho_da_fotografia: PathBuf,
+    segmentos: Segmentos,
+    estado: HashMap<(String, String), Vigente>,
+    idempotencia: HashMap<String, Lembrada>,
+    prazos: Vec<PrazoPendente>,
     proximo_prazo: u64,
+    ultimo_instante: i64,
+    janela_de_idempotencia: Option<i64>,
+    /// Quantas entradas do registro foram aplicadas ao abrir (spec 04, C2).
+    pub aplicadas_na_recuperacao: u64,
 }
 
 impl Particao {
-    /// Abre a partição e reconstrói o estado aplicando o registro, sem decidir de novo.
+    /// Abre a partição: carrega a fotografia válida, se houver, e aplica só o registro depois dela, sem decidir de
+    /// novo. Sem fotografia válida, aplica o registro inteiro.
     pub fn abrir(
         dominio: &Dominio,
         fonte: &str,
         indice: u32,
         total: u32,
-        caminho: PathBuf,
+        base: PathBuf,
+        limite_de_segmento: usize,
     ) -> io::Result<Self> {
-        if let Some(pai) = caminho.parent() {
-            fs::create_dir_all(pai)?;
-        }
-        let existentes = if caminho.exists() {
-            ler_registro(&caminho)?
-        } else {
-            Vec::new()
-        };
-        let arquivo = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&caminho)?;
+        let segmentos = Segmentos::abrir(base.clone(), limite_de_segmento)?;
+        let caminho_da_fotografia = base.with_extension("fotografia.json");
         let mut particao = Particao {
-            fonte: fonte.to_string(),
+            fonte: fonte.into(),
             indice,
             total,
-            caminho,
-            arquivo,
+            caminho_da_fotografia,
+            segmentos,
             estado: HashMap::new(),
-            ligacoes: HashMap::new(),
             idempotencia: HashMap::new(),
-            registro: Vec::new(),
             prazos: Vec::new(),
             proximo_prazo: 0,
+            ultimo_instante: 0,
+            janela_de_idempotencia: dominio
+                .fontes
+                .get(fonte)
+                .and_then(|f| f.janela_de_idempotencia),
+            aplicadas_na_recuperacao: 0,
         };
-        for entrada in existentes {
-            particao.aplicar(dominio, entrada);
+        let total_no_registro = particao.segmentos.total();
+        let posicao = match Fotografia::ler(
+            &particao.caminho_da_fotografia,
+            fonte,
+            indice,
+            total_no_registro,
+        ) {
+            Some(fotografia) => particao.restaurar(fotografia),
+            None => 0,
+        };
+        for entrada in particao.segmentos.desde(posicao)? {
+            particao.aplicar(dominio, &entrada);
+            particao.aplicadas_na_recuperacao += 1;
         }
+        particao.segmentos.segmentos_lidos.set(0);
         Ok(particao)
     }
 
-    pub fn caminho(&self) -> &PathBuf {
-        &self.caminho
+    fn restaurar(&mut self, fotografia: Fotografia) -> u64 {
+        for v in fotografia.estado {
+            let vigente = Vigente {
+                valor: v.valor,
+                instante: v.instante,
+                acontecimento: v.acontecimento,
+            };
+            self.estado.insert((v.entidade, v.relacao), vigente);
+        }
+        for c in fotografia.chaves {
+            let decisao = Decisao::Aceita {
+                id: Some(c.acontecimento),
+                efeitos: c.efeitos,
+            };
+            self.idempotencia.insert(
+                c.chave,
+                Lembrada {
+                    decisao,
+                    instante: Some(c.instante),
+                },
+            );
+        }
+        self.prazos = fotografia.prazos;
+        self.proximo_prazo = fotografia.proximo_prazo;
+        self.ultimo_instante = fotografia.ultimo_instante;
+        fotografia.posicao
+    }
+
+    /// Grava a fotografia do que é quente agora. Chaves fora da janela saem da fotografia e da memória.
+    pub fn fotografar(&mut self) -> io::Result<()> {
+        if let Some(janela) = self.janela_de_idempotencia {
+            let limite = self.ultimo_instante - janela;
+            self.idempotencia
+                .retain(|_, l| l.instante.is_none_or(|i| i >= limite));
+        }
+        let estado = self
+            .estado
+            .iter()
+            .map(|((entidade, relacao), v)| ValorVigente {
+                entidade: entidade.clone(),
+                relacao: relacao.clone(),
+                valor: v.valor.clone(),
+                instante: v.instante,
+                acontecimento: v.acontecimento.clone(),
+            })
+            .collect();
+        let chaves = self
+            .idempotencia
+            .iter()
+            .filter_map(|(chave, l)| match (&l.decisao, l.instante) {
+                (
+                    Decisao::Aceita {
+                        id: Some(id),
+                        efeitos,
+                    },
+                    Some(instante),
+                ) => Some(ChaveAceita {
+                    chave: chave.clone(),
+                    acontecimento: id.clone(),
+                    instante,
+                    efeitos: efeitos.clone(),
+                }),
+                _ => None,
+            })
+            .collect();
+        Fotografia {
+            fonte: self.fonte.clone(),
+            indice: self.indice,
+            posicao: self.segmentos.total(),
+            ultimo_instante: self.ultimo_instante,
+            estado,
+            prazos: self.prazos.clone(),
+            proximo_prazo: self.proximo_prazo,
+            chaves,
+        }
+        .gravar(&self.caminho_da_fotografia)
+    }
+
+    pub fn caminho_da_fotografia(&self) -> &PathBuf {
+        &self.caminho_da_fotografia
     }
 
     // ---------- leitura (superfície) ----------
 
     pub fn ler(&self, entidade: &str, relacao: &str) -> Option<Valor> {
-        self.historico(entidade, relacao)
-            .last()
-            .map(|(_, valor, _)| valor.clone())
+        self.vigente(entidade, relacao).map(|v| v.valor.clone())
     }
 
-    pub fn ler_em(&self, entidade: &str, relacao: &str, instante: i64) -> Option<Valor> {
-        self.historico(entidade, relacao)
-            .iter()
-            .take_while(|(momento, _, _)| *momento <= instante)
-            .last()
-            .map(|(_, valor, _)| valor.clone())
+    /// O valor vigente em `instante`: o da memória se ele já valia; senão, o dos segmentos.
+    pub fn ler_em(
+        &self,
+        entidade: &str,
+        relacao: &str,
+        instante: i64,
+    ) -> io::Result<Option<Valor>> {
+        match self.vigente(entidade, relacao) {
+            None => Ok(None),
+            Some(v) if v.instante <= instante => Ok(Some(v.valor.clone())),
+            Some(_) => self.segmentos.valor_em(entidade, relacao, instante),
+        }
     }
 
     /// O acontecimento que produziu o valor vigente.
     pub fn origem_de(&self, entidade: &str, relacao: &str) -> Option<&str> {
-        self.historico(entidade, relacao)
-            .last()
-            .map(|(_, _, id)| id.as_str())
+        self.vigente(entidade, relacao)
+            .map(|v| v.acontecimento.as_str())
     }
 
-    pub fn ligacoes_de(&self, acontecimento_id: &str) -> BTreeMap<String, String> {
-        self.ligacoes
-            .get(acontecimento_id)
-            .cloned()
-            .unwrap_or_default()
+    /// A entrada do acontecimento que produziu o valor vigente.
+    pub fn por_que(&self, entidade: &str, relacao: &str) -> io::Result<Option<Entrada>> {
+        match self.origem_de(entidade, relacao) {
+            Some(id) => self.entrada(id),
+            None => Ok(None),
+        }
     }
 
-    pub fn registro(&self) -> &[Entrada] {
-        &self.registro
+    pub fn entrada(&self, acontecimento_id: &str) -> io::Result<Option<Entrada>> {
+        self.segmentos.entrada(posicao_do_id(acontecimento_id))
     }
 
-    fn historico(&self, entidade: &str, relacao: &str) -> &[(i64, Valor, String)] {
+    pub fn ligacoes_de(&self, acontecimento_id: &str) -> io::Result<BTreeMap<String, String>> {
+        Ok(self
+            .entrada(acontecimento_id)?
+            .map(|e| e.ligacoes())
+            .unwrap_or_default())
+    }
+
+    /// O fluxo da partição: as entradas depois de `posicao`, em ordem.
+    pub fn desde(&self, posicao: u64) -> io::Result<Vec<Entrada>> {
+        self.segmentos.desde(posicao)
+    }
+
+    pub fn total(&self) -> u64 {
+        self.segmentos.total()
+    }
+
+    pub fn ultima(&self) -> Option<&Entrada> {
+        self.segmentos.ultima()
+    }
+
+    pub fn segmentos_lidos(&self) -> u64 {
+        self.segmentos.segmentos_lidos.get()
+    }
+
+    pub fn memoria(&self) -> Memoria {
+        Memoria {
+            pares: self.estado.len(),
+            entradas_do_segmento_aberto: self.segmentos.entradas_em_memoria(),
+            chaves: self.idempotencia.len(),
+            prazos: self.prazos.len(),
+        }
+    }
+
+    fn vigente(&self, entidade: &str, relacao: &str) -> Option<&Vigente> {
         self.estado
             .get(&(entidade.to_string(), relacao.to_string()))
-            .map_or(&[], Vec::as_slice)
     }
 
     // ---------- escrita ----------
 
     pub fn simular(&self, dominio: &Dominio, acontecimento: &Acontecimento) -> Decisao {
-        if let Some(decisao) = acontecimento
+        if let Some(lembrada) = acontecimento
             .chave
             .as_ref()
             .and_then(|c| self.idempotencia.get(c))
         {
-            return decisao.clone();
+            return lembrada.decisao.clone();
         }
         self.decidir(dominio, acontecimento)
     }
@@ -139,12 +278,12 @@ impl Particao {
         acontecimento: &Acontecimento,
         relogio: &mut dyn FnMut() -> i64,
     ) -> io::Result<Decisao> {
-        if let Some(decisao) = acontecimento
+        if let Some(lembrada) = acontecimento
             .chave
             .as_ref()
             .and_then(|c| self.idempotencia.get(c))
         {
-            return Ok(decisao.clone());
+            return Ok(lembrada.decisao.clone());
         }
         let mut decisao = self.decidir(dominio, acontecimento);
         if let Decisao::Aceita { id, efeitos } = &mut decisao {
@@ -154,7 +293,7 @@ impl Particao {
                     "{}/p{}/{}",
                     self.fonte,
                     self.indice,
-                    self.registro.len() + 1
+                    self.segmentos.total() + 1
                 ),
                 tipo: acontecimento.tipo.clone(),
                 versao_tipo: tipo.versao,
@@ -168,12 +307,17 @@ impl Particao {
                 sensibilidade: tipo.sensibilidade.clone(),
                 efeitos: efeitos.clone(),
             };
-            self.acrescentar_ao_disco(&entrada)?;
+            self.segmentos.acrescentar(&entrada)?;
             *id = Some(entrada.id.clone());
-            self.aplicar(dominio, entrada);
-        }
-        if let Some(chave) = &acontecimento.chave {
-            self.idempotencia.insert(chave.clone(), decisao.clone());
+            self.aplicar(dominio, &entrada);
+        } else if let Some(chave) = &acontecimento.chave {
+            self.idempotencia.insert(
+                chave.clone(),
+                Lembrada {
+                    decisao: decisao.clone(),
+                    instante: None,
+                },
+            );
         }
         Ok(decisao)
     }
@@ -185,9 +329,10 @@ impl Particao {
         agora: i64,
         relogio: &mut dyn FnMut() -> i64,
     ) -> io::Result<Vec<Decisao>> {
-        let (mut vencidos, pendentes): (Vec<Prazo>, Vec<Prazo>) = std::mem::take(&mut self.prazos)
-            .into_iter()
-            .partition(|p| p.vence_em <= agora);
+        let (mut vencidos, pendentes): (Vec<PrazoPendente>, Vec<PrazoPendente>) =
+            std::mem::take(&mut self.prazos)
+                .into_iter()
+                .partition(|p| p.vence_em <= agora);
         self.prazos = pendentes;
         vencidos.sort_by_key(|p| (p.vence_em, p.ordem));
         vencidos
@@ -210,31 +355,32 @@ impl Particao {
         )
     }
 
-    fn acrescentar_ao_disco(&mut self, entrada: &Entrada) -> io::Result<()> {
-        let mut linha = serde_json::to_string(entrada).map_err(io::Error::other)?;
-        linha.push('\n');
-        self.arquivo.write_all(linha.as_bytes())?;
-        self.arquivo.sync_data()
-    }
-
     /// Aplica os efeitos registrados. A recuperação usa o mesmo caminho, sem decidir de novo.
-    fn aplicar(&mut self, dominio: &Dominio, entrada: Entrada) {
+    fn aplicar(&mut self, dominio: &Dominio, entrada: &Entrada) {
         for (entidade, relacao, valor) in &entrada.efeitos {
+            let vigente = Vigente {
+                valor: valor.clone(),
+                instante: entrada.instante,
+                acontecimento: entrada.id.clone(),
+            };
             self.estado
-                .entry((entidade.clone(), relacao.clone()))
-                .or_default()
-                .push((entrada.instante, valor.clone(), entrada.id.clone()));
+                .insert((entidade.clone(), relacao.clone()), vigente);
         }
-        self.ligacoes.insert(entrada.id.clone(), entrada.ligacoes());
         if let Some(chave) = &entrada.chave {
             let decisao = Decisao::Aceita {
                 id: Some(entrada.id.clone()),
                 efeitos: entrada.efeitos.clone(),
             };
-            self.idempotencia.insert(chave.clone(), decisao);
+            self.idempotencia.insert(
+                chave.clone(),
+                Lembrada {
+                    decisao,
+                    instante: Some(entrada.instante),
+                },
+            );
         }
-        self.agendar_prazo(dominio, &entrada);
-        self.registro.push(entrada);
+        self.ultimo_instante = self.ultimo_instante.max(entrada.instante);
+        self.agendar_prazo(dominio, entrada);
     }
 
     fn agendar_prazo(&mut self, dominio: &Dominio, entrada: &Entrada) {
@@ -245,7 +391,7 @@ impl Particao {
         let Some(Valor::Quantia { q: duracao, .. }) = entrada.dados.get(campo) else {
             return;
         };
-        self.prazos.push(Prazo {
+        self.prazos.push(PrazoPendente {
             vence_em: entrada.instante + duracao,
             ordem: self.proximo_prazo,
             acontecimento: Acontecimento {
@@ -259,16 +405,4 @@ impl Particao {
         });
         self.proximo_prazo += 1;
     }
-}
-
-fn ler_registro(caminho: &PathBuf) -> io::Result<Vec<Entrada>> {
-    let mut entradas = Vec::new();
-    for linha in BufReader::new(File::open(caminho)?).lines() {
-        let linha = linha?;
-        if linha.trim().is_empty() {
-            continue;
-        }
-        entradas.push(serde_json::from_str(&linha).map_err(io::Error::other)?);
-    }
-    Ok(entradas)
 }

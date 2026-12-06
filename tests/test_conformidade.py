@@ -97,3 +97,25 @@ def test_registro_de_referencia_e_lido_pela_referencia(registro, tmp_path):
     carregar_dominio(eco, RAIZ / "dominios" / esperado["dominio"])
     for leitura in esperado["leituras"]:
         assert valor_para_json(eco.ler(leitura["entidade"], leitura["relacao"])) == leitura["valor"], leitura
+
+
+def test_referencia_le_segmentos_fechados(tmp_path):
+    """Spec 04: um registro dividido em segmentos pelo núcleo em Rust é lido inteiro pela referência."""
+    from conformidade import RelogioDeCenario
+    from ecossistema import Ecossistema, valor_para_json
+    from ecossistema.dominio import carregar_dominio
+
+    origem = RAIZ / "registros" / "05-valores" / "dados" / "cadastro" / "p0.jsonl"
+    linhas = origem.read_text(encoding="utf-8").splitlines(keepends=True)
+    destino = tmp_path / "cadastro"
+    (destino / "p0").mkdir(parents=True)
+    (destino / "p0" / f"{1:020}.jsonl").write_text("".join(linhas[:3]), encoding="utf-8", newline="\n")
+    (destino / "p0" / f"{4:020}.jsonl").write_text("".join(linhas[3:6]), encoding="utf-8", newline="\n")
+    (destino / "p0.jsonl").write_text("".join(linhas[6:]), encoding="utf-8", newline="\n")
+
+    esperado = json.loads((RAIZ / "registros" / "05-valores" / "esperado.json").read_text(encoding="utf-8"))
+    eco = Ecossistema(tmp_path, RelogioDeCenario(), esperado["particoes"])
+    carregar_dominio(eco, RAIZ / "dominios" / esperado["dominio"])
+    assert len(eco.particao("cadastro", 0).registro()) == len(linhas)
+    for leitura in esperado["leituras"]:
+        assert valor_para_json(eco.ler(leitura["entidade"], leitura["relacao"])) == leitura["valor"]

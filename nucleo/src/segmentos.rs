@@ -1,0 +1,348 @@
+//! O registro de uma partição em segmentos (ARQUITETURA.md, 4.2).
+//!
+//! O segmento aberto fica em `<base>.jsonl` e recebe as escritas. Ao atingir o limite, ele é fechado: ganha um índice
+//! e é movido para `<base>/<primeira posição>.jsonl`. Segmentos fechados são imutáveis. Só o aberto fica em memória,
+//! e ele tem tamanho limitado.
+
+use std::cell::Cell;
+use std::collections::BTreeMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::acontecimento::Entrada;
+use crate::valor::Valor;
+
+/// Uma mudança de um par (entidade, relação) dentro de um segmento: (instante, posição, valor novo).
+type Mudanca = (i64, u64, Valor);
+
+/// O índice de um segmento fechado, gravado ao lado dele.
+#[derive(Serialize, Deserialize)]
+struct Indice {
+    primeira: u64,
+    quantidade: u64,
+    /// Byte de início de cada entrada, na ordem das posições.
+    deslocamentos: Vec<u64>,
+    /// entidade -> relação -> mudanças em ordem de instante.
+    pares: BTreeMap<String, BTreeMap<String, Vec<Mudanca>>>,
+}
+
+impl Indice {
+    fn de(primeira: u64, entradas: &[Entrada], deslocamentos: &[u64]) -> Indice {
+        let mut pares: BTreeMap<String, BTreeMap<String, Vec<Mudanca>>> = BTreeMap::new();
+        for (i, entrada) in entradas.iter().enumerate() {
+            for (entidade, relacao, valor) in &entrada.efeitos {
+                pares
+                    .entry(entidade.clone())
+                    .or_default()
+                    .entry(relacao.clone())
+                    .or_default()
+                    .push((entrada.instante, primeira + i as u64, valor.clone()));
+            }
+        }
+        Indice {
+            primeira,
+            quantidade: entradas.len() as u64,
+            deslocamentos: deslocamentos.to_vec(),
+            pares,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Fechado {
+    primeira: u64,
+    quantidade: u64,
+}
+
+impl Fechado {
+    fn ultima(&self) -> u64 {
+        self.primeira + self.quantidade - 1
+    }
+}
+
+pub struct Segmentos {
+    base: PathBuf,
+    limite: usize,
+    fechados: Vec<Fechado>,
+    aberto: Vec<Entrada>,
+    deslocamentos_abertos: Vec<u64>,
+    bytes_abertos: u64,
+    primeira_aberta: u64,
+    arquivo: Option<File>,
+    ultima: Option<Entrada>,
+    /// Quantos arquivos de segmento fechado foram lidos (para observação: spec 04, C13).
+    pub segmentos_lidos: Cell<u64>,
+}
+
+fn nome(primeira: u64) -> String {
+    format!("{primeira:020}")
+}
+
+/// Lê um arquivo JSONL, com o byte de início de cada entrada.
+fn ler_com_deslocamentos(caminho: &Path) -> io::Result<(Vec<Entrada>, Vec<u64>, u64)> {
+    let mut leitor = BufReader::new(File::open(caminho)?);
+    let (mut entradas, mut deslocamentos, mut posicao) = (Vec::new(), Vec::new(), 0u64);
+    let mut linha = String::new();
+    loop {
+        linha.clear();
+        let lidos = leitor.read_line(&mut linha)? as u64;
+        if lidos == 0 {
+            break;
+        }
+        if !linha.trim().is_empty() {
+            deslocamentos.push(posicao);
+            entradas.push(serde_json::from_str(&linha).map_err(io::Error::other)?);
+        }
+        posicao += lidos;
+    }
+    Ok((entradas, deslocamentos, posicao))
+}
+
+/// Grava num temporário, sincroniza e troca de nome: ou o arquivo inteiro passa a valer, ou nada muda.
+pub(crate) fn gravar_atomicamente(caminho: &Path, conteudo: &[u8]) -> io::Result<()> {
+    let temporario = caminho.with_extension("tmp");
+    {
+        let mut arquivo = File::create(&temporario)?;
+        arquivo.write_all(conteudo)?;
+        arquivo.sync_all()?;
+    }
+    fs::rename(&temporario, caminho)
+}
+
+impl Segmentos {
+    pub fn abrir(base: PathBuf, limite: usize) -> io::Result<Self> {
+        assert!(limite > 0, "o limite de entradas por segmento é positivo");
+        if let Some(pai) = base.parent() {
+            fs::create_dir_all(pai)?;
+        }
+        let mut fechados = Vec::new();
+        if base.is_dir() {
+            let mut nomes: Vec<String> = fs::read_dir(&base)?
+                .filter_map(Result::ok)
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| n.ends_with(".jsonl"))
+                .collect();
+            nomes.sort();
+            for nome_do_arquivo in nomes {
+                let caminho = base.join(&nome_do_arquivo);
+                let indice = Self::indice_ou_reconstruir(&caminho)?;
+                fechados.push(Fechado {
+                    primeira: indice.primeira,
+                    quantidade: indice.quantidade,
+                });
+            }
+        }
+        let primeira_aberta = fechados.last().map_or(1, |f| f.ultima() + 1);
+        let caminho_aberto = base.with_extension("jsonl");
+        let (aberto, deslocamentos_abertos, bytes_abertos) = if caminho_aberto.exists() {
+            ler_com_deslocamentos(&caminho_aberto)?
+        } else {
+            Default::default()
+        };
+        let arquivo = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&caminho_aberto)?;
+        let mut segmentos = Segmentos {
+            base,
+            limite,
+            fechados,
+            ultima: aberto.last().cloned(),
+            aberto,
+            deslocamentos_abertos,
+            bytes_abertos,
+            primeira_aberta,
+            arquivo: Some(arquivo),
+            segmentos_lidos: Cell::new(0),
+        };
+        if segmentos.ultima.is_none() && !segmentos.fechados.is_empty() {
+            let ultima = segmentos.fechados.last().unwrap().ultima();
+            segmentos.ultima = segmentos.entrada(ultima)?;
+            segmentos.segmentos_lidos.set(0);
+        }
+        Ok(segmentos)
+    }
+
+    /// Um segmento fechado sem índice (queda entre gravar o índice e mover o segmento) tem o índice refeito.
+    fn indice_ou_reconstruir(segmento: &Path) -> io::Result<Indice> {
+        let caminho_indice = segmento.with_extension("indice.json");
+        if let Ok(texto) = fs::read_to_string(&caminho_indice)
+            && let Ok(indice) = serde_json::from_str::<Indice>(&texto)
+        {
+            return Ok(indice);
+        }
+        let (entradas, deslocamentos, _) = ler_com_deslocamentos(segmento)?;
+        let primeira = posicao_do_id(
+            &entradas
+                .first()
+                .ok_or_else(|| io::Error::other("segmento vazio"))?
+                .id,
+        );
+        let indice = Indice::de(primeira, &entradas, &deslocamentos);
+        gravar_atomicamente(
+            &caminho_indice,
+            &serde_json::to_vec(&indice).map_err(io::Error::other)?,
+        )?;
+        Ok(indice)
+    }
+
+    fn ler_indice(&self, fechado: Fechado) -> io::Result<Indice> {
+        let caminho = self
+            .base
+            .join(nome(fechado.primeira))
+            .with_extension("indice.json");
+        serde_json::from_str(&fs::read_to_string(caminho)?).map_err(io::Error::other)
+    }
+
+    fn caminho_do_fechado(&self, fechado: Fechado) -> PathBuf {
+        self.base.join(format!("{}.jsonl", nome(fechado.primeira)))
+    }
+
+    fn fechado_com(&self, posicao: u64) -> Option<Fechado> {
+        let i = self.fechados.partition_point(|f| f.ultima() < posicao);
+        self.fechados
+            .get(i)
+            .copied()
+            .filter(|f| f.primeira <= posicao)
+    }
+
+    pub fn total(&self) -> u64 {
+        self.primeira_aberta - 1 + self.aberto.len() as u64
+    }
+
+    pub fn ultima(&self) -> Option<&Entrada> {
+        self.ultima.as_ref()
+    }
+
+    pub fn entradas_em_memoria(&self) -> usize {
+        self.aberto.len()
+    }
+
+    /// Acrescenta e sincroniza; fecha o segmento ao atingir o limite.
+    pub fn acrescentar(&mut self, entrada: &Entrada) -> io::Result<()> {
+        let mut linha = serde_json::to_string(entrada).map_err(io::Error::other)?;
+        linha.push('\n');
+        let arquivo = self
+            .arquivo
+            .as_mut()
+            .expect("o segmento aberto está sempre aberto fora de `fechar`");
+        arquivo.write_all(linha.as_bytes())?;
+        arquivo.sync_data()?;
+        self.deslocamentos_abertos.push(self.bytes_abertos);
+        self.bytes_abertos += linha.len() as u64;
+        self.aberto.push(entrada.clone());
+        self.ultima = Some(entrada.clone());
+        if self.aberto.len() >= self.limite {
+            self.fechar()?;
+        }
+        Ok(())
+    }
+
+    /// Grava o índice, move o segmento para o diretório dos fechados e abre um novo.
+    fn fechar(&mut self) -> io::Result<()> {
+        let fechado = Fechado {
+            primeira: self.primeira_aberta,
+            quantidade: self.aberto.len() as u64,
+        };
+        fs::create_dir_all(&self.base)?;
+        let indice = Indice::de(fechado.primeira, &self.aberto, &self.deslocamentos_abertos);
+        let caminho = self.caminho_do_fechado(fechado);
+        gravar_atomicamente(
+            &caminho.with_extension("indice.json"),
+            &serde_json::to_vec(&indice).map_err(io::Error::other)?,
+        )?;
+        self.arquivo = None; // fecha o arquivo antes de movê-lo
+        let caminho_aberto = self.base.with_extension("jsonl");
+        fs::rename(&caminho_aberto, &caminho)?;
+        self.arquivo = Some(
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&caminho_aberto)?,
+        );
+        self.fechados.push(fechado);
+        self.primeira_aberta += fechado.quantidade;
+        self.aberto.clear();
+        self.deslocamentos_abertos.clear();
+        self.bytes_abertos = 0;
+        Ok(())
+    }
+
+    /// A entrada numa posição (começando em 1). Num segmento fechado, lê só aquela linha, pelo índice.
+    pub fn entrada(&self, posicao: u64) -> io::Result<Option<Entrada>> {
+        if posicao >= self.primeira_aberta {
+            return Ok(self
+                .aberto
+                .get((posicao - self.primeira_aberta) as usize)
+                .cloned());
+        }
+        let Some(fechado) = self.fechado_com(posicao) else {
+            return Ok(None);
+        };
+        let indice = self.ler_indice(fechado)?;
+        let inicio = indice.deslocamentos[(posicao - fechado.primeira) as usize];
+        let mut arquivo = File::open(self.caminho_do_fechado(fechado))?;
+        self.segmentos_lidos.set(self.segmentos_lidos.get() + 1);
+        arquivo.seek(SeekFrom::Start(inicio))?;
+        let mut linha = String::new();
+        BufReader::new(arquivo).read_line(&mut linha)?;
+        serde_json::from_str(&linha)
+            .map(Some)
+            .map_err(io::Error::other)
+    }
+
+    /// O fluxo: todas as entradas depois de `posicao`, em ordem, atravessando fechados e aberto.
+    pub fn desde(&self, posicao: u64) -> io::Result<Vec<Entrada>> {
+        let mut entradas = Vec::new();
+        for fechado in self.fechados.iter().filter(|f| f.ultima() > posicao) {
+            self.segmentos_lidos.set(self.segmentos_lidos.get() + 1);
+            let (lidas, _, _) = ler_com_deslocamentos(&self.caminho_do_fechado(*fechado))?;
+            let pular = posicao.saturating_sub(fechado.primeira - 1) as usize;
+            entradas.extend(lidas.into_iter().skip(pular));
+        }
+        let pular = posicao.saturating_sub(self.primeira_aberta - 1) as usize;
+        entradas.extend(self.aberto.iter().skip(pular).cloned());
+        Ok(entradas)
+    }
+
+    /// O valor de (entidade, relação) vigente em `instante`: a última mudança até ele, procurando do mais novo ao
+    /// mais velho. Nos fechados, só o índice é lido.
+    pub fn valor_em(
+        &self,
+        entidade: &str,
+        relacao: &str,
+        instante: i64,
+    ) -> io::Result<Option<Valor>> {
+        for entrada in self.aberto.iter().rev().filter(|e| e.instante <= instante) {
+            if let Some((_, _, valor)) = entrada
+                .efeitos
+                .iter()
+                .find(|(e, r, _)| e == entidade && r == relacao)
+            {
+                return Ok(Some(valor.clone()));
+            }
+        }
+        for fechado in self.fechados.iter().rev() {
+            let indice = self.ler_indice(*fechado)?;
+            let Some(mudancas) = indice.pares.get(entidade).and_then(|r| r.get(relacao)) else {
+                continue;
+            };
+            let ate = mudancas.partition_point(|(momento, _, _)| *momento <= instante);
+            if ate > 0 {
+                return Ok(Some(mudancas[ate - 1].2.clone()));
+            }
+        }
+        Ok(None)
+    }
+}
+
+/// `banco/p0/17` está na posição 17.
+pub fn posicao_do_id(id: &str) -> u64 {
+    id.rsplit('/')
+        .next()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0)
+}

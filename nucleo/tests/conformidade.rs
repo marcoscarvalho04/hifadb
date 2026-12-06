@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use nucleo::{Acontecimento, Decisao, Dominio, Ecossistema, Valor};
+use nucleo::{Acontecimento, Decisao, Dominio, Ecossistema, Opcoes, Valor};
 use serde_json::{Value, json};
 
 fn raiz() -> PathBuf {
@@ -64,6 +64,25 @@ fn valor(v: Option<Valor>) -> Value {
     v.map_or(Value::Null, |v| serde_json::to_value(v).unwrap())
 }
 
+/// Como o núcleo guarda o registro durante o cenário. O comportamento observável é o mesmo nos dois.
+#[derive(Clone, Copy)]
+enum Modo {
+    Padrao,
+    /// Segmentos de 2 entradas, e fotografia antes de cada `reiniciar`.
+    SegmentosEFotografia,
+}
+
+impl Modo {
+    fn opcoes(self) -> Opcoes {
+        match self {
+            Modo::Padrao => Opcoes::default(),
+            Modo::SegmentosEFotografia => Opcoes {
+                limite_de_segmento: 2,
+            },
+        }
+    }
+}
+
 struct Guardado {
     id: String,
     instante: i64,
@@ -75,27 +94,29 @@ struct Executor {
     cenario: Value,
     diretorio: PathBuf,
     agora: Rc<Cell<i64>>,
+    modo: Modo,
     guardados: HashMap<String, Guardado>,
     eco: Ecossistema,
 }
 
 impl Executor {
-    fn novo(caminho: &Path, diretorio: &Path) -> Self {
+    fn novo(caminho: &Path, diretorio: &Path, modo: Modo) -> Self {
         let texto = fs::read_to_string(caminho).unwrap();
         let cenario: Value = serde_json::from_str(&texto).unwrap();
         let agora = Rc::new(Cell::new(0));
-        let eco = Self::abrir(&cenario, diretorio, &agora);
+        let eco = Self::abrir(&cenario, diretorio, &agora, modo);
         Executor {
             nome: caminho.file_name().unwrap().to_string_lossy().into_owned(),
             cenario,
             diretorio: diretorio.into(),
             agora,
+            modo,
             guardados: HashMap::new(),
             eco,
         }
     }
 
-    fn abrir(cenario: &Value, diretorio: &Path, agora: &Rc<Cell<i64>>) -> Ecossistema {
+    fn abrir(cenario: &Value, diretorio: &Path, agora: &Rc<Cell<i64>>, modo: Modo) -> Ecossistema {
         let dominio = Dominio::carregar(
             &raiz()
                 .join("dominios")
@@ -107,6 +128,7 @@ impl Executor {
             dominio,
             particoes(&cenario["particoes"]),
             relogio(agora),
+            modo.opcoes(),
         )
         .unwrap()
     }
@@ -172,7 +194,8 @@ impl Executor {
                 };
                 valor(
                     self.eco
-                        .ler_em(texto(dado, "entidade"), texto(dado, "relacao"), instante),
+                        .ler_em(texto(dado, "entidade"), texto(dado, "relacao"), instante)
+                        .unwrap(),
                 )
             }
             "avancar" => {
@@ -184,28 +207,33 @@ impl Executor {
                 json!({"aceitas": decisoes.iter().filter(|d| d.aceita()).count()})
             }
             "reiniciar" => {
-                self.eco = Self::abrir(&self.cenario, &self.diretorio, &self.agora);
+                if let Modo::SegmentosEFotografia = self.modo {
+                    self.eco.fotografar().unwrap();
+                }
+                self.eco = Self::abrir(&self.cenario, &self.diretorio, &self.agora, self.modo);
                 Value::Null
             }
             "registro" => {
-                let registro = match dado.get("entidade") {
+                let particao = match dado.get("entidade") {
                     Some(entidade) => self
                         .eco
-                        .registro_de(texto(dado, "fonte"), entidade.as_str().unwrap()),
-                    None => self
-                        .eco
-                        .particao(
-                            texto(dado, "fonte"),
-                            dado["indice"].as_u64().unwrap() as u32,
-                        )
-                        .registro(),
+                        .particao_de(texto(dado, "fonte"), entidade.as_str().unwrap()),
+                    None => self.eco.particao(
+                        texto(dado, "fonte"),
+                        dado["indice"].as_u64().unwrap() as u32,
+                    ),
                 };
-                json!({"total": registro.len(), "ultima": registro.last()})
+                json!({"total": particao.total(), "ultima": particao.ultima()})
             }
             "ligacoes" => {
                 let guardado = &self.guardados[texto(dado, "de")];
                 let (fonte, indice) = &guardado.particao;
-                json!(self.eco.particao(fonte, *indice).ligacoes_de(&guardado.id))
+                json!(
+                    self.eco
+                        .particao(fonte, *indice)
+                        .ligacoes_de(&guardado.id)
+                        .unwrap()
+                )
             }
             "carregar_dominio" => {
                 match Dominio::carregar(&raiz().join("dominios").join(dado.as_str().unwrap())) {
@@ -222,7 +250,7 @@ impl Executor {
         let particao = self
             .eco
             .particao_de(&tipo.fonte, &acontecimento.papeis[&tipo.ancora]);
-        let entrada = particao.registro().iter().find(|e| e.id == id).unwrap();
+        let entrada = particao.entrada(id).unwrap().unwrap();
         Guardado {
             id: id.into(),
             instante: entrada.instante,
@@ -256,9 +284,9 @@ fn texto<'a>(dado: &'a Value, campo: &str) -> &'a str {
         .unwrap_or_else(|| panic!("campo {campo} ausente em {dado}"))
 }
 
-fn executar_cenario(arquivo: &str) {
+fn executar_cenario(arquivo: &str, modo: Modo) {
     let temporario = Temporario::novo(arquivo.trim_end_matches(".json"));
-    Executor::novo(&raiz().join("cenarios").join(arquivo), &temporario.0).executar();
+    Executor::novo(&raiz().join("cenarios").join(arquivo), &temporario.0, modo).executar();
 }
 
 fn copiar(origem: &Path, destino: &Path) {
@@ -293,6 +321,7 @@ fn ler_registro_de_referencia(diretorio: &str) {
         dominio,
         particoes(&esperado["particoes"]),
         relogio(&agora),
+        Opcoes::default(),
     )
     .unwrap();
     for leitura in esperado["leituras"].as_array().unwrap() {
@@ -308,7 +337,9 @@ fn divergencia_nomeia_cenario_passo_esperado_e_obtido() {
     let fixture =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/cenario-divergente.json");
     let temporario = Temporario::novo("divergente");
-    let resultado = std::panic::catch_unwind(|| Executor::novo(&fixture, &temporario.0).executar());
+    let resultado = std::panic::catch_unwind(|| {
+        Executor::novo(&fixture, &temporario.0, Modo::Padrao).executar()
+    });
     let erro = resultado.expect_err("o cenário divergente deveria falhar");
     let mensagem = erro.downcast_ref::<String>().cloned().unwrap_or_default();
     assert!(mensagem.contains("cenario-divergente.json"), "{mensagem}");

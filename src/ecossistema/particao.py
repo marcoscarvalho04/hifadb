@@ -170,9 +170,12 @@ class Particao:
         self._agendar_prazo(entrada)
 
     def _replay(self) -> None:
-        if not self.caminho_registro.exists():
-            return
-        with self.caminho_registro.open(encoding="utf-8") as arquivo:
-            for linha in arquivo:
-                if linha.strip():
-                    self._aplicar(json.loads(linha))
+        """Segmentos fechados (`p<i>/<posição>.jsonl`, gravados pelo núcleo em Rust), depois o aberto."""
+        fechados = sorted(self.caminho_registro.with_suffix("").glob("*.jsonl"))
+        for caminho in [*fechados, self.caminho_registro]:
+            if not caminho.exists():
+                continue
+            with caminho.open(encoding="utf-8") as arquivo:
+                for linha in arquivo:
+                    if linha.strip():
+                        self._aplicar(json.loads(linha))

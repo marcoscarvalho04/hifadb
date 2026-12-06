@@ -9,6 +9,21 @@ outra. Este documento é a referência; a suíte de conformidade é a prova.
 - Uma entrada só existe no arquivo depois de sincronizada com o disco. A partição só responde "aceita" depois disso.
 - Linhas em branco são ignoradas na leitura.
 
+### Segmentos e fotografia
+
+O registro de uma partição pode estar dividido em segmentos (ARQUITETURA 4.2). Para a partição `i` da fonte `f`:
+
+| Caminho | Conteúdo |
+|---|---|
+| `f/p<i>.jsonl` | Segmento **aberto**: recebe as escritas |
+| `f/p<i>/<posição>.jsonl` | Segmento **fechado**, imutável; `<posição>` é a da primeira entrada, com 20 dígitos |
+| `f/p<i>/<posição>.indice.json` | Índice do segmento fechado: deslocamento de cada entrada e mudanças por (entidade, relação) |
+| `f/p<i>.fotografia.json` | Fotografia da partição (ARQUITETURA 4.1); um atalho, nunca a verdade |
+
+- O registro completo é a concatenação dos segmentos fechados, em ordem de posição, seguida do aberto.
+- Qualquer implementação que leia o registro precisa ler os fechados. Índice e fotografia são opcionais para quem lê:
+  podem ser ignorados e refeitos a partir dos segmentos.
+
 ## Entrada
 
 | Campo | Tipo | Significado |

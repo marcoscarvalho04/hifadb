@@ -37,9 +37,13 @@ fn main() {
 
     let mut codigo = String::new();
     for arquivo in listar(&raiz.join("cenarios"), false) {
+        // Cada cenário roda duas vezes: como está, e com segmentos minúsculos e fotografia antes de cada reinício.
+        // Os dois precisam dar o mesmo resultado (spec 04, contrato técnico).
+        let nome = nome_de_teste(&arquivo);
         codigo += &format!(
-            "#[test]\nfn {}() {{ executar_cenario(\"{arquivo}\"); }}\n",
-            nome_de_teste(&arquivo)
+            "#[test]\nfn {nome}() {{ executar_cenario(\"{arquivo}\", Modo::Padrao); }}\n\
+             #[test]\nfn {nome}_com_segmentos_e_fotografia() {{ \
+             executar_cenario(\"{arquivo}\", Modo::SegmentosEFotografia); }}\n"
         );
     }
     for diretorio in listar(&raiz.join("registros"), true) {
