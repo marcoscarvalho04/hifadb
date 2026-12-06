@@ -9,6 +9,7 @@ O destroy roda mesmo quando algo falha; --manter deixa tudo no ar. Precisa de gc
 
 from __future__ import annotations
 
+import base64
 import datetime
 import shutil
 import subprocess
@@ -80,7 +81,8 @@ def main() -> int:
                            f"--zone={zona}", f"--project={projeto}", capturar=True).replace("\r", "")
             print(f"  esperando a testadora ({time.monotonic() - inicio:.0f} s)", flush=True)
 
-        medicao, saida_da_medicao = trecho(serial, "=== novo-db: medicao ===\n", "=== novo-db: medicao saiu com ")
+        codificada, saida_da_medicao = trecho(serial, "=== novo-db: medicao ===\n", "=== novo-db: medicao saiu com ")
+        medicao = base64.b64decode("".join(codificada.split())).decode("utf-8").strip()
         print(medicao)
         if saida_da_medicao != "0":
             # Sem medição, o arquivo não é gravado; o que ajuda a entender a falha vem antes do destroy.

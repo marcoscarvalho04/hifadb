@@ -16,8 +16,10 @@ write_files:
         --rotulo "${rotulo}" > /tmp/medicao.md 2> /tmp/medicao.err
       saida=$?
       {
+        # Em base64: a porta serial não leva os acentos intactos.
         echo "=== novo-db: medicao ==="
-        cat /tmp/medicao.md
+        base64 -w 0 /tmp/medicao.md
+        echo
         echo "=== novo-db: medicao saiu com $saida ==="
         echo "=== novo-db: erros ==="
         tail -n 40 /tmp/medicao.err
