@@ -169,7 +169,14 @@ pub fn obter(
     token: &str,
     tempo: std::time::Duration,
 ) -> io::Result<(u16, Value)> {
-    let mut conexao = TcpStream::connect(endereco)?;
+    // Prazo curto para conectar: num endereço sem ninguém ouvindo, o sistema pode demorar segundos para recusar.
+    let alvo_de_rede = std::net::ToSocketAddrs::to_socket_addrs(endereco)?
+        .next()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "endereço sem destino"))?;
+    let mut conexao = TcpStream::connect_timeout(
+        &alvo_de_rede,
+        tempo.min(std::time::Duration::from_millis(250)),
+    )?;
     conexao.set_read_timeout(Some(tempo))?;
     conexao.set_write_timeout(Some(tempo))?;
     write!(

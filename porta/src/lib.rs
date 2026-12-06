@@ -278,13 +278,16 @@ fn replicar(
         for (fonte, indice, total) in totais {
             let alvo =
                 format!("/fluxo?fonte={fonte}&indice={indice}&desde={total}&maximo={MAXIMO}");
-            let Ok((200, corpo)) = http::obter(
+            let corpo = match http::obter(
                 &origem.endereco,
                 &alvo,
                 &origem.token,
                 Duration::from_secs(2),
-            ) else {
-                continue;
+            ) {
+                Ok((200, corpo)) => corpo,
+                Ok(_) => continue,
+                // O decisor não responde: as outras partições também não vão responder nesta volta.
+                Err(_) => break,
             };
             let Ok(entradas) = serde_json::from_value::<Vec<Entrada>>(corpo["entradas"].clone())
             else {
