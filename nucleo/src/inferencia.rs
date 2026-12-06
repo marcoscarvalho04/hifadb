@@ -59,6 +59,9 @@ struct Estado {
     fatos: BTreeMap<String, BTreeMap<String, Fato>>,
     /// `entendimento:<a>|<b>` -> o entendimento mais recente do par.
     entendimentos: BTreeMap<String, Entendimento>,
+    /// Titulares esquecidos: um fato que chegue depois sobre eles não volta ao índice (MODELO 11.4).
+    #[serde(default)]
+    esquecidos: BTreeSet<String>,
 }
 
 pub struct Inferidor {
@@ -282,7 +285,9 @@ impl Inferidor {
             return;
         }
         for (entidade, relacao, valor) in &entrada.efeitos {
-            if !self.relacoes_de_chave.contains(relacao) {
+            if !self.relacoes_de_chave.contains(relacao)
+                || self.estado.esquecidos.contains(entidade)
+            {
                 continue;
             }
             self.desindexar(entidade);
@@ -324,6 +329,7 @@ impl Inferidor {
 
     /// O titular esquecido sai do índice, e todo entendimento sobre ele é descartado: o grupo se separa (MODELO 11.4).
     fn descartar(&mut self, titular: &str, escritas: &mut Vec<Acontecimento>) {
+        self.estado.esquecidos.insert(titular.to_string());
         self.desindexar(titular);
         self.estado.fatos.remove(titular);
         for (par, e) in self.estado.entendimentos.iter_mut() {

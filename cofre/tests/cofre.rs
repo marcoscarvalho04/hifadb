@@ -462,3 +462,26 @@ fn c13_fato_e_esquecimento_no_mesmo_trecho() {
         1
     );
 }
+
+#[test]
+fn c12_fato_depois_do_esquecimento_nao_reagrupa() {
+    let mut m = Mundo::novo();
+    let outro = "titular:t-2";
+    m.escrever("codigo_cliente", outro, "codigo", "X");
+    let mut inferidor = Inferidor::abrir(&m.eco).unwrap();
+    m.esquecer(TITULAR, &["execucao_de_contrato"]);
+    inferidor
+        .processar_pendentes(&mut m.eco, usize::MAX)
+        .unwrap();
+    m.escrever("codigo_cliente", TITULAR, "codigo", "X");
+    inferidor
+        .processar_pendentes(&mut m.eco, usize::MAX)
+        .unwrap();
+    drop(inferidor);
+    let mut inferidor = Inferidor::abrir(&m.eco).unwrap();
+    m.escrever("codigo_cliente", TITULAR, "codigo", "X");
+    inferidor
+        .processar_pendentes(&mut m.eco, usize::MAX)
+        .unwrap();
+    assert!(inferidor.entendimentos_de(TITULAR).is_empty());
+}
