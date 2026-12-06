@@ -695,7 +695,9 @@ entendimento, certeza 0,9, até que o suporte a confirme.
 3. **Supernós.** Encaminhado na [ARQUITETURA](ARQUITETURA.md) (6.1 e 7): ligações fatiadas por relação e período,
    e travessia com orçamento.
 4. **Valores compostos.** Um endereço é um valor literal ou uma entidade? Critério provisório: é entidade se puder ser
-   compartilhado e ligado (dois moradores), e valor se não puder.
+   compartilhado e ligado (dois moradores), e valor se não puder. Os tipos de valor estão fixados em
+   [docs/formato-do-registro.md](docs/formato-do-registro.md): quantia, texto, instante, booleano, referência e registro.
+   Uma referência nos dados é sempre uma ligação. Continua aberto quando um registro deve ser promovido a entidade.
 5. **Limites da linguagem das regras.** A seção 9.4 define a forma das regras e a mantém pequena de propósito. Falta
    encontrar cedo, em casos reais, as regras de negócio que não cabem na forma local nem nos caminhos de saída
    (estado mantido, compromisso, acontecimento de agente), e definir a sintaxe definitiva.

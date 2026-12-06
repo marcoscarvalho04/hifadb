@@ -8,10 +8,25 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
 
-from .modelo import Acontecimento, Decisao, Relacao, TipoDeAcontecimento, Valor
+from .modelo import (
+    Acontecimento,
+    Decisao,
+    Relacao,
+    TipoDeAcontecimento,
+    Valor,
+    referencias,
+    valor_de_json,
+    valor_para_json,
+)
 from .regras import Pertence, decidir
 
 Relogio = Callable[[], int]
+
+
+def ligacoes_da_entrada(entrada: dict) -> dict[str, str]:
+    """Papel -> entidade: os papéis do acontecimento e as referências nos seus dados (P7)."""
+    dados = {nome: valor_de_json(v) for nome, v in entrada["dados"].items()}
+    return {**entrada["papeis"], **referencias(dados)}
 
 
 class Particao:
@@ -87,13 +102,13 @@ class Particao:
                 "versao_tipo": self._tipos[acontecimento.tipo].versao,
                 "fonte": self.fonte,
                 "papeis": acontecimento.papeis,
-                "dados": {k: v.para_json() for k, v in acontecimento.dados.items()},
+                "dados": {k: valor_para_json(v) for k, v in acontecimento.dados.items()},
                 "autor": acontecimento.autor,
                 "proposito": acontecimento.proposito,
                 "chave": acontecimento.chave,
                 "instante": instante,
                 "sensibilidade": self._tipos[acontecimento.tipo].sensibilidade,
-                "efeitos": [[e, r, v.para_json()] for e, r, v in decisao.efeitos],
+                "efeitos": [[e, r, valor_para_json(v)] for e, r, v in decisao.efeitos],
             }
             self._acrescentar_ao_disco(entrada)
             self._aplicar(entrada)
@@ -116,11 +131,11 @@ class Particao:
         tipo = self._tipos[entrada["tipo"]]
         if not (tipo.ao_vencer and tipo.prazo_campo):
             return
-        duracao = entrada["dados"][tipo.prazo_campo]["q"]
+        duracao = valor_de_json(entrada["dados"][tipo.prazo_campo]).quantia
         acontecimento = Acontecimento(
             tipo=tipo.ao_vencer,
             papeis=dict(entrada["papeis"]),
-            dados={k: Valor.de_json(v) for k, v in entrada["dados"].items()},
+            dados={k: valor_de_json(v) for k, v in entrada["dados"].items()},
             autor=f"fonte:{self.fonte}",
             proposito="vencimento_de_prazo",
         )
@@ -141,11 +156,11 @@ class Particao:
         """Aplica os efeitos registrados. A recuperação usa o mesmo caminho, sem re-decidir."""
         for entidade, relacao, valor in entrada["efeitos"]:
             self._estado.setdefault((entidade, relacao), []).append(
-                (entrada["instante"], Valor.de_json(valor), entrada["id"])
+                (entrada["instante"], valor_de_json(valor), entrada["id"])
             )
-        self._ligacoes[entrada["id"]] = dict(entrada["papeis"])
+        self._ligacoes[entrada["id"]] = ligacoes_da_entrada(entrada)
         if entrada["chave"]:
-            efeitos = tuple((e, r, Valor.de_json(v)) for e, r, v in entrada["efeitos"])
+            efeitos = tuple((e, r, valor_de_json(v)) for e, r, v in entrada["efeitos"])
             self._idempotencia[entrada["chave"]] = Decisao(
                 aceita=True, acontecimento_id=entrada["id"], efeitos=efeitos
             )

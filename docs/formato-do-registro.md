@@ -1,0 +1,52 @@
+# Formato do registro
+
+O contrato entre implementações do núcleo. Um registro gravado por uma implementação precisa ser lido por qualquer
+outra. Este documento é a referência; a suíte de conformidade é a prova.
+
+## Arquivo
+
+- Um arquivo por partição, em UTF-8, com **uma entrada JSON por linha** (JSON Lines).
+- Uma entrada só existe no arquivo depois de sincronizada com o disco. A partição só responde "aceita" depois disso.
+- Linhas em branco são ignoradas na leitura.
+
+## Entrada
+
+| Campo | Tipo | Significado |
+|---|---|---|
+| `id` | texto | `"{fonte}/p{indice}/{n}"`, com `n` começando em 1 e sem lacunas |
+| `tipo` | texto | Nome do tipo de acontecimento |
+| `versao_tipo` | inteiro | Versão do tipo quando o acontecimento foi decidido |
+| `fonte` | texto | Fonte dona da partição |
+| `papeis` | objeto texto → texto | Papel → entidade |
+| `dados` | objeto texto → valor | Campo → valor (ver abaixo) |
+| `autor` | texto | Quem pediu o acontecimento |
+| `proposito` | texto | Para quê |
+| `chave` | texto ou `null` | Chave de idempotência |
+| `instante` | inteiro | Milissegundos, dado pelo relógio da partição |
+| `sensibilidade` | texto | Classe das ligações que o acontecimento cria |
+| `efeitos` | lista de `[entidade, relação, valor]` | O estado novo de cada par tocado, já decidido |
+
+A recuperação aplica `efeitos` como estão: **nunca decide de novo**. Por isso uma entrada continua válida depois de
+as regras mudarem de versão.
+
+## Valor
+
+Todo valor é um objeto com o campo `t`, que nomeia o tipo.
+
+| `t` | Forma | Exemplo |
+|---|---|---|
+| `quantia` | `{"t":"quantia","q":<inteiro>,"u":<unidade>}` | `{"t":"quantia","q":180000,"u":"BRL"}` |
+| `texto` | `{"t":"texto","v":<texto>}` | `{"t":"texto","v":"Rua das Flores"}` |
+| `instante` | `{"t":"instante","v":<inteiro ms>}` | `{"t":"instante","v":1764979200000}` |
+| `booleano` | `{"t":"booleano","v":<true/false>}` | `{"t":"booleano","v":true}` |
+| `referencia` | `{"t":"referencia","v":<entidade>}` | `{"t":"referencia","v":"endereco:123"}` |
+| `registro` | `{"t":"registro","v":{<campo>:<valor>,...}}` | `{"t":"registro","v":{"cidade":{"t":"texto","v":"Recife"}}}` |
+
+- Dinheiro é quantia em **centavos inteiros**. Não existe número com casas decimais no registro.
+- A espécie de uma entidade é o trecho antes do primeiro `:` (`pessoa:Maria` é da espécie `pessoa`).
+
+## Ligações de uma entrada
+
+As ligações de um acontecimento são seus `papeis` mais **toda referência nos `dados`**, inclusive dentro de registros.
+O papel de uma referência é o caminho do campo: `entrega` para um campo de topo, `endereco.condominio` para um campo
+dentro de um registro.

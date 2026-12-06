@@ -8,10 +8,15 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 
-from .modelo import Acontecimento, Decisao, Recusa, Relacao, TipoDeAcontecimento, Valor
+from .modelo import Acontecimento, Decisao, Quantia, Recusa, Relacao, TipoDeAcontecimento, Valor
 
 LerEstado = Callable[[str, str], Valor | None]
 Pertence = Callable[[str], bool]
+
+MOTIVOS = {
+    "unidade": "unidade incompatível com a relação",
+    "tipo": "valor incompatível com o tipo da relação",
+}
 
 
 def _recusa(regra: str, versao: int, motivo: str, **detalhes) -> Decisao:
@@ -60,26 +65,20 @@ def decidir(
         if efeito.campo not in acontecimento.dados:
             return _recusa("dados", tipo.versao, "campo ausente", campo=efeito.campo)
         valor = acontecimento.dados[efeito.campo]
-        if valor.unidade != relacao.unidade:
-            return _recusa(
-                "unidade",
-                tipo.versao,
-                "unidade incompatível com a relação",
-                relacao=relacao.nome,
-                esperada=relacao.unidade,
-                recebida=valor.unidade,
-            )
+        problema = relacao.tipo.problema(valor)
+        if problema:
+            regra, detalhes = problema
+            return _recusa(regra, tipo.versao, MOTIVOS[regra], relacao=relacao.nome, **detalhes)
 
         chave = (entidade, relacao.nome)
-        atual = provisorio.get(chave) or ler_estado(entidade, relacao.nome)
-        atual = atual or Valor(0, relacao.unidade)
         if efeito.operacao == "=":
-            novo = valor
-        elif efeito.operacao == "+=":
-            novo = Valor(atual.quantia + valor.quantia, relacao.unidade)
-        else:
-            novo = Valor(atual.quantia - valor.quantia, relacao.unidade)
-        provisorio[chave] = novo
+            provisorio[chave] = valor
+            continue
+        # += e -= só existem para quantia: o registro do tipo garante (Ecossistema.registrar_tipo).
+        atual = provisorio.get(chave) or ler_estado(entidade, relacao.nome)
+        atual = atual or Quantia(0, valor.unidade)
+        sinal = 1 if efeito.operacao == "+=" else -1
+        provisorio[chave] = Quantia(atual.quantia + sinal * valor.quantia, valor.unidade)
 
     for (entidade, nome_relacao), novo in provisorio.items():
         for invariante in relacoes[nome_relacao].invariantes:
@@ -91,7 +90,7 @@ def decidir(
                     entidade=entidade,
                     relacao=nome_relacao,
                     valor_resultante=novo.quantia,
-                    unidade=novo.unidade,
+                    unidade=novo.unidade,  # invariantes só existem em relações de quantia
                 )
 
     efeitos = tuple((e, r, v) for (e, r), v in provisorio.items())

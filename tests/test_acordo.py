@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from conftest import CARTAO, SETE_DIAS
 
+from ecossistema import Booleano
 from ecossistema.cartorio import CONFIRMADO, DESFEITO, EM_ANDAMENTO
 from ecossistema.compromisso import AUTORIZADOR, BANCO, EMISSOR, brl
 
@@ -48,14 +49,14 @@ def test_c11_registro_do_banco_so_tem_autores_do_banco(cenario):
 
 def test_c12_expiracao_desfaz_o_acordo_e_compensa_o_pedido(cenario):
     cenario.comprar()
-    assert cenario.eco.ler("pedido:compra-987", "pedido_vigente").quantia == 1
+    assert cenario.eco.ler("pedido:compra-987", "pedido_vigente") == Booleano(True)
     cenario.relogio.avancar(SETE_DIAS + 1)
     cenario.eco.processar_prazos()
     assert cenario.cartorio.situacao("compra-987") == DESFEITO
 
     cancelamentos = cenario.marketplace.reagir()
     assert len(cancelamentos) == 1 and cancelamentos[0].aceita
-    assert cenario.eco.ler("pedido:compra-987", "pedido_vigente").quantia == 0
+    assert cenario.eco.ler("pedido:compra-987", "pedido_vigente") == Booleano(False)
     assert any(
         e["tipo"] == "cancelamento"
         for e in cenario.eco.registro_de("marketplace", "pedido:compra-987")

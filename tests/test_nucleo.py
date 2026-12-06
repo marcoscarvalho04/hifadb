@@ -12,8 +12,9 @@ from ecossistema import (
     Particao,
     Permissao,
     Relacao,
+    Quantia,
     TipoDeAcontecimento,
-    Valor,
+    TipoQuantia,
     indice_da_particao,
 )
 
@@ -22,8 +23,8 @@ EMISSOR = "sistema:emissor"
 AUTORIZADOR = "sistema:autorizador"
 
 
-def brl(reais: int) -> Valor:
-    return Valor(reais * 100, "BRL")
+def brl(reais: int) -> Quantia:
+    return Quantia(reais * 100, "BRL")
 
 
 class Relogio:
@@ -42,14 +43,14 @@ def montar(diretorio, particoes_banco: int = 1) -> tuple[Ecossistema, Relogio]:
         Relacao(
             nome="limite_disponivel",
             significado="Crédito ainda disponível para compras no cartão",
-            unidade="BRL",
+            tipo=TipoQuantia("BRL"),
             dona="banco",
             invariantes=(
                 Invariante(
                     nome="nunca_negativo",
                     texto="O limite disponível de um cartão nunca fica negativo.",
                     comparacao=">=",
-                    limite=Valor(0, "BRL"),
+                    limite=Quantia(0, "BRL"),
                     versao=3,
                 ),
             ),
@@ -101,7 +102,7 @@ def emitir(eco: Ecossistema, cartao: str = CARTAO, reais: int = 5000) -> None:
 
 def reserva(cartao: str = CARTAO, reais: int = 1800, autor: str = AUTORIZADOR,
             proposito: str = "autorizar_pagamento", chave: str | None = None,
-            valor: Valor | None = None) -> Acontecimento:
+            valor: Quantia | None = None) -> Acontecimento:
     return Acontecimento(
         "reserva",
         {"cartao": cartao, "a_favor_de": "fonte:marketplace"},
@@ -238,6 +239,6 @@ def test_c13_escrita_numa_particao_nao_toca_a_outra(tmp_path):
 
 
 def test_c14_unidade_incompativel_e_recusada(eco):
-    decisao = eco.escrever(reserva(valor=Valor(1, "quantidade")))
+    decisao = eco.escrever(reserva(valor=Quantia(1, "quantidade")))
     assert not decisao.aceita and decisao.recusa.regra == "unidade"
     assert eco.ler(CARTAO, "limite_disponivel") == brl(5000)

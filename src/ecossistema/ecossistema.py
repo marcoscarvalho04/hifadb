@@ -5,7 +5,15 @@ from __future__ import annotations
 import zlib
 from pathlib import Path
 
-from .modelo import Acontecimento, Decisao, Relacao, TipoDeAcontecimento, Valor
+from .modelo import (
+    OPERACOES_ARITMETICAS,
+    Acontecimento,
+    Decisao,
+    Relacao,
+    TipoDeAcontecimento,
+    TipoQuantia,
+    Valor,
+)
 from .particao import Particao, Relogio
 
 
@@ -32,6 +40,15 @@ class Ecossistema:
         self.relacoes[relacao.nome] = relacao
 
     def registrar_tipo(self, tipo: TipoDeAcontecimento) -> None:
+        """Falha cedo: um efeito precisa de relação conhecida, e `+=`/`-=` só existem para quantia."""
+        for efeito in tipo.efeitos:
+            relacao = self.relacoes.get(efeito.relacao)
+            if relacao is None:
+                raise ValueError(f"{tipo.nome}: relação desconhecida {efeito.relacao}")
+            if efeito.operacao in OPERACOES_ARITMETICAS and not isinstance(relacao.tipo, TipoQuantia):
+                raise ValueError(
+                    f"{tipo.nome}: {efeito.operacao} não vale para {relacao.nome}, do tipo {relacao.tipo.nome}"
+                )
         self.tipos[tipo.nome] = tipo
 
     def particao(self, fonte: str, indice: int) -> Particao:

@@ -16,7 +16,9 @@ from .modelo import (
     Permissao,
     Relacao,
     TipoDeAcontecimento,
-    Valor,
+    TipoQuantia,
+    BOOLEANO,
+    Quantia,
 )
 
 EMISSOR = "sistema:emissor"
@@ -31,7 +33,7 @@ def _nunca_negativo(relacao: str) -> tuple[Invariante, ...]:
             nome=f"{relacao}_nunca_negativo",
             texto=f"{relacao} nunca fica negativo.",
             comparacao=">=",
-            limite=Valor(0, "BRL"),
+            limite=Quantia(0, "BRL"),
         ),
     )
 
@@ -43,9 +45,9 @@ def registrar_dominio(eco: Ecossistema) -> None:
         ("limite_utilizado", "Crédito usado por compras capturadas"),
         ("reserva_aberta", "Valor de uma reserva que ainda não teve desfecho"),
     ):
-        eco.registrar_relacao(Relacao(nome, significado, "BRL", "banco", _nunca_negativo(nome)))
+        eco.registrar_relacao(Relacao(nome, significado, TipoQuantia("BRL"), "banco", _nunca_negativo(nome)))
     eco.registrar_relacao(
-        Relacao("pedido_vigente", "1 se o pedido está vigente, 0 se foi cancelado", "quantidade", "marketplace")
+        Relacao("pedido_vigente", "Se o pedido está vigente (não foi cancelado)", BOOLEANO, "marketplace")
     )
 
     eco.registrar_tipo(
@@ -121,7 +123,7 @@ def registrar_dominio(eco: Ecossistema) -> None:
             papeis=("pedido", "comprador", "loja", "reserva"),
             ancora="pedido",
             permissao=Permissao("Só o checkout cria pedidos.", frozenset({CHECKOUT}), "concluir_compra"),
-            efeitos=(Efeito("pedido", "pedido_vigente", "=", "um"),),
+            efeitos=(Efeito("pedido", "pedido_vigente", "=", "vigente"),),
         )
     )
     eco.registrar_tipo(
@@ -131,13 +133,13 @@ def registrar_dominio(eco: Ecossistema) -> None:
             papeis=("pedido",),
             ancora="pedido",
             permissao=Permissao("Só o checkout cancela pedidos.", frozenset({CHECKOUT}), "desfazer_compra"),
-            efeitos=(Efeito("pedido", "pedido_vigente", "=", "zero"),),
+            efeitos=(Efeito("pedido", "pedido_vigente", "=", "vigente"),),
         )
     )
 
 
-def brl(reais: int) -> Valor:
-    return Valor(reais * 100, "BRL")
+def brl(reais: int) -> Quantia:
+    return Quantia(reais * 100, "BRL")
 
 
 def entidade_reserva(acordo: str, cartao: str) -> str:
@@ -151,24 +153,24 @@ class Banco:
     def __init__(self, eco: Ecossistema) -> None:
         self._eco = eco
 
-    def emitir(self, cartao: str, limite: Valor) -> Decisao:
+    def emitir(self, cartao: str, limite: Quantia) -> Decisao:
         return self._eco.escrever(
             Acontecimento("emissao", {"cartao": cartao}, {"limite": limite}, EMISSOR, "emitir_cartao")
         )
 
-    def reservar(self, acordo: str, cartao: str, valor: Valor, prazo_ms: int, a_favor_de: str) -> Decisao:
+    def reservar(self, acordo: str, cartao: str, valor: Quantia, prazo_ms: int, a_favor_de: str) -> Decisao:
         return self._eco.escrever(
             Acontecimento(
                 "reserva",
                 {"cartao": cartao, "reserva": entidade_reserva(acordo, cartao), "a_favor_de": a_favor_de},
-                {"valor": valor, "prazo": Valor(prazo_ms, "ms")},
+                {"valor": valor, "prazo": Quantia(prazo_ms, "ms")},
                 AUTORIZADOR,
                 "autorizar_pagamento",
                 chave=f"{acordo}/reserva",
             )
         )
 
-    def capturar(self, acordo: str, cartao: str, valor: Valor) -> Decisao:
+    def capturar(self, acordo: str, cartao: str, valor: Quantia) -> Decisao:
         return self._eco.escrever(
             Acontecimento(
                 "captura",

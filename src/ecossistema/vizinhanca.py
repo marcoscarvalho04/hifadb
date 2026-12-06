@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 from .ecossistema import Ecossistema
 from .fluxo import Leitor
+from .particao import ligacoes_da_entrada
 
 
 @dataclass(frozen=True)
@@ -39,9 +40,10 @@ class Vizinhanca:
         return dict(self._papeis.get(acontecimento, {}))
 
     def _tratar(self, entrada: dict) -> None:
-        self._papeis[entrada["id"]] = dict(entrada["papeis"])
+        ligacoes = ligacoes_da_entrada(entrada)
+        self._papeis[entrada["id"]] = ligacoes
         sensibilidade = entrada.get("sensibilidade", "comum")
-        for papel, entidade in entrada["papeis"].items():
+        for papel, entidade in ligacoes.items():
             self._por_entidade.setdefault(entidade, []).append(
                 Ligacao(entrada["id"], entrada["tipo"], papel, sensibilidade)
             )

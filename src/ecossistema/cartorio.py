@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 from .compromisso import CHECKOUT, Banco, entidade_reserva
 from .ecossistema import Ecossistema
-from .modelo import Acontecimento, Decisao, Valor
+from .modelo import Acontecimento, Booleano, Decisao, Quantia
 
 EM_ANDAMENTO = "em_andamento"
 CONFIRMADO = "confirmado"
@@ -73,7 +73,7 @@ class Marketplace:
         self._cartorio = cartorio
 
     def comprar(self, acordo_id: str, comprador: str, loja: str, cartao: str,
-                valor: Valor, prazo_ms: int) -> str:
+                valor: Quantia, prazo_ms: int) -> str:
         pedido = f"pedido:{acordo_id}"
         self._cartorio.abrir(Acordo(acordo_id, ("marketplace", "banco"), cartao, pedido))
 
@@ -87,7 +87,7 @@ class Marketplace:
                 "pedido_criado",
                 {"pedido": pedido, "comprador": comprador, "loja": loja,
                  "reserva": entidade_reserva(acordo_id, cartao)},
-                {"um": Valor(1, "quantidade")},
+                {"vigente": Booleano(True)},
                 CHECKOUT,
                 "concluir_compra",
                 chave=f"{acordo_id}/pedido",
@@ -96,7 +96,7 @@ class Marketplace:
         self._cartorio.testemunhar(acordo_id, "pedido", criado)
         return self._cartorio.situacao(acordo_id)
 
-    def capturar(self, acordo_id: str, valor: Valor) -> str:
+    def capturar(self, acordo_id: str, valor: Quantia) -> str:
         acordo = self._cartorio.acordo(acordo_id)
         captura = self._banco.capturar(acordo_id, acordo.cartao, valor)
         self._cartorio.testemunhar(acordo_id, "captura", captura)
@@ -107,13 +107,13 @@ class Marketplace:
         decisoes = []
         for acordo in self._cartorio.acordos():
             vigente = self._eco.ler(acordo.pedido, "pedido_vigente")
-            if self._cartorio.situacao(acordo.id) == DESFEITO and vigente and vigente.quantia == 1:
+            if self._cartorio.situacao(acordo.id) == DESFEITO and vigente == Booleano(True):
                 decisoes.append(
                     self._eco.escrever(
                         Acontecimento(
                             "cancelamento",
                             {"pedido": acordo.pedido},
-                            {"zero": Valor(0, "quantidade")},
+                            {"vigente": Booleano(False)},
                             CHECKOUT,
                             "desfazer_compra",
                             chave=f"{acordo.id}/cancelamento",

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from .ecossistema import Ecossistema
 from .fluxo import Leitor
-from .modelo import Valor
+from .modelo import Valor, valor_de_json
 
 
 @dataclass(frozen=True)
@@ -33,4 +33,4 @@ class Avisos:
     def _tratar(self, entrada: dict) -> None:
         for entidade, relacao, valor in entrada["efeitos"]:
             for receber in self._inscricoes.get(relacao, []):
-                receber(Aviso(entidade, relacao, Valor.de_json(valor), entrada["id"]))
+                receber(Aviso(entidade, relacao, valor_de_json(valor), entrada["id"]))
