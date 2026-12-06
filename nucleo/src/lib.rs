@@ -4,6 +4,8 @@
 //! O formato do registro está em `docs/formato-do-registro.md`.
 
 pub mod acontecimento;
+mod arquivos;
+pub mod avisos;
 pub mod cartorio;
 pub mod consulta;
 pub mod cotas;
@@ -19,6 +21,7 @@ pub mod valor;
 pub mod vizinhanca;
 
 pub use acontecimento::{Acontecimento, Decisao, Entrada, Recusa};
+pub use avisos::{Aviso, Avisos, Inscricao};
 pub use cartorio::{Acordo, Cartorio};
 pub use consulta::{Interrupcao, Orcamento, Resultado, Travessia, atravessar};
 pub use dominio::Dominio;

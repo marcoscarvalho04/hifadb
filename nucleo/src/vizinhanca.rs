@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::acontecimento::Entrada;
+use crate::arquivos::cortar_linha_incompleta;
 use crate::ecossistema::{Ecossistema, indice_da_particao};
 use crate::fluxo::{Leitor, Marca};
 
@@ -51,22 +52,6 @@ pub struct Vizinhanca {
     por_entidade: HashMap<String, BTreeMap<String, Vec<Ligacao>>>,
     vistas: HashSet<(String, String, String)>,
     examinadas: Cell<u64>,
-}
-
-/// Uma queda no meio de uma linha a deixa sem LF; o que vier depois se colaria a ela. O resto incompleto sai: o
-/// leitor entrega de novo o que ele continha.
-fn cortar_linha_incompleta(caminho: &std::path::Path) -> io::Result<()> {
-    let conteudo = fs::read(caminho)?;
-    if conteudo.last().is_some_and(|b| *b != b'\n') {
-        let fim = conteudo
-            .iter()
-            .rposition(|b| *b == b'\n')
-            .map_or(0, |i| i + 1);
-        let arquivo = OpenOptions::new().write(true).open(caminho)?;
-        arquivo.set_len(fim as u64)?;
-        arquivo.sync_all()?;
-    }
-    Ok(())
 }
 
 impl Vizinhanca {
