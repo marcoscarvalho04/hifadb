@@ -34,3 +34,7 @@ O cenário `conformidade/cenarios/07-prazos.json` cria uma reserva de prazo 10 e
 O cenário 07 tem 3 partições. Ele espera a expiração no instante 105: leitura do "agora" em 104 e escrita aceita em 105. Se o relógio fosse lido uma vez por partição, a expiração cairia em 106, então o passo distingue os dois comportamentos.
 
 Ressalva de leitura: a expiração aceita lê o relógio de novo, para o instante da entrada. Então, quando há expiração, uma chamada lê o relógio mais de uma vez no total. O critério foi julgado como "uma leitura de 'agora' por chamada, independente do número de partições". Essa é a redação do LEIAME atualizado e da spec 06, que continua exigindo uma leitura por escrita aceita. Numa leitura literal de "uma única vez", o caso com expiração aceita não cumpre.
+
+## Decisão humana (2026-12-06)
+
+C1 fechado: a execução de `cargo test` é aceita como prova de "todos passam". Saída real na homologação: 28 testes, 28 passam.
