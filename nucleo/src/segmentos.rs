@@ -126,12 +126,27 @@ impl Segmentos {
                 .filter(|n| n.ends_with(".jsonl"))
                 .collect();
             nomes.sort();
-            for nome_do_arquivo in nomes {
-                let caminho = base.join(&nome_do_arquivo);
-                let indice = Self::indice_ou_reconstruir(&caminho)?;
+            // O nome diz onde cada segmento começa; a quantidade sai da diferença para o seguinte. Só o índice do
+            // último é lido, para a abertura não crescer com o número de segmentos (spec 04, intenção).
+            let primeiras = nomes
+                .iter()
+                .map(|n| {
+                    n.trim_end_matches(".jsonl")
+                        .parse::<u64>()
+                        .map_err(io::Error::other)
+                })
+                .collect::<io::Result<Vec<u64>>>()?;
+            for (k, nome_do_arquivo) in nomes.iter().enumerate() {
+                let caminho = base.join(nome_do_arquivo);
+                let quantidade = match primeiras.get(k + 1) {
+                    Some(seguinte) if caminho.with_extension("indice.json").exists() => {
+                        seguinte - primeiras[k]
+                    }
+                    _ => Self::indice_ou_reconstruir(&caminho)?.quantidade,
+                };
                 fechados.push(Fechado {
-                    primeira: indice.primeira,
-                    quantidade: indice.quantidade,
+                    primeira: primeiras[k],
+                    quantidade,
                 });
             }
         }
@@ -189,12 +204,9 @@ impl Segmentos {
         Ok(indice)
     }
 
+    /// Um índice ausente ou ilegível é refeito a partir do segmento, que é a verdade.
     fn ler_indice(&self, fechado: Fechado) -> io::Result<Indice> {
-        let caminho = self
-            .base
-            .join(nome(fechado.primeira))
-            .with_extension("indice.json");
-        serde_json::from_str(&fs::read_to_string(caminho)?).map_err(io::Error::other)
+        Self::indice_ou_reconstruir(&self.caminho_do_fechado(fechado))
     }
 
     fn caminho_do_fechado(&self, fechado: Fechado) -> PathBuf {
