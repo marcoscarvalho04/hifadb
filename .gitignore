@@ -1,0 +1,11 @@
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+
+# Rust
+target/
+
+# Dados gerados por execuções locais
+*.jsonl
