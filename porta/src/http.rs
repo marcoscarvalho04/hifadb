@@ -1,0 +1,161 @@
+//! O mínimo de HTTP/1.1 que a porta fala: pedido com `Content-Length`, resposta JSON, conexão mantida.
+
+use std::collections::{BTreeMap, HashMap};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+
+use serde_json::Value;
+
+pub const LIMITE_DO_CORPO: usize = 1 << 20;
+const LIMITE_DO_CABECALHO: usize = 64 << 10;
+
+pub struct Pedido {
+    pub metodo: String,
+    pub caminho: String,
+    pub consulta: BTreeMap<String, String>,
+    /// Nomes em minúsculas.
+    pub cabecalhos: HashMap<String, String>,
+    pub corpo: Vec<u8>,
+}
+
+impl Pedido {
+    /// HTTP/1.1 mantém a conexão, a menos que o pedido diga o contrário.
+    pub fn fechar(&self) -> bool {
+        self.cabecalhos
+            .get("connection")
+            .is_some_and(|c| c.eq_ignore_ascii_case("close"))
+    }
+}
+
+#[derive(Debug)]
+pub enum Falha {
+    /// O outro lado fechou entre pedidos: não há o que responder.
+    Fechada,
+    Malformado,
+    Grande,
+    Io(io::Error),
+}
+
+fn linha(leitor: &mut BufReader<TcpStream>, lidos: &mut usize) -> Result<String, Falha> {
+    let mut bytes = Vec::new();
+    let n = leitor
+        .by_ref()
+        .take((LIMITE_DO_CABECALHO - *lidos) as u64 + 1)
+        .read_until(b'\n', &mut bytes)
+        .map_err(Falha::Io)?;
+    *lidos += n;
+    if *lidos > LIMITE_DO_CABECALHO {
+        return Err(Falha::Grande);
+    }
+    let texto = String::from_utf8(bytes).map_err(|_| Falha::Malformado)?;
+    Ok(texto.trim_end_matches(['\r', '\n']).to_string())
+}
+
+fn decodificar(texto: &str) -> Option<String> {
+    let bytes = texto.as_bytes();
+    let mut saida = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' => {
+                let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
+                saida.push(u8::from_str_radix(hex, 16).ok()?);
+                i += 3;
+            }
+            b'+' => {
+                saida.push(b' ');
+                i += 1;
+            }
+            b => {
+                saida.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(saida).ok()
+}
+
+/// Lê um pedido inteiro. Corpo acima de `LIMITE_DO_CORPO` volta `Grande` sem ser lido.
+pub fn ler_pedido(leitor: &mut BufReader<TcpStream>) -> Result<Pedido, Falha> {
+    let mut lidos = 0;
+    let inicial = linha(leitor, &mut lidos)?;
+    if inicial.is_empty() && lidos == 0 {
+        return Err(Falha::Fechada);
+    }
+    let mut partes = inicial.split(' ');
+    let (Some(metodo), Some(alvo), Some(versao)) = (partes.next(), partes.next(), partes.next())
+    else {
+        return Err(Falha::Malformado);
+    };
+    if !versao.starts_with("HTTP/1.") {
+        return Err(Falha::Malformado);
+    }
+    let (caminho, consulta) = alvo.split_once('?').unwrap_or((alvo, ""));
+    let mut pares = BTreeMap::new();
+    for par in consulta.split('&').filter(|p| !p.is_empty()) {
+        let (k, v) = par.split_once('=').unwrap_or((par, ""));
+        pares.insert(
+            decodificar(k).ok_or(Falha::Malformado)?,
+            decodificar(v).ok_or(Falha::Malformado)?,
+        );
+    }
+    let mut cabecalhos = HashMap::new();
+    loop {
+        let l = linha(leitor, &mut lidos)?;
+        if l.is_empty() {
+            break;
+        }
+        let (nome, valor) = l.split_once(':').ok_or(Falha::Malformado)?;
+        cabecalhos.insert(nome.trim().to_ascii_lowercase(), valor.trim().to_string());
+    }
+    let tamanho: usize = match cabecalhos.get("content-length") {
+        Some(n) => n.parse().map_err(|_| Falha::Malformado)?,
+        None => 0,
+    };
+    if tamanho > LIMITE_DO_CORPO {
+        return Err(Falha::Grande);
+    }
+    let mut corpo = vec![0; tamanho];
+    leitor.read_exact(&mut corpo).map_err(Falha::Io)?;
+    Ok(Pedido {
+        metodo: metodo.to_string(),
+        caminho: decodificar(caminho).ok_or(Falha::Malformado)?,
+        consulta: pares,
+        cabecalhos,
+        corpo,
+    })
+}
+
+fn razao(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        413 => "Payload Too Large",
+        422 => "Unprocessable Content",
+        503 => "Service Unavailable",
+        _ => "Internal Server Error",
+    }
+}
+
+pub fn responder(
+    fluxo: &mut TcpStream,
+    status: u16,
+    corpo: &Value,
+    fechar: bool,
+) -> io::Result<()> {
+    let corpo = serde_json::to_vec(corpo).map_err(io::Error::other)?;
+    let conexao = if fechar { "close" } else { "keep-alive" };
+    let mut saida = format!(
+        "HTTP/1.1 {status} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {conexao}\r\n\r\n",
+        razao(status),
+        corpo.len()
+    )
+    .into_bytes();
+    saida.extend_from_slice(&corpo);
+    fluxo.write_all(&saida)?;
+    fluxo.flush()
+}

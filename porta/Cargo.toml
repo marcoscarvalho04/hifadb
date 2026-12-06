@@ -1,0 +1,11 @@
+[package]
+name = "porta"
+version = "0.1.0"
+edition = "2024"
+description = "Porta do ecossistema: HTTP/1.1 com JSON, identidade, propósito e lotes de chamadores concorrentes"
+publish = false
+
+[dependencies]
+nucleo = { path = "../nucleo" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
