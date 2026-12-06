@@ -104,6 +104,8 @@ impl Cache {
 struct Fechado {
     primeira: u64,
     quantidade: u64,
+    /// O segmento está no armazenamento frio (spec 22).
+    frio: bool,
 }
 
 impl Fechado {
@@ -114,6 +116,8 @@ impl Fechado {
 
 pub struct Segmentos {
     base: PathBuf,
+    /// Onde ficam os segmentos que desceram; `None` sem armazenamento frio.
+    frio: Option<PathBuf>,
     limite: usize,
     fechados: Vec<Fechado>,
     aberto: Vec<Entrada>,
@@ -128,9 +132,32 @@ pub struct Segmentos {
     pub segmentos_lidos: Cell<u64>,
     /// Quantos índices de segmento fechado foram lidos do disco (spec 10).
     pub indices_lidos: Cell<u64>,
+    /// Quantos arquivos frios (segmento ou índice) foram abertos (spec 22).
+    pub frios_lidos: Cell<u64>,
     cache: RefCell<Cache>,
     /// Quantas vezes o registro foi sincronizado com o disco (spec 09, C5–C7).
     pub sincronizacoes: u64,
+}
+
+/// Os nomes `.jsonl` de uma pasta, se ela existe.
+fn nomes_de_segmentos(pasta: &Path) -> io::Result<Vec<String>> {
+    if !pasta.is_dir() {
+        return Ok(Vec::new());
+    }
+    Ok(fs::read_dir(pasta)?
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".jsonl"))
+        .collect())
+}
+
+/// Apagar o que já não existe não é erro.
+fn ausente(e: io::Error) -> io::Result<()> {
+    if e.kind() == io::ErrorKind::NotFound {
+        Ok(())
+    } else {
+        Err(e)
+    }
 }
 
 fn nome(primeira: u64) -> String {
@@ -169,7 +196,12 @@ pub(crate) fn gravar_atomicamente(caminho: &Path, conteudo: &[u8]) -> io::Result
 }
 
 impl Segmentos {
-    pub fn abrir(base: PathBuf, limite: usize, indices_em_memoria: usize) -> io::Result<Self> {
+    pub fn abrir(
+        base: PathBuf,
+        frio: Option<PathBuf>,
+        limite: usize,
+        indices_em_memoria: usize,
+    ) -> io::Result<Self> {
         assert!(limite > 0, "o limite de entradas por segmento é positivo");
         if let Some(pai) = base.parent() {
             fs::create_dir_all(pai)?;
@@ -177,25 +209,42 @@ impl Segmentos {
         let mut fechados = Vec::new();
         // Os índices lidos ao abrir já entram em memória: abrir conta como a primeira leitura deles.
         let mut lidos = Vec::new();
-        if base.is_dir() {
-            let mut nomes: Vec<String> = fs::read_dir(&base)?
-                .filter_map(Result::ok)
-                .map(|e| e.file_name().to_string_lossy().into_owned())
-                .filter(|n| n.ends_with(".jsonl"))
-                .collect();
-            nomes.sort();
+        let mornos = nomes_de_segmentos(&base)?;
+        let frios = match &frio {
+            Some(f) => nomes_de_segmentos(f)?,
+            None => Vec::new(),
+        };
+        // Um segmento nos dois lugares caiu entre copiar e apagar: a cópia fria já foi conferida, e a descida termina.
+        for nome_do_arquivo in mornos.iter().filter(|n| frios.contains(n)) {
+            let caminho = base.join(nome_do_arquivo);
+            fs::remove_file(caminho.with_extension("indice.json")).or_else(ausente)?;
+            fs::remove_file(&caminho)?;
+        }
+        let mut nomes: Vec<(String, bool)> = mornos
+            .into_iter()
+            .filter(|n| !frios.contains(n))
+            .map(|n| (n, false))
+            .chain(frios.iter().map(|n| (n.clone(), true)))
+            .collect();
+        nomes.sort();
+        if !nomes.is_empty() {
             // O nome diz onde cada segmento começa; a quantidade sai da diferença para o seguinte. Só o índice do
             // último é lido, para a abertura não crescer com o número de segmentos (spec 04, intenção).
             let primeiras = nomes
                 .iter()
-                .map(|n| {
+                .map(|(n, _)| {
                     n.trim_end_matches(".jsonl")
                         .parse::<u64>()
                         .map_err(io::Error::other)
                 })
                 .collect::<io::Result<Vec<u64>>>()?;
-            for (k, nome_do_arquivo) in nomes.iter().enumerate() {
-                let caminho = base.join(nome_do_arquivo);
+            for (k, (nome_do_arquivo, e_frio)) in nomes.iter().enumerate() {
+                let pasta = if *e_frio {
+                    frio.as_ref().expect("listado do frio")
+                } else {
+                    &base
+                };
+                let caminho = pasta.join(nome_do_arquivo);
                 let quantidade = match primeiras.get(k + 1) {
                     Some(seguinte) if caminho.with_extension("indice.json").exists() => {
                         seguinte - primeiras[k]
@@ -210,6 +259,7 @@ impl Segmentos {
                 fechados.push(Fechado {
                     primeira: primeiras[k],
                     quantidade,
+                    frio: *e_frio,
                 });
             }
         }
@@ -226,6 +276,7 @@ impl Segmentos {
             .open(&caminho_aberto)?;
         let mut segmentos = Segmentos {
             base,
+            frio,
             limite,
             fechados,
             ultima: aberto.last().cloned(),
@@ -237,6 +288,7 @@ impl Segmentos {
             arquivo: Some(arquivo),
             segmentos_lidos: Cell::new(0),
             indices_lidos: Cell::new(0),
+            frios_lidos: Cell::new(0),
             cache: RefCell::new(Cache {
                 limite: indices_em_memoria,
                 indices: HashMap::new(),
@@ -286,6 +338,7 @@ impl Segmentos {
         if let Some(indice) = self.cache.borrow_mut().pegar(fechado.primeira) {
             return Ok(indice);
         }
+        self.contar_frio(fechado);
         let indice = Rc::new(Self::indice_ou_reconstruir(
             &self.caminho_do_fechado(fechado),
         )?);
@@ -302,7 +355,52 @@ impl Segmentos {
     }
 
     fn caminho_do_fechado(&self, fechado: Fechado) -> PathBuf {
-        self.base.join(format!("{}.jsonl", nome(fechado.primeira)))
+        let pasta = match (&self.frio, fechado.frio) {
+            (Some(frio), true) => frio,
+            _ => &self.base,
+        };
+        pasta.join(format!("{}.jsonl", nome(fechado.primeira)))
+    }
+
+    fn contar_frio(&self, fechado: Fechado) {
+        if fechado.frio {
+            self.frios_lidos.set(self.frios_lidos.get() + 1);
+        }
+    }
+
+    /// Desce para o frio os fechados mornos, menos os `manter` mais recentes. Cada um é copiado, sincronizado,
+    /// conferido pelo crc32 e só então apagado do morno; uma conferência que falha não apaga nada.
+    pub fn descer(&mut self, manter: usize) -> io::Result<u64> {
+        let Some(frio) = self.frio.clone() else {
+            return Ok(0);
+        };
+        let ate = self.fechados.len().saturating_sub(manter);
+        let mut descidos = 0;
+        for k in 0..ate {
+            let fechado = self.fechados[k];
+            if fechado.frio {
+                continue;
+            }
+            fs::create_dir_all(&frio)?;
+            let morno = self.caminho_do_fechado(fechado);
+            let destino = frio.join(format!("{}.jsonl", nome(fechado.primeira)));
+            let bytes = fs::read(&morno)?;
+            if let Ok(indice) = fs::read(morno.with_extension("indice.json")) {
+                gravar_atomicamente(&destino.with_extension("indice.json"), &indice)?;
+            }
+            gravar_atomicamente(&destino, &bytes)?;
+            if crc32fast::hash(&fs::read(&destino)?) != crc32fast::hash(&bytes) {
+                return Err(io::Error::other(format!(
+                    "a cópia fria de {} não confere",
+                    morno.display()
+                )));
+            }
+            self.fechados[k].frio = true;
+            fs::remove_file(morno.with_extension("indice.json")).or_else(ausente)?;
+            fs::remove_file(&morno)?;
+            descidos += 1;
+        }
+        Ok(descidos)
     }
 
     fn fechado_com(&self, posicao: u64) -> Option<Fechado> {
@@ -375,6 +473,7 @@ impl Segmentos {
         let fechado = Fechado {
             primeira: self.primeira_aberta,
             quantidade: self.aberto.len() as u64,
+            frio: false,
         };
         fs::create_dir_all(&self.base)?;
         let indice = Indice::de(fechado.primeira, &self.aberto, &self.deslocamentos_abertos);
@@ -417,6 +516,7 @@ impl Segmentos {
         };
         let indice = self.ler_indice(fechado)?;
         let inicio = indice.deslocamentos[(posicao - fechado.primeira) as usize];
+        self.contar_frio(fechado);
         let mut arquivo = File::open(self.caminho_do_fechado(fechado))?;
         self.segmentos_lidos.set(self.segmentos_lidos.get() + 1);
         arquivo.seek(SeekFrom::Start(inicio))?;
@@ -437,6 +537,7 @@ impl Segmentos {
             .filter(|f| f.ultima() > posicao && f.primeira <= ate)
         {
             self.segmentos_lidos.set(self.segmentos_lidos.get() + 1);
+            self.contar_frio(*fechado);
             let (lidas, _, _) = ler_com_deslocamentos(&self.caminho_do_fechado(*fechado))?;
             let pular = posicao.saturating_sub(fechado.primeira - 1) as usize;
             let faltam = maximo - entradas.len();
@@ -453,6 +554,7 @@ impl Segmentos {
         let mut entradas = Vec::new();
         for fechado in self.fechados.iter().filter(|f| f.ultima() > posicao) {
             self.segmentos_lidos.set(self.segmentos_lidos.get() + 1);
+            self.contar_frio(*fechado);
             let (lidas, _, _) = ler_com_deslocamentos(&self.caminho_do_fechado(*fechado))?;
             let pular = posicao.saturating_sub(fechado.primeira - 1) as usize;
             entradas.extend(lidas.into_iter().skip(pular));

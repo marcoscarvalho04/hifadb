@@ -12,12 +12,14 @@ use crate::valor::Valor;
 pub type Relogio = Box<dyn FnMut() -> i64>;
 
 /// Parâmetros físicos do ecossistema, que não mudam o comportamento observável.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Opcoes {
     /// Entradas por segmento do registro, antes de ele ser fechado (ARQUITETURA 4.2).
     pub limite_de_segmento: usize,
     /// Índices de segmentos fechados guardados em memória por partição (spec 10).
     pub indices_em_memoria: usize,
+    /// Armazenamento frio, para onde descem os segmentos antigos do registro (ARQUITETURA 10; spec 22).
+    pub frio: Option<PathBuf>,
 }
 
 impl Default for Opcoes {
@@ -25,6 +27,7 @@ impl Default for Opcoes {
         Opcoes {
             limite_de_segmento: 100_000,
             indices_em_memoria: 64,
+            frio: None,
         }
     }
 }
@@ -61,7 +64,8 @@ impl Ecossistema {
         for (fonte, &total) in &particoes_por_fonte {
             for indice in 0..total {
                 let base = diretorio.join(fonte).join(format!("p{indice}"));
-                let particao = Particao::abrir(&dominio, fonte, indice, total, base, opcoes)?;
+                let particao =
+                    Particao::abrir(&dominio, fonte, indice, total, base, opcoes.clone())?;
                 particoes.insert((fonte.clone(), indice), particao);
             }
         }
@@ -89,6 +93,15 @@ impl Ecossistema {
 
     pub fn particao_de(&self, fonte: &str, entidade: &str) -> &Particao {
         self.particao(fonte, indice_da_particao(entidade, self.total[fonte]))
+    }
+
+    /// Desce para o frio os segmentos fechados de cada partição, menos os `manter` mais recentes (P17).
+    pub fn descer(&mut self, manter: usize) -> io::Result<u64> {
+        let mut descidos = 0;
+        for particao in self.particoes.values_mut() {
+            descidos += particao.descer(manter)?;
+        }
+        Ok(descidos)
     }
 
     pub fn particoes(&self) -> impl Iterator<Item = &Particao> {

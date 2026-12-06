@@ -67,8 +67,13 @@ impl Particao {
         base: PathBuf,
         opcoes: Opcoes,
     ) -> io::Result<Self> {
+        let frio = opcoes
+            .frio
+            .as_ref()
+            .map(|f| f.join(fonte).join(format!("p{indice}")));
         let segmentos = Segmentos::abrir(
             base.clone(),
+            frio,
             opcoes.limite_de_segmento,
             opcoes.indices_em_memoria,
         )?;
@@ -247,6 +252,16 @@ impl Particao {
         self.segmentos.trecho(posicao, maximo)
     }
 
+    /// Desce para o frio os segmentos fechados, menos os `manter` mais recentes (spec 22).
+    pub fn descer(&mut self, manter: usize) -> io::Result<u64> {
+        self.segmentos.descer(manter)
+    }
+
+    /// Quantos arquivos frios as leituras abriram (spec 22).
+    pub fn frios_lidos(&self) -> u64 {
+        self.segmentos.frios_lidos.get()
+    }
+
     pub fn total(&self) -> u64 {
         self.segmentos.total()
     }
@@ -348,7 +363,7 @@ impl Particao {
             self.indice,
             self.total,
             self.base.clone(),
-            self.opcoes,
+            self.opcoes.clone(),
         )?;
         Ok(())
     }

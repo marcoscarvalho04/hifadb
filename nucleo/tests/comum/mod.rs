@@ -54,7 +54,13 @@ impl Mundo {
             limite_de_segmento,
             ..Opcoes::default()
         };
-        let eco = abrir(&diretorio, &dominio, &agora, opcoes, particoes_do_banco);
+        let eco = abrir(
+            &diretorio,
+            &dominio,
+            &agora,
+            opcoes.clone(),
+            particoes_do_banco,
+        );
         Mundo {
             diretorio,
             agora,
@@ -71,7 +77,7 @@ impl Mundo {
             &self.diretorio,
             &self.dominio,
             &self.agora,
-            self.opcoes,
+            self.opcoes.clone(),
             self.particoes_do_banco,
         );
     }
