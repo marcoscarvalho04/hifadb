@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use nucleo::{Acontecimento, Dominio, Entrada, Particao, Valor};
+use nucleo::{Acontecimento, Dominio, Entrada, Opcoes, Particao, Valor};
 
 /// Com 5 mil, todo tamanho medido tem ao menos dois segmentos fechados, e a metade do registro fica antes do último
 /// (spec 08, C4).
@@ -65,7 +65,10 @@ fn abrir(dominio: &Dominio, base: &Path) -> Particao {
         0,
         1,
         base.to_path_buf(),
-        LIMITE_DE_SEGMENTO,
+        Opcoes {
+            limite_de_segmento: LIMITE_DE_SEGMENTO,
+            ..Opcoes::default()
+        },
     )
     .unwrap()
 }
@@ -383,7 +386,9 @@ fn main() {
     r += &format!(
         "\n## Latência de `ler_em` (histórico, no meio do registro)\n\n{AMOSTRAS_DE_LER_EM} leituras de cartões \
          sorteados no instante da metade do registro, anterior ao último segmento fechado. O valor sai dos índices \
-         dos segmentos, lidos do disco do mais novo ao mais velho.\n\n\
+         dos segmentos, do mais novo ao mais velho, pulando os que só mudam depois do instante. Um índice lido do \
+         disco fica em memória (até 64 por partição; spec 10): a primeira leitura paga o disco, e com 30 amostras \
+         o p99 é ela.\n\n\
          | Entradas no registro | Mediana | p99 |\n|---|---|---|\n"
     );
     for t in &tamanhos {

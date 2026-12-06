@@ -1,0 +1,60 @@
+# Roteiro
+
+A ordem das specs que leva do núcleo de hoje ao objetivo. Cada uma fecha com veredito independente antes da seguinte.
+
+## O objetivo
+
+O ecossistema inteiro do diagrama da [ARQUITETURA](../ARQUITETURA.md) (seção 2) rodando em Rust numa máquina só, com as
+fronteiras definitivas (seção 14): porta, núcleo, sistema nervoso, vizinhança, consulta com orçamento, compromissos e
+acordos, cotas, avisos, inferência, cofre, colunar e camadas de armazenamento. As peças de distribuição (réplica e troca
+de decisor) são provadas entre processos na mesma máquina.
+
+Fica fora do roteiro, como etapa posterior e mecânica (seção 14): pôr cada partição numa máquina real, e várias regiões.
+
+## Onde estamos
+
+Specs 01–09 fechadas. O núcleo de partição em Rust decide, grava em lote, guarda segmentos e fotografias, e passa na
+suíte de conformidade. Fluxo, vizinhança, consulta, avisos, cartório e compromissos existem só no protótipo Python
+(specs 01–03).
+
+## A ordem
+
+| Spec | O que entrega | Fecha | Depende de |
+|---|---|---|---|
+| 10-indices-em-memoria | `ler_em` sem reler o disco; faixa de instantes por segmento | ARQ 12 (item 2) | 09 |
+| 11-fluxo-de-mudancas | Leitores com posição durável sobre o registro de cada partição | ARQ 5 | 10 |
+| 12-vizinhanca | Sentido de volta das ligações, marca de frescor, fatias por relação e período | ARQ 6, 6.1 | 11 |
+| 13-consulta-com-orcamento | Travessia com orçamento que diz até onde chegou; propósito filtrado a cada salto | ARQ 7; M 10 | 12 |
+| 14-compromisso-interno | Compromisso entre partições da mesma fonte | ARQ 3.5 | 11 |
+| 15-acordos-entre-fontes | Cartório, passos testemunhados, conciliação | M 12 | 14 |
+| 16-cotas | Entidades quentes somáveis divididas em cotas, com repasse | ARQ 3.6 | 14 |
+| 17-avisos | Inscrições em significados, entrega com posição | P14 | 11 |
+| 18-porta | Servidor de rede: participante, propósito, roteamento, lotes de chamadores concorrentes | ARQ 2 | 17 |
+| 19-inferencia-barata | Escada de custos por identificador e estrutura; promoção | P21, P22; M 9.2–9.3; ARQ 8 | 12 |
+| 20-cofre-e-esquecimento | Conteúdo pessoal cifrado por titular e finalidade; esquecimento pela linhagem | M 11; P23 | 11 |
+| 21-colunar | Projeções por relação para análises | ARQ 9.1 | 11 |
+| 22-camadas | Segmentos antigos descem para o armazenamento frio, com leitura transparente | ARQ 10; P17 | 10 |
+| 23-replica-e-troca-de-decisor | Réplica pelo fluxo, leitura até a própria escrita, troca de decisor sem dois decisores | ARQ 11, 13; ARQ 15.3 | 18 |
+| 24-medicao-final | Todas as metas da seção 12 medidas | ARQ 12 | 23 |
+
+A ordem segue as dependências reais. O fluxo vem cedo porque é a base de todo componente assíncrono. O compromisso
+interno vem antes de acordos e cotas porque os dois são casos dele. A porta vem antes da réplica porque a réplica fala
+pela rede.
+
+## Decisões tomadas sem gate
+
+O pedido foi seguir o roteiro sem paradas. Estas decisões, que normalmente subiriam ao gate, foram tomadas assim e
+podem ser revistas:
+
+1. **O Rust passa a ser a única implementação a partir da spec 10.** O Python fica congelado como referência das specs
+   01–09, e a suíte de conformidade continua rodando nele. Um cenário novo pode declarar `"implementacoes": ["rust"]`
+   quando exercita algo que o Python não tem.
+2. **Crates separados num workspace.** O `nucleo/` continua sem rede e com três dependências (spec 07). A porta, o cofre
+   e o que mais precisar de rede ou de criptografia ficam em crates próprios.
+3. **Porta em HTTP/1.1 com JSON**, o protocolo que qualquer agente já fala.
+4. **Inferência semântica** (modelos de linguagem) fica com agentes externos, que escrevem pela porta como qualquer
+   participante (P25). O roteiro entrega os degraus baratos da escada e a promoção.
+5. **Respostas padrão às questões em aberto da ARQUITETURA (seção 15), quando uma spec precisar delas:**
+   - troca de decisor por época com arrendamento;
+   - cotas ligadas por declaração no domínio, sem critério automático;
+   - orçamento padrão de 500 ms, 3 saltos e 10.000 entidades.

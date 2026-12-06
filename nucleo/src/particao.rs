@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use crate::acontecimento::{Acontecimento, Decisao, Entrada};
 use crate::dominio::Dominio;
-use crate::ecossistema::indice_da_particao;
+use crate::ecossistema::{Opcoes, indice_da_particao};
 use crate::fotografia::{ChaveAceita, Fotografia, PrazoPendente, ValorVigente};
 use crate::regras::decidir;
 use crate::segmentos::{Segmentos, posicao_do_id};
@@ -34,6 +34,8 @@ pub struct Memoria {
     pub entradas_do_segmento_aberto: usize,
     pub chaves: usize,
     pub prazos: usize,
+    /// Índices de segmentos fechados em memória (spec 10, C6).
+    pub indices: usize,
 }
 
 pub struct Particao {
@@ -41,7 +43,7 @@ pub struct Particao {
     pub indice: u32,
     total: u32,
     base: PathBuf,
-    limite_de_segmento: usize,
+    opcoes: Opcoes,
     caminho_da_fotografia: PathBuf,
     segmentos: Segmentos,
     estado: HashMap<(String, String), Vigente>,
@@ -63,16 +65,20 @@ impl Particao {
         indice: u32,
         total: u32,
         base: PathBuf,
-        limite_de_segmento: usize,
+        opcoes: Opcoes,
     ) -> io::Result<Self> {
-        let segmentos = Segmentos::abrir(base.clone(), limite_de_segmento)?;
+        let segmentos = Segmentos::abrir(
+            base.clone(),
+            opcoes.limite_de_segmento,
+            opcoes.indices_em_memoria,
+        )?;
         let caminho_da_fotografia = base.with_extension("fotografia.json");
         let mut particao = Particao {
             fonte: fonte.into(),
             indice,
             total,
             base,
-            limite_de_segmento,
+            opcoes,
             caminho_da_fotografia,
             segmentos,
             estado: HashMap::new(),
@@ -248,12 +254,18 @@ impl Particao {
         self.segmentos.segmentos_lidos.get()
     }
 
+    /// Quantos índices de segmento fechado esta partição leu do disco desde que foi aberta (spec 10).
+    pub fn indices_lidos(&self) -> u64 {
+        self.segmentos.indices_lidos.get()
+    }
+
     pub fn memoria(&self) -> Memoria {
         Memoria {
             pares: self.estado.len(),
             entradas_do_segmento_aberto: self.segmentos.entradas_em_memoria(),
             chaves: self.idempotencia.len(),
             prazos: self.prazos.len(),
+            indices: self.segmentos.indices_em_memoria(),
         }
     }
 
@@ -326,7 +338,7 @@ impl Particao {
             self.indice,
             self.total,
             self.base.clone(),
-            self.limite_de_segmento,
+            self.opcoes,
         )?;
         Ok(())
     }

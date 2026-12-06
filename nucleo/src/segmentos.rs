@@ -4,11 +4,12 @@
 //! e é movido para `<base>/<primeira posição>.jsonl`. Segmentos fechados são imutáveis. Só o aberto fica em memória,
 //! e ele tem tamanho limitado.
 
-use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +31,20 @@ struct Indice {
 }
 
 impl Indice {
+    /// Menor e maior instante entre as mudanças; `None` se o segmento não muda nenhum par.
+    fn faixa(&self) -> Option<(i64, i64)> {
+        let instantes = self
+            .pares
+            .values()
+            .flat_map(|r| r.values())
+            .flatten()
+            .map(|m| m.0);
+        instantes.fold(None, |f, i| match f {
+            None => Some((i, i)),
+            Some((menor, maior)) => Some((menor.min(i), maior.max(i))),
+        })
+    }
+
     fn de(primeira: u64, entradas: &[Entrada], deslocamentos: &[u64]) -> Indice {
         let mut pares: BTreeMap<String, BTreeMap<String, Vec<Mudanca>>> = BTreeMap::new();
         for (i, entrada) in entradas.iter().enumerate() {
@@ -48,6 +63,40 @@ impl Indice {
             deslocamentos: deslocamentos.to_vec(),
             pares,
         }
+    }
+}
+
+/// Os índices de segmentos fechados usados há pouco, com limite; sai o de uso menos recente (spec 10).
+struct Cache {
+    limite: usize,
+    indices: HashMap<u64, Rc<Indice>>,
+    /// Do uso menos recente ao mais recente, pela primeira posição do segmento.
+    uso: VecDeque<u64>,
+    /// Aprendida ao carregar ou fechar um segmento; fica mesmo depois de o índice sair do cache.
+    faixas: HashMap<u64, Option<(i64, i64)>>,
+}
+
+impl Cache {
+    fn pegar(&mut self, primeira: u64) -> Option<Rc<Indice>> {
+        let indice = self.indices.get(&primeira).cloned()?;
+        self.uso.retain(|p| *p != primeira);
+        self.uso.push_back(primeira);
+        Some(indice)
+    }
+
+    fn guardar(&mut self, primeira: u64, indice: Rc<Indice>) {
+        self.faixas.insert(primeira, indice.faixa());
+        if self.limite == 0 {
+            return;
+        }
+        while self.indices.len() >= self.limite {
+            let Some(velho) = self.uso.pop_front() else {
+                break;
+            };
+            self.indices.remove(&velho);
+        }
+        self.indices.insert(primeira, indice);
+        self.uso.push_back(primeira);
     }
 }
 
@@ -77,6 +126,9 @@ pub struct Segmentos {
     ultima: Option<Entrada>,
     /// Quantos arquivos de segmento fechado foram lidos (para observação: spec 04, C13).
     pub segmentos_lidos: Cell<u64>,
+    /// Quantos índices de segmento fechado foram lidos do disco (spec 10).
+    pub indices_lidos: Cell<u64>,
+    cache: RefCell<Cache>,
     /// Quantas vezes o registro foi sincronizado com o disco (spec 09, C5–C7).
     pub sincronizacoes: u64,
 }
@@ -117,12 +169,14 @@ pub(crate) fn gravar_atomicamente(caminho: &Path, conteudo: &[u8]) -> io::Result
 }
 
 impl Segmentos {
-    pub fn abrir(base: PathBuf, limite: usize) -> io::Result<Self> {
+    pub fn abrir(base: PathBuf, limite: usize, indices_em_memoria: usize) -> io::Result<Self> {
         assert!(limite > 0, "o limite de entradas por segmento é positivo");
         if let Some(pai) = base.parent() {
             fs::create_dir_all(pai)?;
         }
         let mut fechados = Vec::new();
+        // Os índices lidos ao abrir já entram em memória: abrir conta como a primeira leitura deles.
+        let mut lidos = Vec::new();
         if base.is_dir() {
             let mut nomes: Vec<String> = fs::read_dir(&base)?
                 .filter_map(Result::ok)
@@ -146,7 +200,12 @@ impl Segmentos {
                     Some(seguinte) if caminho.with_extension("indice.json").exists() => {
                         seguinte - primeiras[k]
                     }
-                    _ => Self::indice_ou_reconstruir(&caminho)?.quantidade,
+                    _ => {
+                        let indice = Self::indice_ou_reconstruir(&caminho)?;
+                        let quantidade = indice.quantidade;
+                        lidos.push((primeiras[k], Rc::new(indice)));
+                        quantidade
+                    }
                 };
                 fechados.push(Fechado {
                     primeira: primeiras[k],
@@ -177,8 +236,19 @@ impl Segmentos {
             primeira_aberta,
             arquivo: Some(arquivo),
             segmentos_lidos: Cell::new(0),
+            indices_lidos: Cell::new(0),
+            cache: RefCell::new(Cache {
+                limite: indices_em_memoria,
+                indices: HashMap::new(),
+                uso: VecDeque::new(),
+                faixas: HashMap::new(),
+            }),
             sincronizacoes: 0,
         };
+        segmentos.indices_lidos.set(lidos.len() as u64);
+        for (primeira, indice) in lidos {
+            segmentos.cache.borrow_mut().guardar(primeira, indice);
+        }
         if segmentos.ultima.is_none() && !segmentos.fechados.is_empty() {
             let ultima = segmentos.fechados.last().unwrap().ultima();
             segmentos.ultima = segmentos.entrada(ultima)?;
@@ -210,9 +280,25 @@ impl Segmentos {
         Ok(indice)
     }
 
-    /// Um índice ausente ou ilegível é refeito a partir do segmento, que é a verdade.
-    fn ler_indice(&self, fechado: Fechado) -> io::Result<Indice> {
-        Self::indice_ou_reconstruir(&self.caminho_do_fechado(fechado))
+    /// Da memória, se estiver lá; senão do disco. Um índice ausente ou ilegível é refeito a partir do segmento, que é
+    /// a verdade.
+    fn ler_indice(&self, fechado: Fechado) -> io::Result<Rc<Indice>> {
+        if let Some(indice) = self.cache.borrow_mut().pegar(fechado.primeira) {
+            return Ok(indice);
+        }
+        let indice = Rc::new(Self::indice_ou_reconstruir(
+            &self.caminho_do_fechado(fechado),
+        )?);
+        self.indices_lidos.set(self.indices_lidos.get() + 1);
+        self.cache
+            .borrow_mut()
+            .guardar(fechado.primeira, Rc::clone(&indice));
+        Ok(indice)
+    }
+
+    /// Quantos índices estão em memória agora.
+    pub fn indices_em_memoria(&self) -> usize {
+        self.cache.borrow().indices.len()
     }
 
     fn caminho_do_fechado(&self, fechado: Fechado) -> PathBuf {
@@ -306,6 +392,9 @@ impl Segmentos {
                 .append(true)
                 .open(&caminho_aberto)?,
         );
+        self.cache
+            .borrow_mut()
+            .guardar(fechado.primeira, Rc::new(indice));
         self.fechados.push(fechado);
         self.primeira_aberta += fechado.quantidade;
         self.aberto.clear();
@@ -370,6 +459,11 @@ impl Segmentos {
             }
         }
         for fechado in self.fechados.iter().rev() {
+            // Um segmento sem mudanças, ou cujas mudanças são todas depois do instante, não tem o que dar.
+            let faixa = self.cache.borrow().faixas.get(&fechado.primeira).copied();
+            if faixa.is_some_and(|f| f.is_none_or(|(menor, _)| menor > instante)) {
+                continue;
+            }
             let indice = self.ler_indice(*fechado)?;
             let Some(mudancas) = indice.pares.get(entidade).and_then(|r| r.get(relacao)) else {
                 continue;

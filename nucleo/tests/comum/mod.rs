@@ -50,7 +50,10 @@ impl Mundo {
             std::env::temp_dir().join(format!("nucleo-spec04-{}-{n}", std::process::id()));
         let _ = fs::remove_dir_all(&diretorio);
         let agora = Rc::new(Cell::new(0));
-        let opcoes = Opcoes { limite_de_segmento };
+        let opcoes = Opcoes {
+            limite_de_segmento,
+            ..Opcoes::default()
+        };
         let eco = abrir(&diretorio, &dominio, &agora, opcoes, particoes_do_banco);
         Mundo {
             diretorio,

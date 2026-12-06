@@ -81,6 +81,7 @@ impl Modo {
             Modo::Padrao => Opcoes::default(),
             Modo::SegmentosEFotografia => Opcoes {
                 limite_de_segmento: 2,
+                ..Opcoes::default()
             },
         }
     }

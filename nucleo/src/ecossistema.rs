@@ -16,12 +16,15 @@ pub type Relogio = Box<dyn FnMut() -> i64>;
 pub struct Opcoes {
     /// Entradas por segmento do registro, antes de ele ser fechado (ARQUITETURA 4.2).
     pub limite_de_segmento: usize,
+    /// Índices de segmentos fechados guardados em memória por partição (spec 10).
+    pub indices_em_memoria: usize,
 }
 
 impl Default for Opcoes {
     fn default() -> Self {
         Opcoes {
             limite_de_segmento: 100_000,
+            indices_em_memoria: 64,
         }
     }
 }
@@ -58,14 +61,7 @@ impl Ecossistema {
         for (fonte, &total) in &particoes_por_fonte {
             for indice in 0..total {
                 let base = diretorio.join(fonte).join(format!("p{indice}"));
-                let particao = Particao::abrir(
-                    &dominio,
-                    fonte,
-                    indice,
-                    total,
-                    base,
-                    opcoes.limite_de_segmento,
-                )?;
+                let particao = Particao::abrir(&dominio, fonte, indice, total, base, opcoes)?;
                 particoes.insert((fonte.clone(), indice), particao);
             }
         }
