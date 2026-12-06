@@ -9,3 +9,6 @@ target/
 
 # Dados gerados por execuções locais
 *.jsonl
+
+# Registros de referência gravados pelo Python (conformidade/registros) são versionados
+!conformidade/registros/**/*.jsonl

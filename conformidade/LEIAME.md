@@ -64,8 +64,12 @@ resto, por igualdade. Listas são comparadas por igualdade.
 ## Relógio do cenário
 
 - Começa em **0**. Cada leitura soma **1** e devolve o valor novo. `avancar n` soma `n` sem ler.
-- A partição lê o relógio **uma vez por escrita aceita** (o instante da entrada) e **uma vez por `processar_prazos`**.
-  Recusas, simulações e repetições idempotentes não leem o relógio.
+- O relógio é lido **uma vez por escrita aceita** (o instante da entrada) e **uma vez por chamada de
+  `processar_prazos`**, qualquer que seja o número de partições: o mesmo "agora" vale para todas. Os acontecimentos de
+  prazo aceitos leem o relógio de novo, como qualquer escrita aceita, na ordem das partições (fonte, índice) e, dentro
+  de cada uma, na ordem de vencimento.
+- `processar_prazos` alcança **todas** as partições de cada fonte, inclusive as que ninguém leu desde o reinício.
+- Recusas, simulações e repetições idempotentes não leem o relógio.
 - Com isso, ids e instantes de um cenário são os mesmos em qualquer implementação.
 
 ## Divisão em partições

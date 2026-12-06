@@ -118,9 +118,8 @@ class Particao:
             self._idempotencia[acontecimento.chave] = decisao
         return decisao
 
-    def processar_prazos(self) -> list[Decisao]:
-        """Gera, como acontecimentos da própria fonte, os prazos vencidos até agora."""
-        agora = self._relogio()
+    def processar_prazos(self, agora: int) -> list[Decisao]:
+        """Gera, como acontecimentos da própria fonte, os prazos vencidos até `agora`."""
         vencidos = sorted(p for p in self._prazos if p[0] <= agora)
         self._prazos = [p for p in self._prazos if p[0] > agora]
         return [self.escrever(acontecimento) for _, _, acontecimento in vencidos]
@@ -147,7 +146,8 @@ class Particao:
 
     def _acrescentar_ao_disco(self, entrada: dict) -> None:
         self.caminho_registro.parent.mkdir(parents=True, exist_ok=True)
-        with self.caminho_registro.open("a", encoding="utf-8") as arquivo:
+        # LF em qualquer sistema: o formato do registro é o mesmo para todas as implementações.
+        with self.caminho_registro.open("a", encoding="utf-8", newline="\n") as arquivo:
             arquivo.write(json.dumps(entrada, ensure_ascii=False) + "\n")
             arquivo.flush()
             os.fsync(arquivo.fileno())

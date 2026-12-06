@@ -1,0 +1,62 @@
+{
+  "dominio": "cadastro.json",
+  "particoes": {
+    "cadastro": 1
+  },
+  "leituras": [
+    {
+      "entidade": "pessoa:Maria",
+      "relacao": "apelido",
+      "valor": {
+        "t": "texto",
+        "v": "Mari"
+      }
+    },
+    {
+      "entidade": "pessoa:Maria",
+      "relacao": "ativa",
+      "valor": {
+        "t": "booleano",
+        "v": true
+      }
+    },
+    {
+      "entidade": "pessoa:Maria",
+      "relacao": "endereco_postal",
+      "valor": {
+        "t": "registro",
+        "v": {
+          "cidade": {
+            "t": "texto",
+            "v": "Recife"
+          },
+          "numero": {
+            "t": "quantia",
+            "q": 42,
+            "u": "numero"
+          },
+          "rua": {
+            "t": "texto",
+            "v": "Rua das Flores"
+          }
+        }
+      }
+    },
+    {
+      "entidade": "pessoa:Maria",
+      "relacao": "mora_em",
+      "valor": {
+        "t": "referencia",
+        "v": "endereco:9"
+      }
+    },
+    {
+      "entidade": "pessoa:Maria",
+      "relacao": "nascimento",
+      "valor": {
+        "t": "instante",
+        "v": 631152000000
+      }
+    }
+  ]
+}

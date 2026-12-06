@@ -1,0 +1,15 @@
+{
+  "descricao": "Spec 07 C5 e C6: depois de reiniciar, processar_prazos alcança partições ainda não lidas e lê o relógio uma vez por chamada. cartao:4411 fica na p1 e cartao:1234 na p0 do banco.",
+  "dominio": "compra.json",
+  "particoes": {"banco": 2, "marketplace": 1},
+  "passos": [
+    {"nota": "instante 1", "escrever": {"tipo": "emissao", "papeis": {"cartao": "cartao:4411"}, "dados": {"limite": {"t": "quantia", "q": 500000, "u": "BRL"}}, "autor": "sistema:emissor", "proposito": "emitir_cartao"}, "espera": {"aceita": true}},
+    {"nota": "instante 2", "escrever": {"tipo": "emissao", "papeis": {"cartao": "cartao:1234"}, "dados": {"limite": {"t": "quantia", "q": 500000, "u": "BRL"}}, "autor": "sistema:emissor", "proposito": "emitir_cartao"}, "espera": {"aceita": true}},
+    {"nota": "instante 3; vence em 13", "escrever": {"tipo": "reserva", "papeis": {"cartao": "cartao:4411", "reserva": "reserva:compra-3@cartao:4411", "a_favor_de": "fonte:marketplace"}, "dados": {"valor": {"t": "quantia", "q": 100000, "u": "BRL"}, "prazo": {"t": "quantia", "q": 10, "u": "ms"}}, "autor": "sistema:autorizador", "proposito": "autorizar_pagamento", "chave": "compra-3/reserva"}, "espera": {"aceita": true}},
+    {"reiniciar": {}},
+    {"nota": "relógio em 103", "avancar": 100},
+    {"nota": "lê o relógio uma vez (104); a expiração aceita lê de novo (105)", "processar_prazos": {}, "espera": {"aceitas": 1}, "cobre": ["07.C5"]},
+    {"registro": {"fonte": "banco", "entidade": "cartao:4411"}, "espera": {"ultima": {"tipo": "expiracao", "instante": 105}}, "cobre": ["07.C6"]},
+    {"ler": {"entidade": "cartao:4411", "relacao": "limite_disponivel"}, "espera": {"t": "quantia", "q": 500000, "u": "BRL"}, "cobre": ["07.C5"]}
+  ]
+}

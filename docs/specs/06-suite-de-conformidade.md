@@ -13,14 +13,14 @@ O comportamento do núcleo passa a ser descrito em arquivos de domínio e de cen
 - [ ] **C2** `[dominio]` — Cada arquivo em `conformidade/cenarios/` vira um teste próprio no pytest, identificado pelo nome do arquivo.
 - [ ] **C3** `[dominio]` — Um cenário cuja expectativa diverge do obtido falha com uma mensagem que contém o nome do cenário, o índice do passo, o esperado e o obtido.
 - [ ] **C4** `[dominio]` — Todo identificador listado em `conformidade/cobertura.json` aparece no campo `cobre` de pelo menos um passo de cenário.
-- [ ] **C5** `[dominio]` — `conformidade/cobertura.json` lista os critérios de núcleo: 01.C1–C14, 02.C1–C6, 02.C10 e 05.C1–C13.
+- [ ] **C5** `[dominio]` — `conformidade/cobertura.json` lista os critérios de núcleo: 01.C1–C14, 02.C1–C6, 02.C10, 05.C1–C13, e 07.C5–C6 (incluídos pela spec 07).
 - [ ] **C6** `[persistencia]` — Um passo `reiniciar` descarta o ecossistema em memória e cria outro só a partir dos arquivos do diretório do cenário.
 - [ ] **C7** `[persistencia]` — Rodar o mesmo cenário duas vezes produz registros com as mesmas entradas, ids e instantes inclusive.
 - [ ] **C8** `[dominio]` — `conformidade/LEIAME.md` descreve os passos, o relógio do cenário e a regra de divisão em partições.
 
 ## Contrato técnico
 - Domínios e cenários são JSON. Valores usam o formato de `docs/formato-do-registro.md`.
-- Relógio do cenário: começa em 0; cada leitura soma 1; o passo `avancar` soma n. A partição lê o relógio uma vez por escrita aceita e uma vez por `processar_prazos`.
+- Relógio do cenário: começa em 0; cada leitura soma 1; o passo `avancar` soma n. O relógio é lido uma vez por escrita aceita e uma vez por chamada de `processar_prazos` (ver `conformidade/LEIAME.md`).
 - Divisão em partições: CRC-32 (IEEE) dos bytes UTF-8 da chave de agrupamento (trecho depois do último `@`), módulo o número de partições da fonte.
 - Expectativa de decisão: `aceita` e, na recusa, `regra` e `versao` comparados exatamente; `detalhes` comparados como subconjunto. Expectativa de entrada do registro também é subconjunto.
 - Fica de fora o que não é núcleo: cartório, marketplace, leitores do fluxo, consulta em profundidade. Eles continuam testados só em Python.

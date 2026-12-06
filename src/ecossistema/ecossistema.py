@@ -84,10 +84,17 @@ class Ecossistema:
         return [self._particoes[chave] for chave in sorted(self._particoes)]
 
     def processar_prazos(self) -> list[Decisao]:
-        """Dispara os prazos vencidos de todas as partições, cada uma pelo próprio relógio."""
+        """Dispara os prazos vencidos de todas as partições, inclusive as ainda não abertas.
+
+        O relógio é lido uma vez por chamada: o mesmo "agora" vale para todas as partições.
+        """
+        for fonte, total in self._total.items():
+            for indice in range(total):
+                self.particao(fonte, indice)
+        agora = self._relogio()
         decisoes: list[Decisao] = []
         for particao in self.particoes():
-            decisoes.extend(particao.processar_prazos())
+            decisoes.extend(particao.processar_prazos(agora))
         return decisoes
 
     def registro_de(self, fonte: str, entidade: str) -> list[dict]:

@@ -5,7 +5,7 @@ outra. Este documento é a referência; a suíte de conformidade é a prova.
 
 ## Arquivo
 
-- Um arquivo por partição, em UTF-8, com **uma entrada JSON por linha** (JSON Lines).
+- Um arquivo por partição, em UTF-8, com **uma entrada JSON por linha** (JSON Lines), terminada por `\n` (LF) em qualquer sistema operacional.
 - Uma entrada só existe no arquivo depois de sincronizada com o disco. A partição só responde "aceita" depois disso.
 - Linhas em branco são ignoradas na leitura.
 

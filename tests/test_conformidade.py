@@ -50,6 +50,7 @@ def test_c5_cobertura_lista_os_criterios_de_nucleo():
         + [f"02.C{i}" for i in range(1, 7)]
         + ["02.C10"]
         + [f"05.C{i}" for i in range(1, 14)]
+        + ["07.C5", "07.C6"]
     )
     assert sorted(_exigidos()) == sorted(esperados)
 
@@ -76,3 +77,23 @@ def test_c7_mesmo_cenario_produz_os_mesmos_registros(cenario, tmp_path):
     executar(cenario, tmp_path / "b")
     assert _registros(tmp_path / "a") == _registros(tmp_path / "b")
     assert _registros(tmp_path / "a")
+
+
+REGISTROS = sorted(p for p in (RAIZ / "registros").iterdir() if p.is_dir())
+
+
+@pytest.mark.parametrize("registro", REGISTROS, ids=[r.name for r in REGISTROS])
+def test_registro_de_referencia_e_lido_pela_referencia(registro, tmp_path):
+    """Os registros versionados continuam legíveis e com as leituras esperadas (spec 07, C4)."""
+    import shutil
+
+    from conformidade import RelogioDeCenario
+    from ecossistema import Ecossistema, valor_para_json
+    from ecossistema.dominio import carregar_dominio
+
+    esperado = json.loads((registro / "esperado.json").read_text(encoding="utf-8"))
+    shutil.copytree(registro / "dados", tmp_path / "dados")
+    eco = Ecossistema(tmp_path / "dados", RelogioDeCenario(), esperado["particoes"])
+    carregar_dominio(eco, RAIZ / "dominios" / esperado["dominio"])
+    for leitura in esperado["leituras"]:
+        assert valor_para_json(eco.ler(leitura["entidade"], leitura["relacao"])) == leitura["valor"], leitura
