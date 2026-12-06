@@ -229,7 +229,9 @@ fn c6_reprocessar_nao_tem_segundo_efeito() {
     abastecer(&mut loja, &produto, 5);
     loja.escrever(pedido_feito(PEDIDO, &produto, 2));
     encaminhar(&mut loja);
+    // Queda antes de gravar a posição: o ecossistema reabre do disco e o encaminhador recomeça do início.
     fs::remove_file(loja.diretorio.join("leitores/encaminhador.json")).unwrap();
+    loja.reabrir();
     encaminhar(&mut loja);
     assert_eq!(loja.ler(&produto, "estoque"), Some(Valor::quantia(3, "un")));
     assert_eq!(
@@ -341,4 +343,71 @@ fn c12_retoma_depois_de_reabrir() {
         loja.ler("conta:Maria", "saldo"),
         Some(Valor::quantia(-50, "un"))
     );
+}
+
+/// Spec 14, C11 no caso que o critério nomeia: o marketplace pede ao banco, no domínio da compra.
+#[test]
+fn c11_marketplace_pede_reserva_ao_banco() {
+    let caminho = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../conformidade/dominios/compra.json");
+    let mut d: Value = serde_json::from_str(&fs::read_to_string(caminho).unwrap()).unwrap();
+    let tipos = d["tipos"].as_array_mut().unwrap();
+    let reserva = tipos.iter_mut().find(|t| t["nome"] == "reserva").unwrap();
+    reserva["permissao"]["autores"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("fonte:marketplace"));
+    tipos.push(json!({
+        "nome": "compra_feita", "fonte": "marketplace", "papeis": ["pedido", "cartao", "reserva", "a_favor_de"],
+        "ancora": "pedido", "permissao": permissao("sistema:checkout", "concluir_compra"),
+        "pedidos": [{"tipo": "reserva", "papeis": {"cartao": "cartao", "reserva": "reserva", "a_favor_de": "a_favor_de"},
+                     "dados": {"valor": "valor", "prazo": "prazo"}, "proposito": "autorizar_pagamento"}]
+    }));
+    let dominio = Dominio::de_json(&d.to_string()).unwrap();
+    let diretorio =
+        std::env::temp_dir().join(format!("nucleo-spec14-compra-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&diretorio);
+    let particoes = BTreeMap::from([("banco".to_string(), 2), ("marketplace".to_string(), 2)]);
+    let mut instante = 0;
+    let relogio = Box::new(move || {
+        instante += 1;
+        instante
+    });
+    let mut eco =
+        Ecossistema::abrir(&diretorio, dominio, particoes, relogio, Opcoes::default()).unwrap();
+    let brl = |reais: i64| json!({"t": "quantia", "q": reais * 100, "u": "BRL"});
+    let escrever = |eco: &mut Ecossistema, a: Value| {
+        eco.escrever(&serde_json::from_value::<Acontecimento>(a).unwrap())
+            .unwrap()
+    };
+    assert!(
+        escrever(
+            &mut eco,
+            json!({"tipo": "emissao", "papeis": {"cartao": "cartao:4411"},
+        "dados": {"limite": brl(5000)}, "autor": "sistema:emissor", "proposito": "emitir_cartao"})
+        )
+        .aceita()
+    );
+    assert!(escrever(&mut eco, json!({"tipo": "compra_feita",
+        "papeis": {"pedido": "pedido:987", "cartao": "cartao:4411", "reserva": "reserva:987@cartao:4411",
+                   "a_favor_de": "fonte:marketplace"},
+        "dados": {"valor": brl(1800), "prazo": {"t": "quantia", "q": 1000, "u": "ms"}},
+        "autor": "sistema:checkout", "proposito": "concluir_compra"})).aceita());
+    let mut e = Encaminhador::abrir(&eco).unwrap();
+    e.processar_pendentes(&mut eco, usize::MAX).unwrap();
+    let reserva = eco
+        .por_que("cartao:4411", "limite_disponivel")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (reserva.tipo.as_str(), reserva.fonte.as_str()),
+        ("reserva", "banco")
+    );
+    assert_eq!(reserva.autor, "fonte:marketplace");
+    assert_eq!(
+        eco.ler("cartao:4411", "limite_disponivel"),
+        Some(Valor::quantia(320_000, "BRL"))
+    );
+    drop(eco);
+    let _ = fs::remove_dir_all(&diretorio);
 }
