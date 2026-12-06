@@ -1,5 +1,5 @@
 #cloud-config
-# A testadora (spec 31): espera a imagem, roda o cenário e a medição contra os nós pelos nomes internos, e escreve
+# A testadora (spec 31): espera a imagem, roda a medição contra os nós pelos nomes internos, e escreve
 # tudo na porta serial entre marcas, para o rodar.py ler sem SSH.
 write_files:
   - path: /etc/novo-db/testar.sh
@@ -12,10 +12,6 @@ write_files:
       # Sem a imagem ainda, a unidade tenta de novo.
       docker pull -q ${imagem} || exit 1
       {
-        echo "=== novo-db: cenario ==="
-        docker run --rm --network host ${imagem} python cenario.py --so-rede \
-          --nos a=http://no-a:7000,b=http://no-b:7000,c=http://no-c:7000
-        echo "=== novo-db: cenario saiu com $? ==="
         echo "=== novo-db: medicao ==="
         docker run --rm --network host ${imagem} medicao_nos \
           --contra a=no-a:7000,b=no-b:7000,c=no-c:7000 --mapa config/no-a.json \

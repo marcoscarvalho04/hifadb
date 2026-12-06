@@ -14,7 +14,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked -p porta --bin porta \
     && cp target/release/porta /usr/local/bin/porta
 
-# A testadora da spec 31: o cenário e a medição, rodados numa máquina da mesma rede dos nós.
+# A testadora da spec 31: a medição, rodada numa máquina da mesma rede dos nós.
 # docker build --target testador .
 FROM construcao AS construcao_do_testador
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
@@ -22,10 +22,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked -p porta --example medicao_nos \
     && cp target/release/examples/medicao_nos /usr/local/bin/medicao_nos
 
-FROM python:3.12-slim-bookworm AS testador
+FROM debian:bookworm-slim AS testador
 RUN useradd --system --uid 10001 --no-create-home testador
 COPY --from=construcao_do_testador /usr/local/bin/medicao_nos /usr/local/bin/medicao_nos
-COPY implantacao/cenario.py /testes/cenario.py
 COPY implantacao/config /testes/config
 WORKDIR /testes
 USER testador

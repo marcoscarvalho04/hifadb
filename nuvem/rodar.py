@@ -1,5 +1,5 @@
 """Uma rodada na nuvem (spec 31): sobe os três nós e a testadora em VMs spot no GCP, espera os testes, grava o
-resultado e derruba tudo.
+resultado e derruba tudo. Na nuvem só se mede; o funcionamento é conferido nos containers (specs 27 e 29).
 
     python nuvem/rodar.py [--sim] [--manter] [--projeto P] [--zona Z] [--maquina T]
 
@@ -80,20 +80,16 @@ def main() -> int:
                            f"--zone={zona}", f"--project={projeto}", capturar=True).replace("\r", "")
             print(f"  esperando a testadora ({time.monotonic() - inicio:.0f} s)", flush=True)
 
-        cenario, saida_do_cenario = trecho(serial, "=== novo-db: cenario ===\n", "=== novo-db: cenario saiu com ")
         medicao, saida_da_medicao = trecho(serial, "=== novo-db: medicao ===\n", "=== novo-db: medicao saiu com ")
-        print(cenario)
         print(medicao)
         hoje = datetime.date.today().isoformat()
         destino = RAIZ / "docs" / "medicoes" / f"{hoje}-nuvem.md"
         destino.write_text(
-            f"{medicao}\n\n## Conferências\n\n`cenario.py --so-rede` rodado na testadora, contra os nós pelos nomes "
-            f"internos (C6 a C8 da spec 27). Saiu com {saida_do_cenario}.\n\n```\n{cenario}\n```\n\n"
-            f"Gerado por `python nuvem/rodar.py` (spec 31), commit {etiqueta}, projeto com 4 VMs spot `{maquina}` "
-            f"em `{zona}`.\n",
+            f"{medicao}\n\nGerado por `python nuvem/rodar.py` (spec 31), commit {etiqueta}, com 4 VMs spot "
+            f"`{maquina}` em `{zona}`, criadas para a rodada e derrubadas no fim.\n",
             encoding="utf-8", newline="\n")
         print(f"gravado em {destino}")
-        codigo = 0 if saida_do_cenario == "0" and saida_da_medicao == "0" else 1
+        codigo = 0 if saida_da_medicao == "0" else 1
     finally:
         if "--manter" in sys.argv:
             print("--manter: a infraestrutura continua no ar; derrube com terraform destroy em nuvem/")

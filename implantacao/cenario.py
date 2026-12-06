@@ -1,11 +1,9 @@
 """Cenário da spec 27, rodado de fora dos containers: três nós, cada um num container com volume próprio.
 
     python implantacao/cenario.py [--manter]
-    python implantacao/cenario.py --so-rede --nos a=http://no-a:7000,b=http://no-b:7000,c=http://no-c:7000
 
 Sobe os nós do zero (volumes novos), confere cada critério pela rede publicada e derruba tudo no fim; com --manter,
-deixa os containers no ar. Com --so-rede, roda só C6 a C8 contra nós que já estão no ar (spec 31). Termina com código
-0 só se todas as conferências passam.
+deixa os containers no ar. Termina com código 0 só se todas as conferências passam.
 """
 
 from __future__ import annotations
@@ -95,8 +93,34 @@ def ler(no: str, entidade: str, relacao: str) -> tuple[int, dict]:
     return pedir(no, "GET", f"/ler?entidade={entidade}&relacao={relacao}&proposito=atendimento", "t-leitor")
 
 
-def rede() -> dict[int, str]:
-    """C6 a C8: só pela rede, sem parar nenhum nó. Devolve o cartão usado em cada partição do banco."""
+def main() -> int:
+    sys.stdout.reconfigure(encoding="utf-8")
+    manter = "--manter" in sys.argv
+    docker("down", "-v", "--remove-orphans")
+    docker("build", "--quiet")
+
+    # C1–C3: a imagem.
+    tamanho = int(docker("image", "inspect", "-f", "{{.Size}}", IMAGEM, compose=False))
+    conferir("C1 a imagem é construída na raiz do repositório", tamanho > 0)
+    conferir("C2 o processo roda sem ser root",
+             docker("run", "--rm", "--entrypoint", "id", IMAGEM, "-u", compose=False).strip() != "0")
+    conferir("C3 a imagem tem menos de 150 MB", tamanho < 150 * 1024 * 1024, f"({tamanho / 2**20:.0f} MB)")
+
+    docker("up", "-d")
+    servicos = json.loads(docker("config", "--format", "json"))["services"]
+    imagens = {s["image"] for s in servicos.values()}
+    volumes = [v["source"] for s in servicos.values() for v in s["volumes"] if v["target"] == "/dados"]
+    conferir("C4 os três nós usam a mesma imagem, cada um com volume próprio",
+             len(servicos) == 3 and imagens == {IMAGEM} and len(set(volumes)) == 3, (imagens, volumes))
+    conferir("C4 os três nós sobem", all(esperar(f"nó {no}", lambda no=no: no_ar(no)) for no in NOS))
+
+    # C5: cada nó lista só as suas partições.
+    for no in NOS:
+        saude = pedir(no, "GET", "/saude", "t-leitor")[1]
+        listadas = sorted(f"{p['fonte']}/p{p['indice']}" for p in saude["particoes"])
+        mapa = json.loads((AQUI / "config" / f"no-{no}.json").read_text(encoding="utf-8"))["nos"]["mapa"]
+        conferir(f"C5 o nó {no} lista só as suas partições", listadas == sorted(mapa[no]["particoes"]), listadas)
+
     # C6, C7: escrita por um nó que não é o dono; leitura por todos.
     cartoes = {i: cartao_na(i) for i in range(PARTICOES_DO_BANCO)}
     for i, cartao in cartoes.items():
@@ -136,51 +160,6 @@ def rede() -> dict[int, str]:
     conferir("C8 o acordo entre nós chega a confirmado",
              esperar("acordo confirmado", lambda: ler("b", "acordo:compra:1", "situacao_do_acordo")[1].get("valor")
                      == confirmado, prazo=20))
-    return cartoes
-
-
-def so_rede() -> int:
-    """Contra nós que já estão no ar, nos endereços de --nos (a=URL,b=URL,c=URL): só C6 a C8 (spec 31)."""
-    lista = sys.argv[sys.argv.index("--nos") + 1]
-    NOS.clear()
-    NOS.update(dict(par.split("=", 1) for par in lista.split(",")))
-    conferir("os três nós respondem", all(esperar(f"nó {no}", lambda no=no: no_ar(no), prazo=300) for no in NOS))
-    rede()
-    print(f"\n{len(falhas)} falha(s)" if falhas else "\ntodas as conferências passaram")
-    return 1 if falhas else 0
-
-
-def main() -> int:
-    sys.stdout.reconfigure(encoding="utf-8")
-    if "--so-rede" in sys.argv:
-        return so_rede()
-    manter = "--manter" in sys.argv
-    docker("down", "-v", "--remove-orphans")
-    docker("build", "--quiet")
-
-    # C1–C3: a imagem.
-    tamanho = int(docker("image", "inspect", "-f", "{{.Size}}", IMAGEM, compose=False))
-    conferir("C1 a imagem é construída na raiz do repositório", tamanho > 0)
-    conferir("C2 o processo roda sem ser root",
-             docker("run", "--rm", "--entrypoint", "id", IMAGEM, "-u", compose=False).strip() != "0")
-    conferir("C3 a imagem tem menos de 150 MB", tamanho < 150 * 1024 * 1024, f"({tamanho / 2**20:.0f} MB)")
-
-    docker("up", "-d")
-    servicos = json.loads(docker("config", "--format", "json"))["services"]
-    imagens = {s["image"] for s in servicos.values()}
-    volumes = [v["source"] for s in servicos.values() for v in s["volumes"] if v["target"] == "/dados"]
-    conferir("C4 os três nós usam a mesma imagem, cada um com volume próprio",
-             len(servicos) == 3 and imagens == {IMAGEM} and len(set(volumes)) == 3, (imagens, volumes))
-    conferir("C4 os três nós sobem", all(esperar(f"nó {no}", lambda no=no: no_ar(no)) for no in NOS))
-
-    # C5: cada nó lista só as suas partições.
-    for no in NOS:
-        saude = pedir(no, "GET", "/saude", "t-leitor")[1]
-        listadas = sorted(f"{p['fonte']}/p{p['indice']}" for p in saude["particoes"])
-        mapa = json.loads((AQUI / "config" / f"no-{no}.json").read_text(encoding="utf-8"))["nos"]["mapa"]
-        conferir(f"C5 o nó {no} lista só as suas partições", listadas == sorted(mapa[no]["particoes"]), listadas)
-
-    cartoes = rede()
 
     # C9, C10, C12: o nó b para; os outros continuam.
     inicio = time.monotonic()

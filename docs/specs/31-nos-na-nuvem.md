@@ -2,22 +2,21 @@
 
 ## Intenção
 Os três nós saem desta máquina e passam a rodar em VMs spot do GCP, uma por nó, na mesma VPC. Uma quarta VM, a
-testadora, confere o funcionamento e mede pelos endereços internos. Um comando sobe tudo, testa e derruba, e o
-resultado fica num arquivo do repositório. Assim os números da spec 30 deixam de ser de nós que dividem um disco.
+testadora, mede pelos endereços internos. Um comando sobe tudo, mede e derruba, e o resultado fica num arquivo do
+repositório. Na nuvem só se mede: o funcionamento já é conferido nos containers (specs 27 e 29). Assim os números da spec 30 deixam de ser de nós que dividem um disco.
 
 ## Depende de
 30-medicao-em-nos
 
 ## Critérios
-- [ ] **C1** `[infra]` — `python nuvem/rodar.py` sobe a infraestrutura, testa e derruba sem outra intervenção além da confirmação do projeto.
+- [ ] **C1** `[infra]` — `python nuvem/rodar.py` sobe a infraestrutura, mede e derruba sem outra intervenção além da confirmação do projeto.
 - [ ] **C2** `[infra]` — Toda VM criada é spot.
 - [ ] **C3** `[seguranca]` — Nenhuma VM tem IP externo.
 - [ ] **C4** `[seguranca]` — A única entrada aberta é a porta 7000, e só para tráfego que vem da sub-rede dos nós. Não há SSH.
 - [ ] **C5** `[infra]` — Os três nós rodam a imagem do `Dockerfile`, enviada ao Artifact Registry do projeto.
-- [ ] **C6** `[dominio]` — Rodadas da VM testadora contra os endereços internos, as conferências C6 a C8 de `implantacao/cenario.py` passam: escrita por um nó que não é o dono, leitura por todos e o acordo entre nós.
-- [ ] **C7** `[performance]` — `docs/medicoes/<data>-nuvem.md` traz a vazão de 64 chamadores contra os três nós, com o tipo de máquina e a zona.
-- [ ] **C8** `[performance]` — O mesmo arquivo traz mediana e p99 da escrita isolada mandada ao dono e da levada a ele por outro nó.
-- [ ] **C9** `[infra]` — Terminada a rodada, inclusive quando uma conferência falha, `terraform state list` volta vazio.
+- [ ] **C6** `[performance]` — `docs/medicoes/<data>-nuvem.md` traz a vazão de 64 chamadores contra os três nós, com o tipo de máquina e a zona.
+- [ ] **C7** `[performance]` — O mesmo arquivo traz mediana e p99 da escrita isolada mandada ao dono e da levada a ele por outro nó.
+- [ ] **C8** `[infra]` — Terminada a rodada, inclusive quando a medição falha, `terraform state list` volta vazio.
 
 ## Contrato técnico
 - **Terraform** em `nuvem/`, com estado local. O projeto é uma variável, e o `rodar.py` a preenche com o projeto do
@@ -37,10 +36,9 @@ resultado fica num arquivo do repositório. Assim os números da spec 30 deixam 
     nome curto.
   - Os dados ficam em `/var/lib/novo-db` da VM.
 - **Testadora.**
-  - A imagem é o alvo `testador` do `Dockerfile`, com `cenario.py`, a configuração e o binário `medicao_nos`.
-  - Uma unidade systemd roda os testes assim que a imagem existe, e escreve a saída na porta serial entre marcas.
+  - A imagem é o alvo `testador` do `Dockerfile`, com a configuração e o binário `medicao_nos`.
+  - Uma unidade systemd roda a medição assim que a imagem existe, e escreve a saída na porta serial entre marcas.
     O `rodar.py` lê essa saída com `gcloud compute instances get-serial-port-output`. Sem SSH, não há porta 22 aberta.
-  - `cenario.py --nos a=URL,b=URL,c=URL --so-rede` roda só as conferências que não param containers (C6 a C8).
   - `medicao_nos --contra a=END,b=END,c=END --mapa <config> [--rotulo T]` mede contra nós que já estão no ar e
     escreve no stdout.
 - **Máquinas:** `e2-standard-2` por padrão, em `us-central1-a`. As duas são variáveis.
@@ -52,10 +50,10 @@ resultado fica num arquivo do repositório. Assim os números da spec 30 deixam 
 - Criar o projeto GCP: o projeto já existe.
 
 ## Plano
-1. `implantacao/cenario.py`: `--nos` e `--so-rede`. `porta/examples/medicao_nos.rs`: `--contra`, `--mapa` e `--saida`.
+1. `porta/examples/medicao_nos.rs`: `--contra`, `--mapa` e `--rotulo`.
 2. `Dockerfile`: o alvo `testador`.
 3. `nuvem/*.tf`: os recursos acima, e o cloud-init dos nós.
-4. `nuvem/rodar.py`: `apply`, build e push das imagens, espera, testadora, gravação do arquivo e `destroy` num
+4. `nuvem/rodar.py`: `apply`, build e push das imagens, espera pela testadora, gravação do arquivo e `destroy` num
    `finally`.
 5. Rodar uma vez e guardar `docs/medicoes/<data>-nuvem.md`.
 

@@ -9,6 +9,5 @@ src
 tests
 nuvem
 implantacao
-# A testadora (spec 31) leva o cenário e a configuração dos nós.
-!implantacao/cenario.py
+# A testadora (spec 31) leva a configuração dos nós.
 !implantacao/config
