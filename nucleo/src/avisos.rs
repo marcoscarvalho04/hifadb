@@ -226,13 +226,24 @@ impl Avisos {
 
     fn gravar(&mut self, eco: &Ecossistema, entradas: &[Entrada]) -> io::Result<u64> {
         let mut novos: BTreeMap<String, Vec<Aviso>> = BTreeMap::new();
-        for entrada in entradas {
+        // O trecho vem partição por partição: os esquecimentos vão por último, depois de todo fato do trecho.
+        let esquecimento = |e: &&Entrada| e.tipo == "titular_esquecido";
+        let ordem = entradas
+            .iter()
+            .filter(|e| !esquecimento(e))
+            .chain(entradas.iter().filter(esquecimento));
+        for entrada in ordem {
             // Quem já foi avisado sobre um titular esquecido é avisado do esquecimento, inscrito ou não (MODELO 11.4).
             if entrada.tipo == "titular_esquecido"
                 && let Some(titular) = entrada.papeis.get("titular")
             {
                 for (nome, caixa) in &self.caixas {
-                    if !caixa.avisos.iter().any(|a| &a.entidade == titular) {
+                    // Avisado antes, ou neste mesmo trecho.
+                    let avisado = caixa.avisos.iter().any(|a| &a.entidade == titular)
+                        || novos
+                            .get(nome)
+                            .is_some_and(|f| f.iter().any(|a| &a.entidade == titular));
+                    if !avisado {
                         continue;
                     }
                     let fila = novos.entry(nome.clone()).or_default();

@@ -34,9 +34,22 @@ fn motivo_de_tipo(regra: &str) -> &'static str {
     }
 }
 
-/// `cofre:<titular>/<n>`, como texto ou referência.
+/// `cofre:<titular>/<n>`, como texto ou referência: titular em `[a-z0-9:_-]` e `n` inteiro positivo. Qualquer outra
+/// forma pode carregar o conteúdo em claro.
 fn referencia_do_cofre(valor: &Valor) -> bool {
-    matches!(valor, Valor::Texto { v } | Valor::Referencia { v } if v.starts_with("cofre:"))
+    let (Valor::Texto { v } | Valor::Referencia { v }) = valor else {
+        return false;
+    };
+    let Some((titular, n)) = v.strip_prefix("cofre:").and_then(|r| r.rsplit_once('/')) else {
+        return false;
+    };
+    !titular.is_empty()
+        && titular
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, ':' | '_' | '-'))
+        && !n.is_empty()
+        && !n.starts_with('0')
+        && n.chars().all(|c| c.is_ascii_digit())
 }
 
 pub fn decidir(

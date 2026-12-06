@@ -179,6 +179,17 @@ fn c4_relacao_pessoal_so_aceita_referencia_do_cofre() {
         m.escrever("cadastro", TITULAR, "nome", &referencia)
             .aceita()
     );
+    for disfarce in [
+        "cofre:Maria Souza",
+        "cofre:titular:t-91af/Maria",
+        "cofre:/1",
+        "cofre:t/01",
+    ] {
+        let Decisao::Recusada(recusa) = m.escrever("cadastro", TITULAR, "nome", disfarce) else {
+            panic!("aceita: {disfarce}")
+        };
+        assert_eq!(recusa.regra, "conteudo_pessoal_fora_do_cofre");
+    }
 }
 
 #[test]
@@ -426,6 +437,27 @@ fn c15_reprocessar_nao_duplica_aviso_nem_esquecimento() {
         m.todas()
             .iter()
             .filter(|e| e.tipo == "titular_esquecido")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn c13_fato_e_esquecimento_no_mesmo_trecho() {
+    let mut m = Mundo::novo();
+    let mut avisos = crm(&m);
+    let referencia = m
+        .cofre
+        .guardar(TITULAR, "execucao_de_contrato", "Maria Souza", None)
+        .unwrap();
+    m.escrever("cadastro", TITULAR, "nome", &referencia);
+    m.esquecer(TITULAR, &["execucao_de_contrato"]);
+    avisos.processar_pendentes(&m.eco, usize::MAX).unwrap();
+    let recebidos = avisos.receber("crm", 0, usize::MAX);
+    assert_eq!(
+        recebidos
+            .iter()
+            .filter(|a| a.relacao == "esquecimento")
             .count(),
         1
     );
