@@ -4,6 +4,7 @@
 pub mod arrendamento;
 mod decisor;
 pub mod http;
+pub mod nos;
 
 use std::collections::{BTreeMap, HashSet};
 use std::io::{self, BufReader};
@@ -17,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use nucleo::{
     Acontecimento, Decisao, Dominio, Entrada, Inscricao, Interrupcao, Orcamento, Resultado,
-    Travessia,
+    Travessia, indice_da_particao, particao_do_acontecimento,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -25,11 +26,14 @@ use serde_json::{Value, json};
 use arrendamento::{Arrendamento, ConfiguracaoDeArrendamento};
 use decisor::{Abertura, INDISPONIVEL, Ordem, Papel};
 use http::{Falha, Pedido};
+use nos::{Mapa, Nos, ParticaoId};
 
 /// O mais que um pedido de avisos espera com a conexão aberta.
 const ESPERA_MAXIMA: Duration = Duration::from_secs(30);
 /// Conexão parada há mais que isto é fechada.
 const OCIOSIDADE: Duration = Duration::from_secs(60);
+/// O mais que um pedido levado a outro nó espera a resposta: cobre a espera de avisos e a da réplica.
+const ESPERA_DE_OUTRO_NO: Duration = Duration::from_secs(40);
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Participante {
@@ -65,6 +69,9 @@ pub struct Configuracao {
     /// Com arrendamento, só decide quem tem a época mais alta válida.
     #[serde(default)]
     pub arrendamento: Option<ConfiguracaoDeArrendamento>,
+    /// Com nós, esta porta decide só as partições que o mapa lhe dá e leva o resto ao nó dono (spec 25).
+    #[serde(default)]
+    pub nos: Option<Nos>,
 }
 
 /// O que cada conexão precisa saber.
@@ -74,6 +81,14 @@ struct Contexto {
     decidindo: Arc<AtomicBool>,
     /// Para onde mandar quem escreve numa réplica.
     decisor: Option<String>,
+    dominio: Dominio,
+    mapa: Mapa,
+}
+
+/// Quem fez o pedido: um participante, ou outro nó trazendo o pedido de um participante já conferido.
+enum Quem<'a> {
+    Participante(&'a Participante),
+    No,
 }
 
 impl Configuracao {
@@ -96,6 +111,7 @@ impl Porta {
         let texto = std::fs::read_to_string(&configuracao.dominio)?;
         let dominio =
             Dominio::de_json(&texto).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        let mapa = Mapa::novo(configuracao.nos.as_ref(), &configuracao.particoes)?;
         let replica = configuracao.replica_de.is_some();
         let papel = Papel {
             decidindo: Arc::new(AtomicBool::new(!replica)),
@@ -118,8 +134,9 @@ impl Porta {
         }
         let abertura = Abertura {
             diretorio: configuracao.diretorio.clone(),
-            dominio,
+            dominio: dominio.clone(),
             particoes: configuracao.particoes.clone(),
+            locais: mapa.locais(),
             papel: papel.clone(),
         };
         let (ordens, recebidas) = mpsc::channel();
@@ -158,6 +175,8 @@ impl Porta {
             participantes: configuracao.participantes,
             decidindo: Arc::clone(&papel.decidindo),
             decisor: configuracao.replica_de.map(|o| o.endereco),
+            dominio,
+            mapa,
         });
         let aceitador = {
             let parando = Arc::clone(&parando);
@@ -468,9 +487,125 @@ fn rotear(pedido: &Pedido, contexto: &Contexto) -> Saida {
     }
 }
 
+/// O token do pedido: o de um participante, ou o dos nós.
+fn autenticar<'a>(pedido: &Pedido, contexto: &'a Contexto) -> Result<Quem<'a>, Saida> {
+    let token = pedido
+        .cabecalhos
+        .get("authorization")
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::trim)
+        .ok_or((401, erro("participante não identificado")))?;
+    if contexto.mapa.e_token_dos_nos(token) {
+        return Ok(Quem::No);
+    }
+    contexto
+        .participantes
+        .get(token)
+        .map(Quem::Participante)
+        .ok_or((401, erro("participante não identificado")))
+}
+
+impl Quem<'_> {
+    /// P18: o participante só lê com propósito concedido; o nó que trouxe o pedido já conferiu.
+    fn concedido(&self, proposito: &str) -> Result<(), Saida> {
+        match self {
+            Quem::Participante(participante) => concedido(participante, proposito),
+            Quem::No => Ok(()),
+        }
+    }
+
+    /// As rotas que falam do próprio participante (inscrição, avisos, fluxo) não se levam a outro nó.
+    fn participante(&self) -> Result<&Participante, Saida> {
+        match self {
+            Quem::Participante(participante) => Ok(participante),
+            Quem::No => Err((403, erro("rota de participante, não de nó"))),
+        }
+    }
+}
+
+/// A partição dona do estado de (entidade, relação): a da entidade, na fonte dona da relação.
+fn particao_da_leitura(
+    contexto: &Contexto,
+    entidade: &str,
+    relacao: &str,
+) -> Result<ParticaoId, Saida> {
+    let relacao = contexto
+        .dominio
+        .relacoes
+        .get(relacao)
+        .ok_or_else(|| (400, erro(&format!("relação desconhecida: {relacao}"))))?;
+    let total = contexto
+        .mapa
+        .totais()
+        .get(&relacao.dona)
+        .copied()
+        .unwrap_or(0);
+    if total == 0 {
+        return Err((
+            400,
+            erro(&format!("a fonte {} não tem partições", relacao.dona)),
+        ));
+    }
+    Ok((relacao.dona.clone(), indice_da_particao(entidade, total)))
+}
+
+/// Outro nó trouxe um pedido a quem não é dono: o mapa dele difere deste. O pedido para aqui, sem andar em círculo.
+fn nao_e_daqui(contexto: &Contexto, particao: &ParticaoId) -> Saida {
+    let dono = contexto.mapa.dono(particao);
+    (
+        421,
+        json!({"erro": format!("a partição {}/p{} é do nó {dono}", particao.0, particao.1), "no": dono}),
+    )
+}
+
+/// Leva o pedido ao nó `no`, com o token dos nós, e devolve a resposta de lá. Sai da thread da conexão: a do decisor
+/// nunca espera a rede.
+fn levar(contexto: &Contexto, no: &str, metodo: &str, alvo: &str, corpo: Option<&[u8]>) -> Saida {
+    let token = contexto
+        .mapa
+        .token()
+        .expect("só há outro nó quando há token dos nós");
+    match http::chamar(
+        contexto.mapa.endereco(no),
+        metodo,
+        alvo,
+        token,
+        corpo,
+        ESPERA_DE_OUTRO_NO,
+    ) {
+        Ok(resposta) => resposta,
+        Err(e) => (
+            503,
+            json!({"erro": format!("o nó {no} não respondeu: {e}"), "no": no}),
+        ),
+    }
+}
+
+/// Se a partição é de outro nó, a resposta de lá; se é daqui, `None`.
+fn em_outro_no(
+    pedido: &Pedido,
+    contexto: &Contexto,
+    quem: &Quem,
+    particao: &ParticaoId,
+) -> Result<Option<Saida>, Saida> {
+    if contexto.mapa.local(particao) {
+        return Ok(None);
+    }
+    if matches!(quem, Quem::No) {
+        return Err(nao_e_daqui(contexto, particao));
+    }
+    let dono = contexto.mapa.dono(particao);
+    Ok(Some(levar(
+        contexto,
+        dono,
+        &pedido.metodo,
+        &http::alvo(pedido),
+        None,
+    )))
+}
+
 fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
     let ordens = &contexto.ordens;
-    let participantes = &contexto.participantes;
     let rotas = [
         "/fluxo",
         "/escrever",
@@ -485,12 +620,7 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
     if !rotas.contains(&pedido.caminho.as_str()) {
         return Err((404, erro("rota desconhecida")));
     }
-    let participante = pedido
-        .cabecalhos
-        .get("authorization")
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .and_then(|token| participantes.get(token.trim()))
-        .ok_or((401, erro("participante não identificado")))?;
+    let quem = autenticar(pedido, contexto)?;
     let escreve = matches!(pedido.caminho.as_str(), "/escrever" | "/lote");
     if escreve && !contexto.decidindo.load(Ordering::SeqCst) {
         return Err((
@@ -501,24 +631,30 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
     match (pedido.metodo.as_str(), pedido.caminho.as_str()) {
         ("POST", "/escrever") => {
             let acontecimento: Acontecimento = corpo(pedido)?;
-            let decisoes = escrever(ordens, participante, vec![acontecimento])?;
-            let status = if decisoes[0].aceita() { 200 } else { 422 };
-            Ok((status, decisao_json(&decisoes[0])))
+            let decisao = escrever(contexto, &quem, vec![acontecimento])?
+                .pop()
+                .expect("uma decisão por acontecimento");
+            let status = if decisao["aceita"] == json!(true) {
+                200
+            } else {
+                422
+            };
+            Ok((status, decisao))
         }
         ("POST", "/lote") => {
             let lote: Vec<Acontecimento> = corpo(pedido)?;
-            let decisoes = escrever(ordens, participante, lote)?;
-            Ok((
-                200,
-                Value::Array(decisoes.iter().map(decisao_json).collect()),
-            ))
+            Ok((200, Value::Array(escrever(contexto, &quem, lote)?)))
         }
         ("GET", "/ler") => {
-            concedido(participante, parametro(pedido, "proposito")?)?;
+            quem.concedido(parametro(pedido, "proposito")?)?;
             let (e, r) = (
                 parametro(pedido, "entidade")?.to_string(),
                 parametro(pedido, "relacao")?.to_string(),
             );
+            let particao = particao_da_leitura(contexto, &e, &r)?;
+            if let Some(saida) = em_outro_no(pedido, contexto, &quem, &particao)? {
+                return Ok(saida);
+            }
             let Some(ate) = pedido.consulta.get("ate").cloned() else {
                 let valor = pedir(ordens, |resposta| Ordem::Ler(e, r, resposta))?;
                 return Ok((200, json!({"valor": valor})));
@@ -536,17 +672,21 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
             }
         }
         ("GET", "/por-que") => {
-            concedido(participante, parametro(pedido, "proposito")?)?;
+            quem.concedido(parametro(pedido, "proposito")?)?;
             let (e, r) = (
                 parametro(pedido, "entidade")?.to_string(),
                 parametro(pedido, "relacao")?.to_string(),
             );
+            let particao = particao_da_leitura(contexto, &e, &r)?;
+            if let Some(saida) = em_outro_no(pedido, contexto, &quem, &particao)? {
+                return Ok(saida);
+            }
             let entrada = pedir(ordens, |resposta| Ordem::PorQue(e, r, resposta))?;
             Ok((200, json!({"entrada": entrada})))
         }
         ("POST", "/atravessar") => {
             let p: PedidoDeTravessia = corpo(pedido)?;
-            concedido(participante, &p.proposito)?;
+            quem.concedido(&p.proposito)?;
             let padrao = Orcamento::default();
             let travessia = Travessia {
                 origem: p.origem,
@@ -565,6 +705,7 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
             Ok((200, resultado_json(&resultado)))
         }
         ("POST", "/inscrever") => {
+            let participante = quem.participante()?;
             let inscricao: Inscricao = corpo(pedido)?;
             concedido(participante, &inscricao.proposito)?;
             let nome = nome_do_inscrito(participante);
@@ -575,6 +716,7 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
             Ok((200, json!({"inscrito": nome})))
         }
         ("GET", "/avisos") => {
+            let participante = quem.participante()?;
             let desde = numero(pedido, "desde", 0u64)?;
             let maximo = numero(pedido, "maximo", 1_000usize)?;
             let esperar =
@@ -586,8 +728,15 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
             })?;
             Ok((200, json!({"avisos": avisos})))
         }
-        ("GET", "/saude") => Ok((200, pedir(ordens, Ordem::Saude)?)),
+        ("GET", "/saude") => {
+            let mut saude = pedir(ordens, Ordem::Saude)?;
+            if !contexto.mapa.este().is_empty() {
+                saude["no"] = json!(contexto.mapa.este());
+            }
+            Ok((200, saude))
+        }
         ("GET", "/fluxo") => {
+            let participante = quem.participante()?;
             if !participante.replica {
                 return Err((403, erro(&format!("{} não é réplica", participante.nome))));
             }
@@ -605,13 +754,16 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
     }
 }
 
-/// Ninguém escreve em nome de outro (P15): o autor de cada acontecimento é o participante autenticado.
+/// Ninguém escreve em nome de outro (P15): o autor de cada acontecimento é o participante autenticado. Cada parte do
+/// lote vai ao nó dono da sua partição, e as decisões voltam na ordem do lote (spec 25).
 fn escrever(
-    ordens: &Sender<Ordem>,
-    participante: &Participante,
+    contexto: &Contexto,
+    quem: &Quem,
     lote: Vec<Acontecimento>,
-) -> Result<Vec<Decisao>, Saida> {
-    if let Some(alheio) = lote.iter().find(|a| a.autor != participante.nome) {
+) -> Result<Vec<Value>, Saida> {
+    if let Quem::Participante(participante) = quem
+        && let Some(alheio) = lote.iter().find(|a| a.autor != participante.nome)
+    {
         return Err((
             403,
             erro(&format!(
@@ -620,8 +772,78 @@ fn escrever(
             )),
         ));
     }
-    if lote.is_empty() {
-        return Ok(Vec::new());
+    let mut decisoes: Vec<Option<Value>> = vec![None; lote.len()];
+    let mut por_no: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (i, acontecimento) in lote.iter().enumerate() {
+        match particao_do_acontecimento(&contexto.dominio, contexto.mapa.totais(), acontecimento) {
+            Err(recusa) => decisoes[i] = Some(decisao_json(&recusa)),
+            Ok(particao) => {
+                if matches!(quem, Quem::No) && !contexto.mapa.local(&particao) {
+                    return Err(nao_e_daqui(contexto, &particao));
+                }
+                por_no
+                    .entry(contexto.mapa.dono(&particao))
+                    .or_default()
+                    .push(i);
+            }
+        }
     }
-    pedir(ordens, |resposta| Ordem::Escrever(lote, resposta))
+    let este = contexto.mapa.este();
+    let lote = &lote;
+    let resultados = thread::scope(|escopo| {
+        let remotos: Vec<_> = por_no
+            .iter()
+            .filter(|(no, _)| **no != este)
+            .map(|(&no, indices)| {
+                let parte: Vec<&Acontecimento> = indices.iter().map(|&i| &lote[i]).collect();
+                let corpo = serde_json::to_vec(&parte).expect("acontecimento vira JSON");
+                let esperadas = indices.len();
+                let fio = escopo.spawn(move || levar_lote(contexto, no, &corpo, esperadas));
+                (indices, fio)
+            })
+            .collect();
+        let mut resultados = Vec::new();
+        if let Some(indices) = por_no.get(este) {
+            let parte = indices.iter().map(|&i| lote[i].clone()).collect();
+            let local = pedir(&contexto.ordens, |resposta| {
+                Ordem::Escrever(parte, resposta)
+            })
+            .map(|d| d.iter().map(decisao_json).collect());
+            resultados.push((indices, local));
+        }
+        for (indices, fio) in remotos {
+            let remoto = fio
+                .join()
+                .unwrap_or_else(|_| Err((500, erro("a thread que levava o lote falhou"))));
+            resultados.push((indices, remoto));
+        }
+        resultados
+    });
+    // Uma parte que falhou faz o lote falhar; as partes decididas ficam, e quem chamou repete com as mesmas chaves.
+    for (indices, resultado) in resultados {
+        for (&i, decisao) in indices.iter().zip(resultado?) {
+            decisoes[i] = Some(decisao);
+        }
+    }
+    Ok(decisoes
+        .into_iter()
+        .map(|d| d.expect("toda posição do lote decidida"))
+        .collect())
+}
+
+/// Leva uma parte do lote ao nó dono e devolve as decisões de lá, uma por acontecimento.
+fn levar_lote(
+    contexto: &Contexto,
+    no: &str,
+    corpo: &[u8],
+    esperadas: usize,
+) -> Result<Vec<Value>, Saida> {
+    match levar(contexto, no, "POST", "/lote", Some(corpo)) {
+        (200, Value::Array(decisoes)) if decisoes.len() == esperadas => Ok(decisoes),
+        (200, _) => Err((
+            502,
+            json!({"erro": format!("o nó {no} devolveu outra quantidade de decisões"), "no": no}),
+        )),
+        saida => Err(saida),
+    }
 }

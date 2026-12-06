@@ -28,7 +28,9 @@ pub use cartorio::{Acordo, Cartorio};
 pub use colunar::{Agregado, Colunar, Linha, Totais};
 pub use consulta::{Interrupcao, Orcamento, Resultado, Travessia, atravessar};
 pub use dominio::Dominio;
-pub use ecossistema::{Ecossistema, Opcoes, Relogio, indice_da_particao};
+pub use ecossistema::{
+    Ecossistema, Opcoes, Relogio, indice_da_particao, particao_do_acontecimento,
+};
 pub use encaminhador::Encaminhador;
 pub use fluxo::{Leitor, Marca};
 pub use inferencia::{Entendimento, Inferidor};

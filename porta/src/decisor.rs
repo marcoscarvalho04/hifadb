@@ -2,7 +2,7 @@
 //! todas as escritas que chegaram viram um só `escrever_lote`, e cada chamador recebe a própria decisão depois do
 //! sync. Entre as voltas, os leitores do fluxo andam sozinhos.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -93,6 +93,8 @@ pub struct Abertura {
     pub diretorio: PathBuf,
     pub dominio: Dominio,
     pub particoes: BTreeMap<String, u32>,
+    /// As partições que este nó decide; as outras são de outros nós (spec 25).
+    pub locais: BTreeSet<(String, u32)>,
     pub papel: Papel,
 }
 
@@ -127,10 +129,11 @@ pub fn rodar(abertura: Abertura, ordens: Receiver<Ordem>, pronto: Sender<Result<
     let decisor = (|| -> io::Result<Decisor> {
         let tem_acordos = !abertura.dominio.acordos.is_empty();
         let papel = abertura.papel.clone();
-        let eco = Ecossistema::abrir(
+        let eco = Ecossistema::abrir_parte(
             &abertura.diretorio,
             abertura.dominio,
             abertura.particoes,
+            &abertura.locais,
             relogio(),
             Opcoes::default(),
         )?;
@@ -265,9 +268,13 @@ impl Decisor {
                     let _ = r.send(Ok(totais));
                 }
                 Ordem::LerAte(entidade, relacao, id, prazo, r) => match posicao(&id) {
-                    Some(alvo) if alvo.1 < self.eco.particoes_da_fonte(&alvo.0) => {
+                    Some(alvo) if self.eco.tem_particao(&alvo.0, alvo.1) => {
                         self.leituras_esperando
                             .push((entidade, relacao, alvo, prazo, r));
+                    }
+                    // A escrita é de uma partição de outro nó: ela não mudou o estado desta entidade, que é daqui.
+                    Some(alvo) if alvo.1 < self.eco.particoes_da_fonte(&alvo.0) => {
+                        let _ = r.send(Ok(Ok(self.eco.ler(&entidade, &relacao))));
                     }
                     _ => {
                         let _ = r.send(Err(format!("id sem partição conhecida: {id}")));
@@ -337,8 +344,8 @@ impl Decisor {
         desde: u64,
         maximo: usize,
     ) -> Result<Vec<Entrada>, String> {
-        if indice >= self.eco.particoes_da_fonte(&fonte) {
-            return Err(format!("partição desconhecida: {fonte}/p{indice}"));
+        if !self.eco.tem_particao(&fonte, indice) {
+            return Err(format!("partição desconhecida neste nó: {fonte}/p{indice}"));
         }
         let marca = self.replicado.entry((fonte.clone(), indice)).or_insert(0);
         *marca = (*marca).max(desde);

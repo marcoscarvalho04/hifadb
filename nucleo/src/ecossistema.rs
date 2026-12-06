@@ -4,9 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::acontecimento::{Acontecimento, Decisao, Entrada};
+use serde_json::{Map, Value};
+
+use crate::acontecimento::{Acontecimento, Decisao, Entrada, Recusa};
 use crate::dominio::Dominio;
 use crate::particao::Particao;
+use crate::regras::decidir;
 use crate::valor::Valor;
 
 pub type Relogio = Box<dyn FnMut() -> i64>;
@@ -42,6 +45,55 @@ pub fn indice_da_particao(entidade: &str, total: u32) -> u32 {
     crc32fast::hash(chave_de_agrupamento(entidade).as_bytes()) % total
 }
 
+/// A partição dona de um acontecimento: a da âncora dele, na fonte do tipo. Sem tipo conhecido ou sem âncora, nenhuma
+/// partição é dona, e volta a recusa, decidida sem ler estado nem tocar partição.
+pub fn particao_do_acontecimento(
+    dominio: &Dominio,
+    totais: &BTreeMap<String, u32>,
+    acontecimento: &Acontecimento,
+) -> Result<(String, u32), Box<Decisao>> {
+    let recusa = |regra: &str, motivo: &str, campo: &str, valor: &str| {
+        let mut detalhes = Map::new();
+        detalhes.insert(campo.into(), Value::String(valor.into()));
+        Box::new(Decisao::Recusada(Recusa {
+            regra: regra.into(),
+            versao: 0,
+            motivo: motivo.into(),
+            detalhes,
+        }))
+    };
+    let Some(tipo) = dominio.tipos.get(&acontecimento.tipo) else {
+        return Err(recusa(
+            "tipo_desconhecido",
+            "o domínio não declara este tipo de acontecimento",
+            "tipo",
+            &acontecimento.tipo,
+        ));
+    };
+    let Some(ancora) = acontecimento.papeis.get(&tipo.ancora) else {
+        // Sem a âncora, a recusa é a que a decisão daria (permissão, papéis ausentes), decidida sem ler estado.
+        let decisao = decidir(dominio, tipo, acontecimento, |_, _| None, |_| false);
+        return Err(match decisao {
+            Decisao::Recusada(_) => Box::new(decisao),
+            Decisao::Aceita { .. } => recusa(
+                "ancora_ausente",
+                "falta o papel da âncora",
+                "ancora",
+                &tipo.ancora,
+            ),
+        });
+    };
+    match totais.get(&tipo.fonte).copied() {
+        Some(total) if total > 0 => Ok((tipo.fonte.clone(), indice_da_particao(ancora, total))),
+        _ => Err(recusa(
+            "fonte_sem_particoes",
+            "a fonte do tipo não tem partições neste ecossistema",
+            "fonte",
+            &tipo.fonte,
+        )),
+    }
+}
+
 pub struct Ecossistema {
     pub dominio: Dominio,
     diretorio: PathBuf,
@@ -60,9 +112,36 @@ impl Ecossistema {
         relogio: Relogio,
         opcoes: Opcoes,
     ) -> io::Result<Self> {
+        let todas = particoes_por_fonte
+            .iter()
+            .flat_map(|(fonte, &total)| (0..total).map(move |i| (fonte.clone(), i)))
+            .collect();
+        Self::abrir_parte(
+            diretorio,
+            dominio,
+            particoes_por_fonte,
+            &todas,
+            relogio,
+            opcoes,
+        )
+    }
+
+    /// Abre só as partições `locais`; as outras ficam em outros nós (spec 25). O total de cada fonte continua o do
+    /// ecossistema inteiro, para a mesma entidade cair na mesma partição em qualquer nó.
+    pub fn abrir_parte(
+        diretorio: &Path,
+        dominio: Dominio,
+        particoes_por_fonte: BTreeMap<String, u32>,
+        locais: &BTreeSet<(String, u32)>,
+        relogio: Relogio,
+        opcoes: Opcoes,
+    ) -> io::Result<Self> {
         let mut particoes = BTreeMap::new();
         for (fonte, &total) in &particoes_por_fonte {
             for indice in 0..total {
+                if !locais.contains(&(fonte.clone(), indice)) {
+                    continue;
+                }
                 let base = diretorio.join(fonte).join(format!("p{indice}"));
                 let particao =
                     Particao::abrir(&dominio, fonte, indice, total, base, opcoes.clone())?;
@@ -80,6 +159,11 @@ impl Ecossistema {
 
     pub fn diretorio(&self) -> &Path {
         &self.diretorio
+    }
+
+    /// Se a partição está aberta aqui (e não em outro nó).
+    pub fn tem_particao(&self, fonte: &str, indice: u32) -> bool {
+        self.particoes.contains_key(&(fonte.to_string(), indice))
     }
 
     pub fn particao(&self, fonte: &str, indice: u32) -> &Particao {
@@ -137,15 +221,6 @@ impl Ecossistema {
         self.particoes.values()
     }
 
-    fn chave_do_acontecimento(&self, acontecimento: &Acontecimento) -> (String, u32) {
-        let tipo = &self.dominio.tipos[&acontecimento.tipo];
-        let ancora = &acontecimento.papeis[&tipo.ancora];
-        (
-            tipo.fonte.clone(),
-            indice_da_particao(ancora, self.total[&tipo.fonte]),
-        )
-    }
-
     pub fn escrever(&mut self, acontecimento: &Acontecimento) -> io::Result<Decisao> {
         let mut decisoes = self.escrever_lote(std::slice::from_ref(acontecimento))?;
         Ok(decisoes.pop().expect("uma decisão por acontecimento"))
@@ -159,11 +234,20 @@ impl Ecossistema {
         let mut decisoes = Vec::with_capacity(acontecimentos.len());
         let mut erro = None;
         for acontecimento in acontecimentos {
-            let chave = self.chave_do_acontecimento(acontecimento);
-            let particao = self
-                .particoes
-                .get_mut(&chave)
-                .expect("toda partição é aberta junto com o ecossistema");
+            let chave = match particao_do_acontecimento(&self.dominio, &self.total, acontecimento) {
+                Ok(chave) => chave,
+                Err(recusa) => {
+                    decisoes.push(*recusa);
+                    continue;
+                }
+            };
+            let Some(particao) = self.particoes.get_mut(&chave) else {
+                erro = Some(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    format!("a partição {}/p{} não está neste nó", chave.0, chave.1),
+                ));
+                break;
+            };
             tocadas.insert(chave);
             match particao.gravar(&self.dominio, acontecimento, &mut self.relogio) {
                 Ok(decisao) => decisoes.push(decisao),
@@ -190,9 +274,12 @@ impl Ecossistema {
         }
     }
 
+    /// Simula na partição dona, que precisa estar neste nó.
     pub fn simular(&self, acontecimento: &Acontecimento) -> Decisao {
-        let chave = self.chave_do_acontecimento(acontecimento);
-        self.particoes[&chave].simular(&self.dominio, acontecimento)
+        match particao_do_acontecimento(&self.dominio, &self.total, acontecimento) {
+            Ok(chave) => self.particoes[&chave].simular(&self.dominio, acontecimento),
+            Err(recusa) => *recusa,
+        }
     }
 
     /// Dispara os prazos vencidos de todas as partições. O relógio é lido uma vez por chamada.

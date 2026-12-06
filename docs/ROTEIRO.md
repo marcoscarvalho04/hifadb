@@ -72,3 +72,32 @@ podem ser revistas:
    - troca de decisor por época com arrendamento;
    - cotas ligadas por declaração no domínio, sem critério automático;
    - orçamento padrão de 500 ms, 3 saltos e 10.000 entidades.
+
+## Segunda etapa: partições em máquinas
+
+O pedido: pôr partições em máquinas diferentes, cada uma num container. É o passo que a ARQUITETURA (seção 14) deixou
+fora da primeira etapa. A regra continua a mesma: cada spec fecha com veredito independente antes da seguinte, sem gate
+humano entre elas.
+
+Um **nó** é uma porta que decide só parte das partições. Todos os nós conhecem o mesmo mapa (que partição fica em que
+nó), e qualquer nó atende qualquer participante, levando o pedido ao nó dono.
+
+| Spec | O que entrega | Depende de |
+|---|---|---|
+| 25-nos-e-roteamento | Cada nó abre só as suas partições; escrita, lote, leitura e "por que" chegam ao nó dono | 24 |
+| 26-pedidos-entre-nos | Encaminhador e cartório fora da thread do decisor; pedidos e compensações chegam ao dono em outro nó, sem perda quando ele cai | 25 |
+| 27-containers | Imagem da porta; três nós em containers, cada um com volume próprio; cenário rodado de fora; um nó parado não para os outros | 26 |
+| 28-leitores-entre-nos | Vizinhança, avisos e consulta leem o fluxo das partições dos outros nós | 27 |
+| 29-replica-em-container | Réplica e troca de decisor entre containers, fechando a prova mais fraca da spec 23 | 27 |
+| 30-medicao-em-nos | Vazão com um, dois e três nós; custo de uma escrita levada a outro nó | 29 |
+
+### Decisões tomadas sem gate (segunda etapa)
+
+1. **Mapa fixo na configuração.** Cada nó recebe o mapa inteiro. Mover partição entre nós (rebalancear, ARQUITETURA 4)
+   fica para depois.
+2. **Um token dos nós.** Os nós se identificam por um segredo comum. O nó de entrada confere autor (P15) e propósito
+   (P18); o nó dono confia no nó de entrada e não confere de novo.
+3. **A thread do decisor nunca espera a rede.** Uma chamada a outro nó sai de outra thread. Se o decisor de um nó
+   esperasse o de outro enquanto este o espera, os dois parariam.
+4. **O arrendamento fica num volume compartilhado** entre os containers de uma partição. Ele faz o papel do serviço de
+   coordenação que máquinas reais usariam.

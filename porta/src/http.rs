@@ -169,6 +169,45 @@ pub fn obter(
     token: &str,
     tempo: std::time::Duration,
 ) -> io::Result<(u16, Value)> {
+    chamar(endereco, "GET", alvo, token, None, tempo)
+}
+
+/// O alvo de um pedido (caminho e consulta) escrito de novo, para levá-lo a outro nó.
+pub fn alvo(pedido: &Pedido) -> String {
+    let mut alvo = codificar(&pedido.caminho, true);
+    for (i, (k, v)) in pedido.consulta.iter().enumerate() {
+        alvo.push(if i == 0 { '?' } else { '&' });
+        alvo.push_str(&codificar(k, false));
+        alvo.push('=');
+        alvo.push_str(&codificar(v, false));
+    }
+    alvo
+}
+
+fn codificar(texto: &str, caminho: bool) -> String {
+    let mut saida = String::with_capacity(texto.len());
+    for b in texto.bytes() {
+        if b.is_ascii_alphanumeric()
+            || matches!(b, b'-' | b'.' | b'_' | b'~')
+            || (caminho && b == b'/')
+        {
+            saida.push(b as char);
+        } else {
+            saida.push_str(&format!("%{b:02X}"));
+        }
+    }
+    saida
+}
+
+/// Um pedido com o token e, se houver, um corpo JSON; conexão fechada no fim. Devolve o status e o corpo.
+pub fn chamar(
+    endereco: &str,
+    metodo: &str,
+    alvo: &str,
+    token: &str,
+    corpo: Option<&[u8]>,
+    tempo: std::time::Duration,
+) -> io::Result<(u16, Value)> {
     // Prazo curto para conectar: num endereço sem ninguém ouvindo, o sistema pode demorar segundos para recusar.
     let alvo_de_rede = std::net::ToSocketAddrs::to_socket_addrs(endereco)?
         .next()
@@ -177,12 +216,17 @@ pub fn obter(
         &alvo_de_rede,
         tempo.min(std::time::Duration::from_millis(250)),
     )?;
+    conexao.set_nodelay(true)?;
     conexao.set_read_timeout(Some(tempo))?;
     conexao.set_write_timeout(Some(tempo))?;
-    write!(
-        conexao,
-        "GET {alvo} HTTP/1.1\r\nHost: decisor\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
-    )?;
+    let corpo = corpo.unwrap_or_default();
+    let mut saida = format!(
+        "{metodo} {alvo} HTTP/1.1\r\nHost: no\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        corpo.len()
+    )
+    .into_bytes();
+    saida.extend_from_slice(corpo);
+    conexao.write_all(&saida)?;
     let mut bytes = Vec::new();
     conexao.read_to_end(&mut bytes)?;
     let fim = bytes
