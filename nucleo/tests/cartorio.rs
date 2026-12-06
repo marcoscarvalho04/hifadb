@@ -339,3 +339,16 @@ fn c12_compensacao_nao_permitida_e_recusada_pelo_dono() {
     );
     assert_eq!(m.situacao(), texto("desfeito"));
 }
+
+#[test]
+fn c9_inicio_e_o_do_passo_mais_antigo_mesmo_lido_depois() {
+    let mut m = Mundo::novo(true);
+    // O pedido (marketplace) é lido primeiro, num lote de uma entrada por partição; a reserva é mais antiga.
+    m.escrever(reserva(1800));
+    m.agora.set(m.agora.get() + 5000);
+    m.escrever(pedido());
+    m.cartorio.processar_pendentes(&mut m.eco, 1).unwrap();
+    m.processar();
+    let reserva = m.cartorio.acordo(ACORDO).unwrap().passos["reserva"].instante;
+    assert_eq!(m.cartorio.acordo(ACORDO).unwrap().inicio, reserva);
+}

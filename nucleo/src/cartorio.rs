@@ -251,6 +251,8 @@ impl Cartorio {
     ) {
         let total = eco.dominio.acordos[modelo].passos.len();
         let a = self.acordo_ou_novo(acordo, modelo, entrada.instante);
+        // Um passo mais antigo pode chegar num lote posterior: o início é o do passo mais antigo.
+        a.inicio = a.inicio.min(entrada.instante);
         if a.passos
             .get(nome)
             .is_some_and(|p| p.entrada.as_deref() == Some(&entrada.id))
