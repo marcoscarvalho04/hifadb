@@ -1,0 +1,124 @@
+//! Fontes, domínio e roteamento por entidade (ARQUITETURA.md, seção 3.1; conformidade/LEIAME.md).
+
+use std::collections::BTreeMap;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use crate::acontecimento::{Acontecimento, Decisao, Entrada};
+use crate::dominio::Dominio;
+use crate::particao::Particao;
+use crate::valor::Valor;
+
+pub type Relogio = Box<dyn FnMut() -> i64>;
+
+/// `reserva:R1@cartao:4411` fica junto de `cartao:4411` (ARQUITETURA 3.5, âncora e agrupamento).
+pub fn chave_de_agrupamento(entidade: &str) -> &str {
+    entidade.rsplit('@').next().unwrap_or(entidade)
+}
+
+/// CRC-32 (IEEE) da chave de agrupamento: a mesma entidade cai sempre na mesma partição.
+pub fn indice_da_particao(entidade: &str, total: u32) -> u32 {
+    crc32fast::hash(chave_de_agrupamento(entidade).as_bytes()) % total
+}
+
+pub struct Ecossistema {
+    pub dominio: Dominio,
+    diretorio: PathBuf,
+    total: BTreeMap<String, u32>,
+    /// Em ordem de (fonte, índice): a ordem em que os prazos são processados.
+    particoes: BTreeMap<(String, u32), Particao>,
+    relogio: Relogio,
+}
+
+impl Ecossistema {
+    /// Abre todas as partições de cada fonte, reconstruindo cada uma a partir do próprio registro.
+    pub fn abrir(
+        diretorio: &Path,
+        dominio: Dominio,
+        particoes_por_fonte: BTreeMap<String, u32>,
+        relogio: Relogio,
+    ) -> io::Result<Self> {
+        let mut particoes = BTreeMap::new();
+        for (fonte, &total) in &particoes_por_fonte {
+            for indice in 0..total {
+                let caminho = diretorio.join(fonte).join(format!("p{indice}.jsonl"));
+                particoes.insert(
+                    (fonte.clone(), indice),
+                    Particao::abrir(&dominio, fonte, indice, total, caminho)?,
+                );
+            }
+        }
+        Ok(Ecossistema {
+            dominio,
+            diretorio: diretorio.to_path_buf(),
+            total: particoes_por_fonte,
+            particoes,
+            relogio,
+        })
+    }
+
+    pub fn diretorio(&self) -> &Path {
+        &self.diretorio
+    }
+
+    pub fn particao(&self, fonte: &str, indice: u32) -> &Particao {
+        &self.particoes[&(fonte.to_string(), indice)]
+    }
+
+    pub fn particao_de(&self, fonte: &str, entidade: &str) -> &Particao {
+        self.particao(fonte, indice_da_particao(entidade, self.total[fonte]))
+    }
+
+    pub fn particoes(&self) -> impl Iterator<Item = &Particao> {
+        self.particoes.values()
+    }
+
+    fn chave_do_acontecimento(&self, acontecimento: &Acontecimento) -> (String, u32) {
+        let tipo = &self.dominio.tipos[&acontecimento.tipo];
+        let ancora = &acontecimento.papeis[&tipo.ancora];
+        (
+            tipo.fonte.clone(),
+            indice_da_particao(ancora, self.total[&tipo.fonte]),
+        )
+    }
+
+    pub fn escrever(&mut self, acontecimento: &Acontecimento) -> io::Result<Decisao> {
+        let chave = self.chave_do_acontecimento(acontecimento);
+        let particao = self
+            .particoes
+            .get_mut(&chave)
+            .expect("toda partição é aberta junto com o ecossistema");
+        particao.escrever(&self.dominio, acontecimento, &mut self.relogio)
+    }
+
+    pub fn simular(&self, acontecimento: &Acontecimento) -> Decisao {
+        let chave = self.chave_do_acontecimento(acontecimento);
+        self.particoes[&chave].simular(&self.dominio, acontecimento)
+    }
+
+    /// Dispara os prazos vencidos de todas as partições. O relógio é lido uma vez por chamada.
+    pub fn processar_prazos(&mut self) -> io::Result<Vec<Decisao>> {
+        let agora = (self.relogio)();
+        let mut decisoes = Vec::new();
+        for particao in self.particoes.values_mut() {
+            decisoes.extend(particao.processar_prazos(&self.dominio, agora, &mut self.relogio)?);
+        }
+        Ok(decisoes)
+    }
+
+    pub fn registro_de(&self, fonte: &str, entidade: &str) -> &[Entrada] {
+        self.particao_de(fonte, entidade).registro()
+    }
+
+    /// Lê na partição da entidade dentro da fonte dona da relação.
+    pub fn ler(&self, entidade: &str, relacao: &str) -> Option<Valor> {
+        let dona = &self.dominio.relacoes[relacao].dona;
+        self.particao_de(dona, entidade).ler(entidade, relacao)
+    }
+
+    pub fn ler_em(&self, entidade: &str, relacao: &str, instante: i64) -> Option<Valor> {
+        let dona = &self.dominio.relacoes[relacao].dona;
+        self.particao_de(dona, entidade)
+            .ler_em(entidade, relacao, instante)
+    }
+}

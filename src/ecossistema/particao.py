@@ -54,6 +54,7 @@ class Particao:
         self._registro: list[dict] = []
         # (vence_em, sequência, acontecimento a gerar): os relógios de prazo da partição
         self._prazos: list[tuple[int, int, Acontecimento]] = []
+        self._proximo_prazo = 0  # desempate estável entre prazos que vencem no mesmo instante
         self._replay()
 
     # ---------- leitura (superfície) ----------
@@ -120,7 +121,7 @@ class Particao:
 
     def processar_prazos(self, agora: int) -> list[Decisao]:
         """Gera, como acontecimentos da própria fonte, os prazos vencidos até `agora`."""
-        vencidos = sorted(p for p in self._prazos if p[0] <= agora)
+        vencidos = sorted((p for p in self._prazos if p[0] <= agora), key=lambda p: (p[0], p[1]))
         self._prazos = [p for p in self._prazos if p[0] > agora]
         return [self.escrever(acontecimento) for _, _, acontecimento in vencidos]
 
@@ -138,7 +139,8 @@ class Particao:
             autor=f"fonte:{self.fonte}",
             proposito="vencimento_de_prazo",
         )
-        self._prazos.append((entrada["instante"] + duracao, len(self._prazos), acontecimento))
+        self._prazos.append((entrada["instante"] + duracao, self._proximo_prazo, acontecimento))
+        self._proximo_prazo += 1
 
     def _decidir(self, acontecimento: Acontecimento) -> Decisao:
         tipo = self._tipos[acontecimento.tipo]
