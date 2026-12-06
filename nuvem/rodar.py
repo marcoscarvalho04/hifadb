@@ -82,6 +82,16 @@ def main() -> int:
 
         medicao, saida_da_medicao = trecho(serial, "=== novo-db: medicao ===\n", "=== novo-db: medicao saiu com ")
         print(medicao)
+        if saida_da_medicao != "0":
+            # Sem medição, o arquivo não é gravado; o que ajuda a entender a falha vem antes do destroy.
+            erros, _ = trecho(serial, "=== novo-db: erros ===\n", FIM)
+            print(f"a medição saiu com {saida_da_medicao}:\n{erros}")
+            for no in ("no-a", "no-b", "no-c"):
+                serial_do_no = rodar("gcloud", "compute", "instances", "get-serial-port-output", no,
+                                     f"--zone={zona}", f"--project={projeto}", capturar=True)
+                print(f"--- fim da porta serial de {no} ---")
+                print("\n".join(serial_do_no.replace("\r", "").splitlines()[-30:]))
+            return 1
         hoje = datetime.date.today().isoformat()
         destino = RAIZ / "docs" / "medicoes" / f"{hoje}-nuvem.md"
         destino.write_text(

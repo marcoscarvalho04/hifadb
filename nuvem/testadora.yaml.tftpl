@@ -11,12 +11,16 @@ write_files:
       docker-credential-gcr configure-docker --registries ${registro} || exit 1
       # Sem a imagem ainda, a unidade tenta de novo.
       docker pull -q ${imagem} || exit 1
+      docker run --rm --network host ${imagem} medicao_nos \
+        --contra a=no-a:7000,b=no-b:7000,c=no-c:7000 --mapa config/no-a.json \
+        --rotulo "${rotulo}" > /tmp/medicao.md 2> /tmp/medicao.err
+      saida=$?
       {
         echo "=== novo-db: medicao ==="
-        docker run --rm --network host ${imagem} medicao_nos \
-          --contra a=no-a:7000,b=no-b:7000,c=no-c:7000 --mapa config/no-a.json \
-          --rotulo "${rotulo}" 2>/dev/null
-        echo "=== novo-db: medicao saiu com $? ==="
+        cat /tmp/medicao.md
+        echo "=== novo-db: medicao saiu com $saida ==="
+        echo "=== novo-db: erros ==="
+        tail -n 40 /tmp/medicao.err
         echo "=== novo-db: fim ==="
       } > /dev/ttyS0 2>&1
       exit 0
