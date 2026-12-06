@@ -343,14 +343,9 @@ fn main() {
     }
 
     r += &format!(
-        "
-## Vazão com escrita em lote
-
-Uma partição, escrevendo durante {} s em lotes; cada lote é decidido em          ordem e sincronizado com o disco uma vez antes de responder (spec 09).
-
-         | Acontecimentos por lote | Escritas/s | Em relação ao lote de 1 |
-|---|---|---|
-",
+        "\n## Vazão com escrita em lote\n\nUma partição, escrevendo durante {} s em lotes; cada lote é decidido em \
+         ordem e sincronizado com o disco uma vez antes de responder (spec 09).\n\n\
+         | Acontecimentos por lote | Escritas/s | Em relação ao lote de 1 |\n|---|---|---|\n",
         DURACAO_DA_VAZAO.as_secs()
     );
     let mut base = None;
