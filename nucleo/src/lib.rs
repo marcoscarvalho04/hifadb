@@ -20,6 +20,7 @@ pub mod particao;
 pub mod regras;
 pub mod segmentos;
 pub mod valor;
+pub mod vista;
 pub mod vizinhanca;
 
 pub use acontecimento::{Acontecimento, Decisao, Entrada, Recusa};
@@ -36,4 +37,5 @@ pub use fluxo::{Leitor, Marca};
 pub use inferencia::{Entendimento, Inferidor};
 pub use particao::{Memoria, Particao};
 pub use valor::{TipoDeValor, Valor};
+pub use vista::Vista;
 pub use vizinhanca::{Filtro, Ligacao, Vizinhanca};

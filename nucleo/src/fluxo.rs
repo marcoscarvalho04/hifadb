@@ -11,8 +11,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::acontecimento::Entrada;
-use crate::ecossistema::Ecossistema;
 use crate::segmentos::gravar_atomicamente;
+use crate::vista::Vista;
 
 /// Até onde um leitor chegou numa partição: a posição e o instante da última entrada tratada.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,7 +54,7 @@ fn nome_valido(nome: &str) -> bool {
 
 impl Leitor {
     /// Abre o leitor com este nome, na posição gravada; um leitor novo começa do início do registro.
-    pub fn abrir(eco: &Ecossistema, nome: &str) -> io::Result<Leitor> {
+    pub fn abrir(eco: &(impl Vista + ?Sized), nome: &str) -> io::Result<Leitor> {
         if !nome_valido(nome) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -90,17 +90,20 @@ impl Leitor {
     }
 
     /// Abre o leitor; se ele é novo, começa no fim do registro de hoje e recebe só o que vier depois.
-    pub fn abrir_desde_o_fim(eco: &Ecossistema, nome: &str) -> io::Result<Leitor> {
+    pub fn abrir_desde_o_fim(eco: &(impl Vista + ?Sized), nome: &str) -> io::Result<Leitor> {
         let mut leitor = Leitor::abrir(eco, nome)?;
         if leitor.marcas.is_empty() {
-            for particao in eco.particoes() {
-                let marca = Marca {
-                    posicao: particao.total(),
-                    instante: particao.ultima().map(|e| e.instante),
+            for (fonte, indice) in eco.particoes_lidas() {
+                let posicao = eco.total(&fonte, indice)?;
+                let ultima = match posicao {
+                    0 => None,
+                    n => eco.trecho(&fonte, indice, n - 1, 1)?.pop(),
                 };
-                leitor
-                    .marcas
-                    .insert((particao.fonte.clone(), particao.indice), marca);
+                let marca = Marca {
+                    posicao,
+                    instante: ultima.map(|e| e.instante),
+                };
+                leitor.marcas.insert((fonte, indice), marca);
             }
             leitor.gravar()?;
             leitor.confirmadas = leitor.marcas.clone();
@@ -113,7 +116,7 @@ impl Leitor {
     /// volta.
     pub fn processar_pendentes(
         &mut self,
-        eco: &Ecossistema,
+        eco: &(impl Vista + ?Sized),
         maximo: usize,
         tratar: impl FnMut(&Entrada) -> io::Result<()>,
     ) -> io::Result<u64> {
@@ -126,15 +129,14 @@ impl Leitor {
     /// `confirmar`, para a posição nunca passar à frente do que foi gravado.
     pub fn entregar(
         &mut self,
-        eco: &Ecossistema,
+        eco: &(impl Vista + ?Sized),
         maximo: usize,
         mut tratar: impl FnMut(&Entrada) -> io::Result<()>,
     ) -> io::Result<u64> {
         let mut tratadas = 0;
-        for particao in eco.particoes() {
-            let chave = (particao.fonte.clone(), particao.indice);
+        for chave in eco.particoes_lidas() {
             let marca = self.marcas.get(&chave).copied().unwrap_or_default();
-            for entrada in particao.trecho(marca.posicao, maximo)? {
+            for entrada in eco.trecho(&chave.0, chave.1, marca.posicao, maximo)? {
                 tratar(&entrada)?;
                 let marca = self.marcas.entry(chave.clone()).or_default();
                 marca.posicao += 1;
@@ -167,15 +169,15 @@ impl Leitor {
         &self.marcas
     }
 
-    /// Quantas entradas, somando todas as partições, o leitor ainda não tratou.
-    pub fn atraso(&self, eco: &Ecossistema) -> u64 {
-        eco.particoes()
-            .map(|p| {
-                let lidas = self
-                    .marcas
-                    .get(&(p.fonte.clone(), p.indice))
-                    .map_or(0, |m| m.posicao);
-                p.total().saturating_sub(lidas)
+    /// Quantas entradas, somando as partições da vista, o leitor ainda não tratou. Uma partição que não responde
+    /// agora (num nó parado) fica fora da soma.
+    pub fn atraso(&self, eco: &(impl Vista + ?Sized)) -> u64 {
+        eco.particoes_lidas()
+            .into_iter()
+            .map(|chave| {
+                let lidas = self.marcas.get(&chave).map_or(0, |m| m.posicao);
+                eco.total(&chave.0, chave.1)
+                    .map_or(0, |total| total.saturating_sub(lidas))
             })
             .sum()
     }

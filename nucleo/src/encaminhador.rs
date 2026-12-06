@@ -9,9 +9,9 @@ use std::io;
 
 use crate::acontecimento::{Acontecimento, Decisao, Entrada};
 use crate::dominio::Pedido;
-use crate::ecossistema::Ecossistema;
 use crate::fluxo::Leitor;
 use crate::valor::Valor;
+use crate::vista::Vista;
 
 pub const PROPOSITO_DA_RESPOSTA: &str = "responder_pedido";
 
@@ -91,7 +91,7 @@ fn resposta(
 }
 
 impl Encaminhador {
-    pub fn abrir(eco: &Ecossistema) -> io::Result<Encaminhador> {
+    pub fn abrir(eco: &impl Vista) -> io::Result<Encaminhador> {
         Ok(Encaminhador {
             leitor: Leitor::abrir(eco, "encaminhador")?,
         })
@@ -100,11 +100,11 @@ impl Encaminhador {
     /// Lê até `maximo` entradas por partição, entrega os pedidos aos donos em lote, grava as respostas em lote e só
     /// então confirma a posição. Em erro, a posição volta à última confirmada e o trecho é entregue de novo.
     /// Devolve quantos pedidos foram entregues.
-    pub fn processar_pendentes(&mut self, eco: &mut Ecossistema, maximo: usize) -> io::Result<u64> {
+    pub fn processar_pendentes(&mut self, eco: &mut impl Vista, maximo: usize) -> io::Result<u64> {
         let mut origens = Vec::new();
-        let entregues = self.leitor.entregar(eco, maximo, |entrada| {
+        let entregues = self.leitor.entregar(&*eco, maximo, |entrada| {
             if eco
-                .dominio
+                .dominio()
                 .tipos
                 .get(&entrada.tipo)
                 .is_some_and(|t| !t.pedidos.is_empty())
@@ -126,16 +126,16 @@ impl Encaminhador {
         }
     }
 
-    pub fn atraso(&self, eco: &Ecossistema) -> u64 {
+    pub fn atraso(&self, eco: &impl Vista) -> u64 {
         self.leitor.atraso(eco)
     }
 }
 
-fn encaminhar(eco: &mut Ecossistema, origens: &[Entrada]) -> io::Result<u64> {
+fn encaminhar(eco: &mut impl Vista, origens: &[Entrada]) -> io::Result<u64> {
     let mut declarados = Vec::new();
     let mut pedidos = Vec::new();
     for origem in origens {
-        for (i, pedido) in eco.dominio.tipos[&origem.tipo].pedidos.iter().enumerate() {
+        for (i, pedido) in eco.dominio().tipos[&origem.tipo].pedidos.iter().enumerate() {
             pedidos.push(pedido_ao_dono(origem, i, pedido));
             declarados.push((origem, i, pedido.clone()));
         }

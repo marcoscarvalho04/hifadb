@@ -1,6 +1,7 @@
 //! A thread dona do ecossistema: o único decisor (ARQUITETURA 3). As conexões mandam ordens por canal; a cada volta,
 //! todas as escritas que chegaram viram um só `escrever_lote`, e cada chamador recebe a própria decisão depois do
-//! sync. Entre as voltas, os leitores do fluxo andam sozinhos.
+//! sync. Entre as voltas, os prazos vencem e os leitores que só leem andam. Os que escrevem em outras partições
+//! (encaminhador e cartório) rodam fora daqui, porque podem esperar a rede (spec 26).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -11,14 +12,14 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nucleo::{
-    Acontecimento, Aviso, Avisos, Cartorio, Decisao, Dominio, Ecossistema, Encaminhador, Entrada,
-    Inscricao, Opcoes, Resultado, Travessia, Valor, Vizinhanca, atravessar,
+    Acontecimento, Aviso, Avisos, Decisao, Dominio, Ecossistema, Entrada, Inscricao, Opcoes,
+    Resultado, Travessia, Valor, Vizinhanca, atravessar,
 };
 
 /// Partes da vizinhança: fixo, como as partições de uma fonte (ARQUITETURA 6).
 const PARTES_DA_VIZINHANCA: u32 = 4;
 /// De quanto em quanto tempo os leitores andam, mesmo com escritas chegando sem parar.
-const INTERVALO_DOS_LEITORES: Duration = Duration::from_millis(50);
+pub const INTERVALO_DOS_LEITORES: Duration = Duration::from_millis(50);
 /// O mais que a resposta de uma escrita espera a réplica (spec 23).
 const ESPERA_DA_REPLICACAO: Duration = Duration::from_secs(5);
 /// Começo dos erros que a porta devolve como 503: o decisor não pode decidir ou responder agora.
@@ -35,8 +36,9 @@ pub enum Ordem {
     /// Nome, desde, máximo, prazo: responde quando houver aviso ou quando o prazo vencer.
     Avisos(String, u64, usize, Instant, Resposta<Vec<Aviso>>),
     Saude(Resposta<serde_json::Value>),
-    /// Fonte, índice, desde, máximo: o fluxo de uma partição para a réplica. `desde` é o que ela já tem.
-    Fluxo(String, u32, u64, usize, Resposta<Vec<Entrada>>),
+    /// Fonte, índice, desde, máximo, se é a réplica: o fluxo de uma partição e o total dela. Para a réplica, `desde`
+    /// é o que ela já tem, e conta como cópia; para outro leitor, não conta.
+    Fluxo(String, u32, u64, usize, bool, Resposta<(Vec<Entrada>, u64)>),
     /// Entradas puxadas do decisor de origem, para a réplica aplicar.
     Replicar(Vec<Entrada>, Resposta<u64>),
     /// (fonte, índice, total) de cada partição.
@@ -58,6 +60,13 @@ pub struct Papel {
     pub decidindo: Arc<AtomicBool>,
     pub pode_decidir_ate: Arc<AtomicI64>,
     pub replicas_exigidas: usize,
+}
+
+impl Papel {
+    pub fn pode_decidir(&self) -> bool {
+        self.decidindo.load(Ordering::SeqCst)
+            && crate::arrendamento::agora_ms() < self.pode_decidir_ate.load(Ordering::SeqCst)
+    }
 }
 
 /// (fonte, índice, posição) de um id `<fonte>/p<i>/<posição>`.
@@ -102,8 +111,6 @@ struct Decisor {
     eco: Ecossistema,
     vizinhanca: Vizinhanca,
     avisos: Avisos,
-    encaminhador: Encaminhador,
-    cartorio: Option<Cartorio>,
     esperando: Vec<Espera>,
     papel: Papel,
     /// Até onde a réplica já tem, por partição: o `desde` do último pedido de fluxo dela.
@@ -127,7 +134,6 @@ fn relogio() -> Box<dyn FnMut() -> i64> {
 /// Abre o ecossistema e os leitores dentro da thread que será a dona deles, e responde em `pronto` se abriu.
 pub fn rodar(abertura: Abertura, ordens: Receiver<Ordem>, pronto: Sender<Result<(), String>>) {
     let decisor = (|| -> io::Result<Decisor> {
-        let tem_acordos = !abertura.dominio.acordos.is_empty();
         let papel = abertura.papel.clone();
         let eco = Ecossistema::abrir_parte(
             &abertura.diretorio,
@@ -137,17 +143,9 @@ pub fn rodar(abertura: Abertura, ordens: Receiver<Ordem>, pronto: Sender<Result<
             relogio(),
             Opcoes::default(),
         )?;
-        let cartorio =
-            if tem_acordos && eco.particoes_da_fonte(nucleo::dominio::FONTE_DO_CARTORIO) > 0 {
-                Some(Cartorio::abrir(&eco)?)
-            } else {
-                None
-            };
         Ok(Decisor {
             vizinhanca: Vizinhanca::abrir(&eco, PARTES_DA_VIZINHANCA)?,
             avisos: Avisos::abrir(&eco)?,
-            encaminhador: Encaminhador::abrir(&eco)?,
-            cartorio,
             eco,
             esperando: Vec::new(),
             papel,
@@ -253,8 +251,8 @@ impl Decisor {
                 Ordem::Saude(r) => {
                     let _ = r.send(Ok(self.saude()));
                 }
-                Ordem::Fluxo(fonte, indice, desde, maximo, r) => {
-                    let _ = r.send(self.fluxo(fonte, indice, desde, maximo));
+                Ordem::Fluxo(fonte, indice, desde, maximo, replica, r) => {
+                    let _ = r.send(self.fluxo(fonte, indice, desde, maximo, replica));
                 }
                 Ordem::Replicar(entradas, r) => {
                     let _ = r.send(self.eco.replicar(&entradas).map_err(texto));
@@ -286,24 +284,19 @@ impl Decisor {
         parar
     }
 
-    /// Prazos, compromissos, acordos, vizinhança e avisos. Um erro num leitor não para a porta: ele tenta na volta
-    /// seguinte, da posição confirmada.
+    /// Prazos, vizinhança e avisos. Um erro num leitor não para a porta: ele tenta na volta seguinte, da posição
+    /// confirmada.
     fn andar_leitores(&mut self) {
-        // Prazos, compromissos e acordos escrevem: numa réplica, só o decisor de origem os faz andar.
+        // Prazos escrevem: numa réplica, só o decisor de origem os faz andar.
         if self.pode_decidir() {
             let _ = self.eco.processar_prazos();
-            let _ = self.encaminhador.processar_pendentes(&mut self.eco, 10_000);
-            if let Some(cartorio) = &mut self.cartorio {
-                let _ = cartorio.processar_pendentes(&mut self.eco, 10_000);
-            }
         }
         let _ = self.vizinhanca.processar_pendentes(&self.eco, 10_000);
         let _ = self.avisos.processar_pendentes(&self.eco, 10_000);
     }
 
     fn pode_decidir(&self) -> bool {
-        self.papel.decidindo.load(Ordering::SeqCst)
-            && crate::arrendamento::agora_ms() < self.papel.pode_decidir_ate.load(Ordering::SeqCst)
+        self.papel.pode_decidir()
     }
 
     /// As posições aceitas que a réplica ainda não tem.
@@ -343,16 +336,18 @@ impl Decisor {
         indice: u32,
         desde: u64,
         maximo: usize,
-    ) -> Result<Vec<Entrada>, String> {
+        replica: bool,
+    ) -> Result<(Vec<Entrada>, u64), String> {
         if !self.eco.tem_particao(&fonte, indice) {
             return Err(format!("partição desconhecida neste nó: {fonte}/p{indice}"));
         }
-        let marca = self.replicado.entry((fonte.clone(), indice)).or_insert(0);
-        *marca = (*marca).max(desde);
-        self.eco
-            .particao(&fonte, indice)
-            .trecho(desde, maximo)
-            .map_err(texto)
+        if replica {
+            let marca = self.replicado.entry((fonte.clone(), indice)).or_insert(0);
+            *marca = (*marca).max(desde);
+        }
+        let particao = self.eco.particao(&fonte, indice);
+        let entradas = particao.trecho(desde, maximo).map_err(texto)?;
+        Ok((entradas, particao.total()))
     }
 
     fn responder_esperas(&mut self, todas: bool) {
@@ -418,7 +413,6 @@ impl Decisor {
             "atraso": {
                 "vizinhanca": self.vizinhanca.atraso(&self.eco),
                 "avisos": self.avisos.atraso(&self.eco),
-                "encaminhador": self.encaminhador.atraso(&self.eco),
             }
         })
     }

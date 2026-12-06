@@ -4,6 +4,7 @@
 pub mod arrendamento;
 mod decisor;
 pub mod http;
+mod malha;
 pub mod nos;
 
 use std::collections::{BTreeMap, HashSet};
@@ -11,21 +12,23 @@ use std::io::{self, BufReader};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use nucleo::dominio::FONTE_DO_CARTORIO;
 use nucleo::{
-    Acontecimento, Decisao, Dominio, Entrada, Inscricao, Interrupcao, Orcamento, Resultado,
-    Travessia, indice_da_particao, particao_do_acontecimento,
+    Acontecimento, Cartorio, Decisao, Dominio, Encaminhador, Entrada, Inscricao, Interrupcao,
+    Orcamento, Recusa, Resultado, Travessia, indice_da_particao, particao_do_acontecimento,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use arrendamento::{Arrendamento, ConfiguracaoDeArrendamento};
-use decisor::{Abertura, INDISPONIVEL, Ordem, Papel};
+use decisor::{Abertura, INDISPONIVEL, INTERVALO_DOS_LEITORES, Ordem, Papel};
 use http::{Falha, Pedido};
+use malha::Malha;
 use nos::{Mapa, Nos, ParticaoId};
 
 /// O mais que um pedido de avisos espera com a conexão aberta.
@@ -83,6 +86,8 @@ struct Contexto {
     decisor: Option<String>,
     dominio: Dominio,
     mapa: Mapa,
+    /// O que o encaminhador ainda não leu, contado pela thread dele a cada volta.
+    atraso_do_encaminhador: AtomicU64,
 }
 
 /// Quem fez o pedido: um participante, ou outro nó trazendo o pedido de um participante já conferido.
@@ -177,7 +182,18 @@ impl Porta {
             decisor: configuracao.replica_de.map(|o| o.endereco),
             dominio,
             mapa,
+            atraso_do_encaminhador: AtomicU64::new(0),
         });
+        let expedidor = Expedidor::abrir(&contexto, &configuracao.diretorio)?;
+        {
+            let (contexto, papel, parando) =
+                (Arc::clone(&contexto), papel.clone(), Arc::clone(&parando));
+            auxiliares.push(
+                thread::Builder::new()
+                    .name("expedidor".into())
+                    .spawn(move || expedidor.rodar(&contexto, &papel, &parando))?,
+            );
+        }
         let aceitador = {
             let parando = Arc::clone(&parando);
             thread::Builder::new()
@@ -241,6 +257,67 @@ impl Drop for Porta {
     fn drop(&mut self) {
         if self.decisor.is_some() {
             self.encerrar();
+        }
+    }
+}
+
+/// Os leitores que escrevem em partições que podem estar em outro nó: o encaminhador, que lê as partições daqui, e
+/// o cartório, que lê todas e roda só no nó dono de `cartorio/p0` (spec 26). Ficam fora da thread do decisor, porque
+/// esperam a rede.
+struct Expedidor {
+    locais: Malha,
+    encaminhador: Encaminhador,
+    cartorio: Option<(Malha, Cartorio)>,
+}
+
+impl Expedidor {
+    fn abrir(contexto: &Arc<Contexto>, diretorio: &std::path::Path) -> io::Result<Expedidor> {
+        let mapa = &contexto.mapa;
+        let locais = Malha::nova(
+            Arc::clone(contexto),
+            diretorio.to_path_buf(),
+            mapa.locais().into_iter().collect(),
+        );
+        let encaminhador = Encaminhador::abrir(&locais)?;
+        let dono_do_cartorio = (FONTE_DO_CARTORIO.to_string(), 0);
+        let cartorio = if !contexto.dominio.acordos.is_empty()
+            && mapa.totais().contains_key(FONTE_DO_CARTORIO)
+            && mapa.local(&dono_do_cartorio)
+        {
+            let todas = mapa
+                .totais()
+                .iter()
+                .flat_map(|(fonte, &total)| (0..total).map(move |i| (fonte.clone(), i)))
+                .collect();
+            let todas = Malha::nova(Arc::clone(contexto), diretorio.to_path_buf(), todas);
+            let cartorio = Cartorio::abrir(&todas)?;
+            Some((todas, cartorio))
+        } else {
+            None
+        };
+        Ok(Expedidor {
+            locais,
+            encaminhador,
+            cartorio,
+        })
+    }
+
+    /// Anda a cada intervalo, só enquanto este processo decide. Um erro (um nó que não responde) deixa a posição na
+    /// última confirmada, e o trecho é entregue de novo na volta seguinte.
+    fn rodar(mut self, contexto: &Contexto, papel: &Papel, parando: &AtomicBool) {
+        while !dormir(INTERVALO_DOS_LEITORES, parando) {
+            if !papel.pode_decidir() {
+                continue;
+            }
+            let _ = self
+                .encaminhador
+                .processar_pendentes(&mut self.locais, 10_000);
+            contexto
+                .atraso_do_encaminhador
+                .store(self.encaminhador.atraso(&self.locais), Ordering::SeqCst);
+            if let Some((todas, cartorio)) = &mut self.cartorio {
+                let _ = cartorio.processar_pendentes(todas, 10_000);
+            }
         }
     }
 }
@@ -730,32 +807,38 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
         }
         ("GET", "/saude") => {
             let mut saude = pedir(ordens, Ordem::Saude)?;
+            saude["atraso"]["encaminhador"] =
+                json!(contexto.atraso_do_encaminhador.load(Ordering::SeqCst));
             if !contexto.mapa.este().is_empty() {
                 saude["no"] = json!(contexto.mapa.este());
             }
             Ok((200, saude))
         }
         ("GET", "/fluxo") => {
-            let participante = quem.participante()?;
-            if !participante.replica {
-                return Err((403, erro(&format!("{} não é réplica", participante.nome))));
-            }
+            // A réplica e os leitores de outros nós leem o fluxo; só o pedido da réplica conta como cópia.
+            let replica = match &quem {
+                Quem::No => false,
+                Quem::Participante(p) if p.replica => true,
+                Quem::Participante(p) => {
+                    return Err((403, erro(&format!("{} não é réplica", p.nome))));
+                }
+            };
             let fonte = parametro(pedido, "fonte")?.to_string();
             let indice = numero(pedido, "indice", 0u32)?;
             let desde = numero(pedido, "desde", 0u64)?;
             let maximo = numero(pedido, "maximo", 1_000usize)?.min(10_000);
-            let entradas = pedir(ordens, |resposta| {
-                Ordem::Fluxo(fonte, indice, desde, maximo, resposta)
+            let (entradas, total) = pedir(ordens, |resposta| {
+                Ordem::Fluxo(fonte, indice, desde, maximo, replica, resposta)
             })
             .map_err(|(_, e)| (400, e))?;
-            Ok((200, json!({"entradas": entradas})))
+            Ok((200, json!({"entradas": entradas, "total": total})))
         }
         _ => Err((405, erro("método não permitido nesta rota"))),
     }
 }
 
-/// Ninguém escreve em nome de outro (P15): o autor de cada acontecimento é o participante autenticado. Cada parte do
-/// lote vai ao nó dono da sua partição, e as decisões voltam na ordem do lote (spec 25).
+/// Ninguém escreve em nome de outro (P15): o autor de cada acontecimento é o participante autenticado. Outro nó traz
+/// acontecimentos já conferidos.
 fn escrever(
     contexto: &Contexto,
     quem: &Quem,
@@ -772,13 +855,24 @@ fn escrever(
             )),
         ));
     }
-    let mut decisoes: Vec<Option<Value>> = vec![None; lote.len()];
+    let decisoes = decidir_nos_donos(contexto, &lote, matches!(quem, Quem::No))?;
+    Ok(decisoes.iter().map(decisao_json).collect())
+}
+
+/// Cada parte do lote vai ao nó dono da sua partição, e as decisões voltam na ordem do lote (spec 25). Um lote que
+/// outro nó trouxe só tem partições daqui; se não, o mapa dele difere deste e o lote para com 421.
+fn decidir_nos_donos(
+    contexto: &Contexto,
+    lote: &[Acontecimento],
+    de_outro_no: bool,
+) -> Result<Vec<Decisao>, Saida> {
+    let mut decisoes: Vec<Option<Decisao>> = vec![None; lote.len()];
     let mut por_no: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (i, acontecimento) in lote.iter().enumerate() {
         match particao_do_acontecimento(&contexto.dominio, contexto.mapa.totais(), acontecimento) {
-            Err(recusa) => decisoes[i] = Some(decisao_json(&recusa)),
+            Err(recusa) => decisoes[i] = Some(*recusa),
             Ok(particao) => {
-                if matches!(quem, Quem::No) && !contexto.mapa.local(&particao) {
+                if de_outro_no && !contexto.mapa.local(&particao) {
                     return Err(nao_e_daqui(contexto, &particao));
                 }
                 por_no
@@ -789,7 +883,6 @@ fn escrever(
         }
     }
     let este = contexto.mapa.este();
-    let lote = &lote;
     let resultados = thread::scope(|escopo| {
         let remotos: Vec<_> = por_no
             .iter()
@@ -807,8 +900,7 @@ fn escrever(
             let parte = indices.iter().map(|&i| lote[i].clone()).collect();
             let local = pedir(&contexto.ordens, |resposta| {
                 Ordem::Escrever(parte, resposta)
-            })
-            .map(|d| d.iter().map(decisao_json).collect());
+            });
             resultados.push((indices, local));
         }
         for (indices, fio) in remotos {
@@ -831,15 +923,51 @@ fn escrever(
         .collect())
 }
 
+/// A decisão como `decisao_json` a escreve, lida de volta.
+fn decisao_de_json(valor: &Value) -> Option<Decisao> {
+    if valor["aceita"] == json!(true) {
+        let efeitos = valor["efeitos"]
+            .as_array()?
+            .iter()
+            .map(|e| {
+                Some((
+                    e["entidade"].as_str()?.to_string(),
+                    e["relacao"].as_str()?.to_string(),
+                    serde_json::from_value(e["valor"].clone()).ok()?,
+                ))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        return Some(Decisao::Aceita {
+            id: valor["id"].as_str().map(String::from),
+            efeitos,
+        });
+    }
+    Some(Decisao::Recusada(Recusa {
+        regra: valor["regra"].as_str()?.to_string(),
+        versao: u32::try_from(valor["versao"].as_u64()?).ok()?,
+        motivo: valor["motivo"].as_str()?.to_string(),
+        detalhes: valor["detalhes"].as_object().cloned().unwrap_or_default(),
+    }))
+}
+
 /// Leva uma parte do lote ao nó dono e devolve as decisões de lá, uma por acontecimento.
 fn levar_lote(
     contexto: &Contexto,
     no: &str,
     corpo: &[u8],
     esperadas: usize,
-) -> Result<Vec<Value>, Saida> {
+) -> Result<Vec<Decisao>, Saida> {
     match levar(contexto, no, "POST", "/lote", Some(corpo)) {
-        (200, Value::Array(decisoes)) if decisoes.len() == esperadas => Ok(decisoes),
+        (200, Value::Array(decisoes)) if decisoes.len() == esperadas => decisoes
+            .iter()
+            .map(decisao_de_json)
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| {
+                (
+                    502,
+                    json!({"erro": format!("o nó {no} devolveu uma decisão ilegível"), "no": no}),
+                )
+            }),
         (200, _) => Err((
             502,
             json!({"erro": format!("o nó {no} devolveu outra quantidade de decisões"), "no": no}),

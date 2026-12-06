@@ -12,10 +12,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::acontecimento::{Acontecimento, Entrada};
 use crate::dominio::{AUTOR_DO_CARTORIO, FONTE_DO_CARTORIO, ModeloDeAcordo};
-use crate::ecossistema::Ecossistema;
 use crate::fluxo::Leitor;
 use crate::segmentos::gravar_atomicamente;
 use crate::valor::Valor;
+use crate::vista::Vista;
 
 pub const EM_ANDAMENTO: &str = "em_andamento";
 pub const CONFIRMADO: &str = "confirmado";
@@ -69,7 +69,7 @@ fn texto(v: &str) -> Valor {
 }
 
 impl Cartorio {
-    pub fn abrir(eco: &Ecossistema) -> io::Result<Cartorio> {
+    pub fn abrir(eco: &impl Vista) -> io::Result<Cartorio> {
         let diretorio = eco.diretorio().join("cartorio");
         std::fs::create_dir_all(&diretorio)?;
         let caminho = diretorio.join("acordos.json");
@@ -114,13 +114,13 @@ impl Cartorio {
             .collect()
     }
 
-    pub fn atraso(&self, eco: &Ecossistema) -> u64 {
+    pub fn atraso(&self, eco: &impl Vista) -> u64 {
         self.leitor.atraso(eco)
     }
 
     /// Uma recusa não fica no registro de ninguém (spec 04): quem tentou o passo e foi recusado conta ao cartório.
     /// `chave` é a chave de idempotência do passo, `<modelo>:<id>/<passo>`.
-    pub fn testemunhar_recusa(&mut self, eco: &mut Ecossistema, chave: &str) -> io::Result<()> {
+    pub fn testemunhar_recusa(&mut self, eco: &mut impl Vista, chave: &str) -> io::Result<()> {
         let Some((acordo, modelo, passo)) = ler_chave(chave) else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -128,7 +128,7 @@ impl Cartorio {
             ));
         };
         if !eco
-            .dominio
+            .dominio()
             .acordos
             .get(modelo)
             .is_some_and(|m| m.passos.iter().any(|p| p.nome == passo))
@@ -158,9 +158,9 @@ impl Cartorio {
 
     /// Testemunha o que o fluxo trouxe, grava as situações que mudaram, pede as compensações, grava o estado e só
     /// então confirma a posição do leitor. Devolve quantas entradas foram lidas.
-    pub fn processar_pendentes(&mut self, eco: &mut Ecossistema, maximo: usize) -> io::Result<u64> {
+    pub fn processar_pendentes(&mut self, eco: &mut impl Vista, maximo: usize) -> io::Result<u64> {
         let mut entradas = Vec::new();
-        let lidas = self.leitor.entregar(eco, maximo, |entrada| {
+        let lidas = self.leitor.entregar(&*eco, maximo, |entrada| {
             if entrada.fonte != FONTE_DO_CARTORIO {
                 entradas.push(entrada.clone());
             }
@@ -170,7 +170,7 @@ impl Cartorio {
             // Partições entregam em sequência; o testemunho segue a ordem dos instantes.
             entradas.sort_by_key(|e| e.instante);
             for entrada in &entradas {
-                self.testemunhar(eco, entrada);
+                self.testemunhar(&*eco, entrada);
             }
             self.gravar(eco)?;
             Ok(lidas)
@@ -204,14 +204,14 @@ impl Cartorio {
 
     fn lembrar_objeto(
         &mut self,
-        eco: &Ecossistema,
+        eco: &impl Vista,
         acordo: &str,
         modelo: &str,
         nome: &str,
         passo: &Passo,
     ) {
         let Some(declarado) = eco
-            .dominio
+            .dominio()
             .acordos
             .get(modelo)
             .and_then(|m| m.passos.iter().find(|p| p.nome == nome))
@@ -226,10 +226,10 @@ impl Cartorio {
         }
     }
 
-    fn testemunhar(&mut self, eco: &Ecossistema, entrada: &Entrada) {
+    fn testemunhar(&mut self, eco: &impl Vista, entrada: &Entrada) {
         self.estado.ultimo_instante = self.estado.ultimo_instante.max(entrada.instante);
         if let Some((acordo, modelo, passo)) = entrada.chave.as_deref().and_then(ler_chave) {
-            let cumpre = eco.dominio.acordos.get(modelo).is_some_and(|m| {
+            let cumpre = eco.dominio().acordos.get(modelo).is_some_and(|m| {
                 m.passos
                     .iter()
                     .any(|p| p.nome == passo && p.tipo == entrada.tipo)
@@ -243,13 +243,13 @@ impl Cartorio {
 
     fn testemunhar_passo(
         &mut self,
-        eco: &Ecossistema,
+        eco: &impl Vista,
         acordo: &str,
         modelo: &str,
         nome: &str,
         entrada: &Entrada,
     ) {
-        let total = eco.dominio.acordos[modelo].passos.len();
+        let total = eco.dominio().acordos[modelo].passos.len();
         let a = self.acordo_ou_novo(acordo, modelo, entrada.instante);
         // Um passo mais antigo pode chegar num lote posterior: o início é o do passo mais antigo.
         a.inicio = a.inicio.min(entrada.instante);
@@ -276,12 +276,12 @@ impl Cartorio {
         self.lembrar_objeto(eco, acordo, modelo, nome, &passo);
     }
 
-    fn testemunhar_desfazimento(&mut self, eco: &Ecossistema, entrada: &Entrada) {
+    fn testemunhar_desfazimento(&mut self, eco: &impl Vista, entrada: &Entrada) {
         let mut desfeitos = Vec::new();
         for entidade in entrada.papeis.values() {
             for (acordo, passo) in self.objetos.get(entidade).into_iter().flatten() {
                 let modelo = &self.estado.acordos[acordo].modelo;
-                let desfaz = eco.dominio.acordos[modelo]
+                let desfaz = eco.dominio().acordos[modelo]
                     .passos
                     .iter()
                     .any(|p| &p.nome == passo && p.desfeito_por.contains(&entrada.tipo));
@@ -298,7 +298,7 @@ impl Cartorio {
     }
 
     /// Grava no registro do cartório cada situação que mudou, pede as compensações devidas e grava o estado.
-    fn gravar(&mut self, eco: &mut Ecossistema) -> io::Result<()> {
+    fn gravar(&mut self, eco: &mut impl Vista) -> io::Result<()> {
         let mut testemunhos = Vec::new();
         let mut compensacoes = Vec::new();
         for (chave, acordo) in &mut self.estado.acordos {
@@ -318,7 +318,7 @@ impl Cartorio {
                 compensacoes.extend(compensacoes_de(
                     chave,
                     acordo,
-                    &eco.dominio.acordos[&acordo.modelo],
+                    &eco.dominio().acordos[&acordo.modelo],
                 ));
                 acordo.compensado = true;
             }
