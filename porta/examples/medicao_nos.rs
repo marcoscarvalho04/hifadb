@@ -1,0 +1,349 @@
+//! Medição dos nós (spec 30): a vazão com as três partições do banco em um, dois e três nós, e o custo de uma escrita
+//! mandada a um nó que não é o dono. Com `--containers`, mede também os três nós de `implantacao/docker-compose.yml`.
+//!
+//!     cargo run --release --example medicao_nos -p porta [-- --containers]
+
+#[path = "../tests/comum.rs"]
+mod comum;
+#[path = "../tests/varios_nos/mod.rs"]
+mod varios_nos;
+
+use std::fmt::Write as _;
+use std::fs;
+use std::net::{SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use comum::*;
+use nucleo::indice_da_particao;
+use serde_json::Value;
+use varios_nos::*;
+
+const AMOSTRAS: usize = 300;
+const CHAMADORES: usize = 64;
+const POR_CHAMADOR: usize = 100;
+const PARTICOES: u32 = 3;
+const TOTAIS: [(&str, u32); 2] = [("banco", PARTICOES), ("marketplace", 1)];
+
+fn percentil(amostras: &mut [Duration], p: f64) -> Duration {
+    amostras.sort();
+    amostras[((amostras.len() - 1) as f64 * p).round() as usize]
+}
+
+fn ms(d: Duration) -> String {
+    format!("{:.2} ms", d.as_secs_f64() * 1e3)
+}
+
+/// Mediana e p99, já formatadas.
+fn resumo(amostras: &mut [Duration]) -> (String, String) {
+    (ms(percentil(amostras, 0.5)), ms(percentil(amostras, 0.99)))
+}
+
+fn hoje() -> String {
+    let dias = (SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        / 86_400) as i64;
+    let z = dias + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let a = yoe + era * 400 + i64::from(m <= 2);
+    format!("{a:04}-{m:02}-{d:02}")
+}
+
+/// `n` cartões que caem na partição `indice` do banco.
+fn cartoes(indice: u32, n: usize) -> Vec<String> {
+    (0..)
+        .map(|k| format!("cartao:{k}"))
+        .filter(|c| indice_da_particao(c, PARTICOES) == indice)
+        .take(n)
+        .collect()
+}
+
+fn emitir(c: &mut Cliente, cartao: &str) -> (u16, Value) {
+    c.pedir(
+        "POST",
+        "/escrever",
+        Some("t-emissor"),
+        Some(&emissao(cartao, 10)),
+    )
+}
+
+/// 64 chamadores, cada um escrevendo cartões de uma partição e mandando ao nó dono dela (`donos[i]` é o endereço do
+/// dono de `banco/p<i>`). Devolve as escritas aceitas e quantas por segundo.
+fn vazao(donos: &[SocketAddr]) -> (usize, f64) {
+    let por_particao: Vec<Vec<String>> = (0..PARTICOES)
+        .map(|i| cartoes(i, CHAMADORES.div_ceil(PARTICOES as usize)))
+        .collect();
+    let inicio = Instant::now();
+    let aceitas: usize = (0..CHAMADORES)
+        .map(|t| {
+            let particao = t % PARTICOES as usize;
+            let cartao = por_particao[particao][t / PARTICOES as usize].clone();
+            let dono = donos[particao];
+            thread::spawn(move || {
+                let mut c = Cliente::novo(dono);
+                (0..POR_CHAMADOR)
+                    .filter(|_| emitir(&mut c, &cartao).0 == 200)
+                    .count()
+            })
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|h| h.join().unwrap())
+        .sum();
+    (aceitas, aceitas as f64 / inicio.elapsed().as_secs_f64())
+}
+
+/// Uma escrita por vez, numa conexão mantida com `endereco`, para um cartão de `banco/p1`.
+fn isoladas(endereco: SocketAddr) -> Vec<Duration> {
+    let cartao = cartoes(1, 1).remove(0);
+    let mut c = Cliente::novo(endereco);
+    (0..AMOSTRAS)
+        .map(|_| {
+            let inicio = Instant::now();
+            let (status, corpo) = emitir(&mut c, &cartao);
+            assert_eq!(status, 200, "{corpo}");
+            inicio.elapsed()
+        })
+        .collect()
+}
+
+// ---------- no mesmo processo ----------
+
+/// As partições do banco em `n` nós: `grupos[k]` são os índices do nó k. O marketplace fica no primeiro.
+fn subir(grupos: &[&[u32]]) -> (Vec<Ambiente>, Vec<SocketAddr>) {
+    let nomes = ["a", "b", "c"];
+    let enderecos: Vec<String> = grupos.iter().map(|_| endereco_livre()).collect();
+    let particoes: Vec<Vec<String>> = grupos
+        .iter()
+        .enumerate()
+        .map(|(k, indices)| {
+            let mut p: Vec<String> = indices.iter().map(|i| format!("banco/p{i}")).collect();
+            if k == 0 {
+                p.push("marketplace/p0".into());
+            }
+            p
+        })
+        .collect();
+    let referencias: Vec<Vec<&str>> = particoes
+        .iter()
+        .map(|p| p.iter().map(String::as_str).collect())
+        .collect();
+    let mapa: Vec<(&str, &str, &[&str])> = (0..grupos.len())
+        .map(|k| (nomes[k], enderecos[k].as_str(), referencias[k].as_slice()))
+        .collect();
+    let dominio = dominio_da_compra();
+    let nos: Vec<Ambiente> = (0..grupos.len())
+        .map(|k| no(nomes[k], &dominio, &TOTAIS, &mapa))
+        .collect();
+    let donos = (0..PARTICOES)
+        .map(|i| {
+            let k = grupos.iter().position(|g| g.contains(&i)).unwrap();
+            nos[k].endereco()
+        })
+        .collect();
+    (nos, donos)
+}
+
+// ---------- nos containers ----------
+
+fn implantacao() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../implantacao")
+}
+
+fn compose(args: &[&str]) {
+    let arquivo = implantacao().join("docker-compose.yml");
+    let status = Command::new("docker")
+        .args(["compose", "-f"])
+        .arg(&arquivo)
+        .args(args)
+        .status()
+        .expect("docker no PATH");
+    assert!(status.success(), "docker compose {args:?} falhou");
+}
+
+/// O endereço publicado do dono de cada partição do banco, pelo mapa da configuração dos containers.
+fn donos_nos_containers() -> Vec<SocketAddr> {
+    let texto = fs::read_to_string(implantacao().join("config/no-a.json")).unwrap();
+    let configuracao: Value = serde_json::from_str(&texto).unwrap();
+    let portas = [("a", 7001), ("b", 7002), ("c", 7003)];
+    (0..PARTICOES)
+        .map(|i| {
+            let particao = format!("banco/p{i}");
+            let (_, porta) = portas
+                .iter()
+                .find(|(no, _)| {
+                    configuracao["nos"]["mapa"][no]["particoes"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|p| p == particao.as_str())
+                })
+                .unwrap();
+            SocketAddr::from(([127, 0, 0, 1], *porta))
+        })
+        .collect()
+}
+
+fn esperar_no_ar(endereco: SocketAddr) {
+    let fim = Instant::now() + Duration::from_secs(120);
+    loop {
+        if TcpStream::connect(endereco).is_ok() {
+            let (status, _) =
+                Cliente::novo(endereco).pedir("GET", "/saude", Some("t-leitor"), None);
+            if status == 200 {
+                return;
+            }
+        }
+        assert!(Instant::now() < fim, "{endereco} não subiu");
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
+struct Containers {
+    vazao: (usize, f64),
+    dono: Vec<Duration>,
+    levada: Vec<Duration>,
+}
+
+fn medir_containers() -> Containers {
+    compose(&["down", "-v", "--remove-orphans"]);
+    compose(&["up", "-d", "--build", "--quiet-pull"]);
+    let donos = donos_nos_containers();
+    for endereco in &donos {
+        esperar_no_ar(*endereco);
+    }
+    let dono_de_p1 = donos[1];
+    let outro = *donos.iter().find(|e| **e != dono_de_p1).unwrap();
+    eprintln!("containers: escrita isolada no dono");
+    let dono = isoladas(dono_de_p1);
+    eprintln!("containers: escrita isolada levada");
+    let levada = isoladas(outro);
+    eprintln!("containers: vazão");
+    let vazao = vazao(&donos);
+    compose(&["down", "-v"]);
+    Containers {
+        vazao,
+        dono,
+        levada,
+    }
+}
+
+fn main() {
+    let containers = std::env::args().any(|a| a == "--containers");
+    let mut saida = String::new();
+    let s = &mut saida;
+    let nucleos = thread::available_parallelism().map_or(0, |n| n.get());
+    writeln!(s, "# Medição dos nós — {}\n", hoje()).unwrap();
+    writeln!(
+        s,
+        "Gerado por `cargo run --release --example medicao_nos -p porta{}` (spec 30). Os números valem para esta \
+         máquina: {} ({}), {nucleos} núcleos. **Todos os nós dividem esses núcleos e um disco só**: a medição mostra o \
+         custo de dividir as partições entre nós, não o ganho de máquinas separadas.\n",
+        if containers { " -- --containers" } else { "" },
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    )
+    .unwrap();
+
+    let arranjos: [(&str, &[&[u32]]); 3] = [
+        ("um nó (p0, p1, p2)", &[&[0, 1, 2]]),
+        ("dois nós (p0 e p1 + p2)", &[&[0, 1], &[2]]),
+        ("três nós (p0 + p1 + p2)", &[&[0], &[1], &[2]]),
+    ];
+    writeln!(s, "## Vazão no mesmo processo\n").unwrap();
+    writeln!(
+        s,
+        "Três partições do banco. {CHAMADORES} chamadores, cada um com a própria conexão, {POR_CHAMADOR} escritas \
+         cada ({} no total). Cada chamador escreve cartões de uma partição e manda ao nó dono dela; os chamadores se \
+         dividem igualmente entre as partições. Sem réplica. Os nós falam por TCP na mesma máquina.\n",
+        CHAMADORES * POR_CHAMADOR
+    )
+    .unwrap();
+    writeln!(
+        s,
+        "| Arranjo | Escritas aceitas | Escritas/s |\n|---|---|---|"
+    )
+    .unwrap();
+    for (rotulo, grupos) in arranjos {
+        eprintln!("vazão: {rotulo}");
+        let (nos, donos) = subir(grupos);
+        let (aceitas, por_segundo) = vazao(&donos);
+        drop(nos);
+        writeln!(s, "| {rotulo} | {aceitas} | **{por_segundo:.0}** |").unwrap();
+    }
+    writeln!(s).unwrap();
+
+    eprintln!("escrita isolada");
+    let (nos, donos) = subir(&[&[0], &[1], &[2]]);
+    let mut dono = isoladas(donos[1]);
+    let mut levada = isoladas(donos[0]);
+    drop(nos);
+    let (dono_m, dono_p) = resumo(&mut dono);
+    let (levada_m, levada_p) = resumo(&mut levada);
+    writeln!(s, "## Escrita levada a outro nó\n").unwrap();
+    writeln!(
+        s,
+        "Três nós, uma escrita por vez numa conexão mantida, {AMOSTRAS} amostras, para um cartão de `banco/p1` (nó \
+         b). Mandada ao nó a, ela é levada ao nó b por HTTP com o token dos nós (spec 26).\n"
+    )
+    .unwrap();
+    writeln!(
+        s,
+        "| Mandada a | Amostras | Mediana | p99 |\n|---|---|---|---|"
+    )
+    .unwrap();
+    writeln!(s, "| o nó dono (b) | {AMOSTRAS} | {dono_m} | {dono_p} |").unwrap();
+    writeln!(
+        s,
+        "| outro nó (a), que leva ao dono | {AMOSTRAS} | {levada_m} | {levada_p} |\n"
+    )
+    .unwrap();
+
+    if containers {
+        let mut c = medir_containers();
+        let (dono_m, dono_p) = resumo(&mut c.dono);
+        let (levada_m, levada_p) = resumo(&mut c.levada);
+        let (aceitas, por_segundo) = c.vazao;
+        writeln!(s, "## Nos containers\n").unwrap();
+        writeln!(
+            s,
+            "Os três nós de `implantacao/docker-compose.yml`, cada um num container com volume próprio, com o mapa de \
+             `implantacao/config` (uma partição do banco por nó). O programa fala com eles pelas portas publicadas \
+             (7001 a 7003), como um cliente de fora.\n"
+        )
+        .unwrap();
+        writeln!(
+            s,
+            "Vazão: {CHAMADORES} chamadores, {aceitas} escritas aceitas, **{por_segundo:.0} escritas/s**.\n"
+        )
+        .unwrap();
+        writeln!(
+            s,
+            "| Escrita isolada mandada a | Amostras | Mediana | p99 |\n|---|---|---|---|"
+        )
+        .unwrap();
+        writeln!(s, "| o nó dono | {AMOSTRAS} | {dono_m} | {dono_p} |").unwrap();
+        writeln!(
+            s,
+            "| outro nó, que leva ao dono | {AMOSTRAS} | {levada_m} | {levada_p} |\n"
+        )
+        .unwrap();
+    }
+
+    let destino = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../docs/medicoes")
+        .join(format!("{}-nos.md", hoje()));
+    fs::write(&destino, &saida).unwrap();
+    print!("{saida}");
+    eprintln!("gravado em {}", destino.display());
+}

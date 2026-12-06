@@ -316,7 +316,9 @@ ocupar o espaço caro.
 Metas de ordem de grandeza. A coluna "medido" vem do Rust numa máquina só, com disco local:
 [docs/medicoes/2026-12-06.md](docs/medicoes/2026-12-06.md) para o núcleo, e
 [docs/medicoes/2026-12-06-final.md](docs/medicoes/2026-12-06-final.md) para a porta, a réplica e as peças do roteiro
-(spec 24). Decisor e réplica rodam na mesma máquina; a latência de rede entre regiões não está nos números.
+(spec 24). Os números dos nós (segunda etapa) estão em
+[docs/medicoes/2026-12-06-nos.md](docs/medicoes/2026-12-06-nos.md) (spec 30). Decisor, réplica e nós rodam na mesma
+máquina; a latência de rede entre regiões não está nos números.
 
 | Operação | Meta | Medido |
 |---|---|---|
@@ -332,6 +334,8 @@ Metas de ordem de grandeza. A coluna "medido" vem do Rust numa máquina só, com
 | Troca de decisor | — | 1,1 s sem escrita, com arrendamento de 1 s: o tempo é o do arrendamento |
 | Análise colunar | — | `agregar` sobre 100.000 linhas: 67 ms |
 | Leitura fria | — | 30 µs por entrada, contra 29 µs no morno, com o frio no mesmo disco |
+| Vazão com as partições em nós | Cresce com os nós | Três partições do banco, 64 chamadores, cada escrita mandada ao dono: 18.236/s num nó, 20.337/s em dois, 24.182/s em três, com os nós dividindo os núcleos e o disco desta máquina. Nos três containers, 5.900 a 8.600/s, com as portas publicadas pelo Docker Desktop no caminho |
+| Escrita levada a outro nó | Uma ida e volta a mais | 1,17 ms de mediana e 2,75 ms de p99, contra 0,59 ms e 1,98 ms mandada ao dono: 0,6 ms a mais, que é o custo de uma conexão HTTP nova a cada pedido levado |
 
 O que os números pedem, em ordem:
 
@@ -343,8 +347,11 @@ O que os números pedem, em ordem:
    quando o lote é sincronizado leva o aviso para a casa dos milissegundos.
 5. **Estado da inferência incremental:** a cada trecho, o inferidor regrava o estado inteiro (74 ms com 100.000
    entidades). Gravar só o que mudou deixa o custo proporcional à mudança, e não ao tamanho.
-6. **Partições em discos ou máquinas diferentes:** num disco só, as partições disputam o mesmo sync, e a vazão não
-   cresce em linha reta.
+6. ~~**Partições em máquinas diferentes**~~: feito na segunda etapa (specs 25 a 30), com o mapa de partições por nó.
+   Nesta máquina os nós ainda dividem o disco, e a vazão de três nós fica em 1,3 vez a de um. Medir em máquinas
+   separadas é o que falta para saber se ela cresce em linha reta.
+7. **Conexões mantidas entre nós:** cada pedido levado a outro nó abre uma conexão HTTP nova (`Connection: close`).
+   Manter uma conexão por nó tira a maior parte dos 0,6 ms que a escrita levada custa a mais.
 
 ---
 
