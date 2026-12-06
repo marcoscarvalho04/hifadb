@@ -1,0 +1,286 @@
+{
+  "relacoes": [
+    {
+      "nome": "limite_disponivel",
+      "significado": "Crédito ainda disponível para compras no cartão",
+      "tipo": {
+        "quantia": "BRL"
+      },
+      "dona": "banco",
+      "invariantes": [
+        {
+          "nome": "limite_disponivel_nunca_negativo",
+          "texto": "limite_disponivel nunca fica negativo.",
+          "comparacao": ">=",
+          "limite": {
+            "t": "quantia",
+            "q": 0,
+            "u": "BRL"
+          },
+          "versao": 1
+        }
+      ]
+    },
+    {
+      "nome": "limite_comprometido",
+      "significado": "Crédito reservado para compras ainda não capturadas",
+      "tipo": {
+        "quantia": "BRL"
+      },
+      "dona": "banco",
+      "invariantes": [
+        {
+          "nome": "limite_comprometido_nunca_negativo",
+          "texto": "limite_comprometido nunca fica negativo.",
+          "comparacao": ">=",
+          "limite": {
+            "t": "quantia",
+            "q": 0,
+            "u": "BRL"
+          },
+          "versao": 1
+        }
+      ]
+    },
+    {
+      "nome": "limite_utilizado",
+      "significado": "Crédito usado por compras capturadas",
+      "tipo": {
+        "quantia": "BRL"
+      },
+      "dona": "banco",
+      "invariantes": [
+        {
+          "nome": "limite_utilizado_nunca_negativo",
+          "texto": "limite_utilizado nunca fica negativo.",
+          "comparacao": ">=",
+          "limite": {
+            "t": "quantia",
+            "q": 0,
+            "u": "BRL"
+          },
+          "versao": 1
+        }
+      ]
+    },
+    {
+      "nome": "reserva_aberta",
+      "significado": "Valor de uma reserva que ainda não teve desfecho",
+      "tipo": {
+        "quantia": "BRL"
+      },
+      "dona": "banco",
+      "invariantes": [
+        {
+          "nome": "reserva_aberta_nunca_negativo",
+          "texto": "reserva_aberta nunca fica negativo.",
+          "comparacao": ">=",
+          "limite": {
+            "t": "quantia",
+            "q": 0,
+            "u": "BRL"
+          },
+          "versao": 1
+        }
+      ]
+    },
+    {
+      "nome": "pedido_vigente",
+      "significado": "Se o pedido está vigente (não foi cancelado)",
+      "tipo": "booleano",
+      "dona": "marketplace"
+    }
+  ],
+  "tipos": [
+    {
+      "nome": "emissao",
+      "fonte": "banco",
+      "papeis": [
+        "cartao"
+      ],
+      "ancora": "cartao",
+      "permissao": {
+        "texto": "Só o emissor emite cartões.",
+        "autores": [
+          "sistema:emissor"
+        ],
+        "proposito": "emitir_cartao"
+      },
+      "efeitos": [
+        {
+          "papel": "cartao",
+          "relacao": "limite_disponivel",
+          "operacao": "=",
+          "campo": "limite"
+        }
+      ],
+      "versao": 1
+    },
+    {
+      "nome": "reserva",
+      "fonte": "banco",
+      "papeis": [
+        "cartao",
+        "reserva",
+        "a_favor_de"
+      ],
+      "ancora": "cartao",
+      "permissao": {
+        "texto": "Só os autorizadores do banco reservam limite, e só para autorizar um pagamento.",
+        "autores": [
+          "sistema:autorizador"
+        ],
+        "proposito": "autorizar_pagamento"
+      },
+      "efeitos": [
+        {
+          "papel": "cartao",
+          "relacao": "limite_disponivel",
+          "operacao": "-=",
+          "campo": "valor"
+        },
+        {
+          "papel": "cartao",
+          "relacao": "limite_comprometido",
+          "operacao": "+=",
+          "campo": "valor"
+        },
+        {
+          "papel": "reserva",
+          "relacao": "reserva_aberta",
+          "operacao": "=",
+          "campo": "valor"
+        }
+      ],
+      "versao": 1,
+      "prazo_campo": "prazo",
+      "ao_vencer": "expiracao"
+    },
+    {
+      "nome": "captura",
+      "fonte": "banco",
+      "papeis": [
+        "cartao",
+        "reserva"
+      ],
+      "ancora": "cartao",
+      "permissao": {
+        "texto": "Só os autorizadores do banco capturam, e só para liquidar um pagamento.",
+        "autores": [
+          "sistema:autorizador"
+        ],
+        "proposito": "capturar_pagamento"
+      },
+      "efeitos": [
+        {
+          "papel": "reserva",
+          "relacao": "reserva_aberta",
+          "operacao": "-=",
+          "campo": "valor"
+        },
+        {
+          "papel": "cartao",
+          "relacao": "limite_comprometido",
+          "operacao": "-=",
+          "campo": "valor"
+        },
+        {
+          "papel": "cartao",
+          "relacao": "limite_utilizado",
+          "operacao": "+=",
+          "campo": "valor"
+        }
+      ],
+      "versao": 1
+    },
+    {
+      "nome": "expiracao",
+      "fonte": "banco",
+      "papeis": [
+        "cartao",
+        "reserva",
+        "a_favor_de"
+      ],
+      "ancora": "cartao",
+      "permissao": {
+        "texto": "Só o próprio banco expira uma reserva, ao vencer o prazo.",
+        "autores": [
+          "fonte:banco"
+        ],
+        "proposito": "vencimento_de_prazo"
+      },
+      "efeitos": [
+        {
+          "papel": "reserva",
+          "relacao": "reserva_aberta",
+          "operacao": "-=",
+          "campo": "valor"
+        },
+        {
+          "papel": "cartao",
+          "relacao": "limite_comprometido",
+          "operacao": "-=",
+          "campo": "valor"
+        },
+        {
+          "papel": "cartao",
+          "relacao": "limite_disponivel",
+          "operacao": "+=",
+          "campo": "valor"
+        }
+      ],
+      "versao": 1
+    },
+    {
+      "nome": "pedido_criado",
+      "fonte": "marketplace",
+      "papeis": [
+        "pedido",
+        "comprador",
+        "loja",
+        "reserva"
+      ],
+      "ancora": "pedido",
+      "permissao": {
+        "texto": "Só o checkout cria pedidos.",
+        "autores": [
+          "sistema:checkout"
+        ],
+        "proposito": "concluir_compra"
+      },
+      "efeitos": [
+        {
+          "papel": "pedido",
+          "relacao": "pedido_vigente",
+          "operacao": "=",
+          "campo": "vigente"
+        }
+      ],
+      "versao": 1
+    },
+    {
+      "nome": "cancelamento",
+      "fonte": "marketplace",
+      "papeis": [
+        "pedido"
+      ],
+      "ancora": "pedido",
+      "permissao": {
+        "texto": "Só o checkout cancela pedidos.",
+        "autores": [
+          "sistema:checkout"
+        ],
+        "proposito": "desfazer_compra"
+      },
+      "efeitos": [
+        {
+          "papel": "pedido",
+          "relacao": "pedido_vigente",
+          "operacao": "=",
+          "campo": "vigente"
+        }
+      ],
+      "versao": 1
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "descricao": "Usado só pelo teste do executor: o passo 1 espera um valor errado de propósito.",
+  "dominio": "nucleo.json",
+  "particoes": {"banco": 1, "marketplace": 1},
+  "passos": [
+    {"escrever": {"tipo": "emissao", "papeis": {"cartao": "cartao:4411"},
+                  "dados": {"limite": {"t": "quantia", "q": 500000, "u": "BRL"}},
+                  "autor": "sistema:emissor", "proposito": "emitir_cartao"},
+     "espera": {"aceita": true}},
+    {"ler": {"entidade": "cartao:4411", "relacao": "limite_disponivel"},
+     "espera": {"t": "quantia", "q": 1, "u": "BRL"}}
+  ]
+}

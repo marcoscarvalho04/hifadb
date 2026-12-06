@@ -1,0 +1,466 @@
+{
+  "descricao": "Spec 05: texto, instante, booleano, referência e registro; validação, ligações, carga de domínio e formato.",
+  "dominio": "cadastro.json",
+  "particoes": {
+    "cadastro": 1
+  },
+  "passos": [
+    {
+      "escrever": {
+        "tipo": "definir_apelido",
+        "papeis": {
+          "pessoa": "pessoa:Maria"
+        },
+        "dados": {
+          "valor": {
+            "t": "texto",
+            "v": "Mari"
+          }
+        },
+        "autor": "sistema:cadastro",
+        "proposito": "manter_cadastro"
+      },
+      "espera": {
+        "aceita": true
+      },
+      "cobre": [
+        "05.C1"
+      ]
+    },
+    {
+      "ler": {
+        "entidade": "pessoa:Maria",
+        "relacao": "apelido"
+      },
+      "espera": {
+        "t": "texto",
+        "v": "Mari"
+      },
+      "cobre": [
+        "05.C1"
+      ]
+    },
+    {
+      "escrever": {
+        "tipo": "definir_apelido",
+        "papeis": {
+          "pessoa": "pessoa:Maria"
+        },
+        "dados": {
+          "valor": {
+            "t": "quantia",
+            "q": 100,
+            "u": "BRL"
+          }
+        },
+        "autor": "sistema:cadastro",
+        "proposito": "manter_cadastro"
+      },
+      "cobre": [
+        "05.C2"
+      ],
+      "espera": {
+        "aceita": false,
+        "regra": "tipo",
+        "detalhes": {
+          "esperado": "texto",
+          "recebido": "quantia(BRL)"
+        }
+      }
+    },
+    {
+      "escrever": {
+        "tipo": "definir_nascimento",
+        "papeis": {
+          "pessoa": "pessoa:Maria"
+        },
+        "dados": {
+          "valor": {
+            "t": "instante",
+            "v": 631152000000
+          }
+        },
+        "autor": "sistema:cadastro",
+        "proposito": "manter_cadastro"
+      },
+      "espera": {
+        "aceita": true
+      },
+      "cobre": [
+        "05.C4"
+      ]
+    },
+    {
+      "ler": {
+        "entidade": "pessoa:Maria",
+        "relacao": "nascimento"
+      },
+      "espera": {
+        "t": "instante",
+        "v": 631152000000
+      },
+      "cobre": [
+        "05.C4"
+      ]
+    },
+    {
+      "escrever": {
+        "tipo": "definir_mora_em",
+        "papeis": {
+          "pessoa": "pessoa:Maria"
+        },
+        "dados": {
+          "valor": {
+            "t": "referencia",
+            "v": "pessoa:Joao"
+          }
+        },
+        "autor": "sistema:cadastro",
+        "proposito": "manter_cadastro"
+      },
+      "cobre": [
+        "05.C5"
+      ],
+      "espera": {
+        "aceita": false,
+        "regra": "tipo"
+      }
+    },
+    {
+      "escrever": {
+        "tipo": "mudanca",
+        "papeis": {
+          "pessoa": "pessoa:Maria"
+        },
+        "dados": {
+          "destino": {
+            "t": "referencia",
+            "v": "endereco:9"
+          }
+        },
+        "autor": "sistema:cadastro",
+        "proposito": "manter_cadastro"
+      },
+      "guardar": "m1",
+      "espera": {
+        "aceita": true
+      }
+    },
+    {
+      "ligacoes": {
+        "de": "m1"
+      },
+      "espera": {
+        "pessoa": "pessoa:Maria",
+        "destino": "endereco:9"
+      },
+      "cobre": [
+        "05.C6"
+      ]
+    },
+    {
+      "escrever": {
+        "tipo": "definir_endereco_postal",
+        "papeis": {
+          "pessoa": "pessoa:Maria"
+        },
+        "dados": {
+          "valor": {
+            "t": "registro",
+            "v": {
+              "rua": {
+                "t": "texto",
+                "v": "Rua das Flores"
+              },
+              "numero": {
+                "t": "quantia",
+                "q": 42,
+                "u": "numero"
+              },
+              "cidade": {
+                "t": "texto",
+                "v": "Recife"
+              }
+            }
+          }
+        },
+        "autor": "sistema:cadastro",
+        "proposito": "manter_cadastro"
+      },
+      "espera": {
+        "aceita": true
+      },
+      "cobre": [
+        "05.C7"
+      ]
+    },
+    {
+      "ler": {
+        "entidade": "pessoa:Maria",
+        "relacao": "endereco_postal"
+      },
+      "espera": {
+        "t": "registro",
+        "v": {
+          "rua": {
+            "t": "texto",
+            "v": "Rua das Flores"
+          },
+          "numero": {
+            "t": "quantia",
+            "q": 42,
+            "u": "numero"
+          },
+          "cidade": {
+            "t": "texto",
+            "v": "Recife"
+          }
+        }
+      },
+      "cobre": [
+        "05.C7"
+      ]
+    },
+    {
+      "escrever": {
+        "tipo": "definir_endereco_postal",
+        "papeis": {
+          "pessoa": "pessoa:Maria"
+        },
+        "dados": {
+          "valor": {
+            "t": "registro",
+            "v": {
+              "rua": {
+                "t": "texto",
+                "v": "Rua das Flores"
+              },
+              "numero": {
+                "t": "quantia",
+                "q": 42,
+                "u": "numero"
+              }
+            }
+          }
+        },
+        "autor": "sistema:cadastro",
+        "proposito": "manter_cadastro"
+      },
+      "cobre": [
+        "05.C8"
+      ],
+      "espera": {
+        "aceita": false,
+        "regra": "tipo",
+        "detalhes": {
+          "campo": "cidade"
+        }
+      }
+    },
+    {
+      "escrever": {
+        "tipo": "definir_endereco_postal",
+        "papeis": {
+          "pessoa": "pessoa:Maria"
+        },
+        "dados": {
+          "valor": {
+            "t": "registro",
+            "v": {
+              "rua": {
+                "t": "texto",
+                "v": "Rua das Flores"
+              },
+              "numero": {
+                "t": "texto",
+                "v": "42"
+              },
+              "cidade": {
+                "t": "texto",
+                "v": "Recife"
+              }
+            }
+          }
+        },
+        "autor": "sistema:cadastro",
+        "proposito": "manter_cadastro"
+      },
+      "cobre": [
+        "05.C9"
+      ],
+      "espera": {
+        "aceita": false,
+        "regra": "tipo",
+        "detalhes": {
+          "campo": "numero"
+        }
+      }
+    },
+    {
+      "carregar_dominio": "invalido-soma-em-texto.json",
+      "espera": "falha",
+      "cobre": [
+        "05.C10"
+      ]
+    },
+    {
+      "carregar_dominio": "invalido-invariante-em-texto.json",
+      "espera": "falha",
+      "cobre": [
+        "05.C11"
+      ]
+    },
+    {
+      "escrever": {
+        "tipo": "definir_mora_em",
+        "papeis": {
+          "pessoa": "pessoa:Maria"
+        },
+        "dados": {
+          "valor": {
+            "t": "referencia",
+            "v": "endereco:9"
+          }
+        },
+        "autor": "sistema:cadastro",
+        "proposito": "manter_cadastro"
+      },
+      "espera": {
+        "aceita": true
+      }
+    },
+    {
+      "escrever": {
+        "tipo": "definir_ativa",
+        "papeis": {
+          "pessoa": "pessoa:Maria"
+        },
+        "dados": {
+          "valor": {
+            "t": "booleano",
+            "v": true
+          }
+        },
+        "autor": "sistema:cadastro",
+        "proposito": "manter_cadastro"
+      },
+      "espera": {
+        "aceita": true
+      }
+    },
+    {
+      "registro": {
+        "fonte": "cadastro",
+        "entidade": "pessoa:Maria"
+      },
+      "cobre": [
+        "05.C13"
+      ],
+      "espera": {
+        "ultima": {
+          "dados": {
+            "valor": {
+              "t": "booleano",
+              "v": true
+            }
+          },
+          "efeitos": [
+            [
+              "pessoa:Maria",
+              "ativa",
+              {
+                "t": "booleano",
+                "v": true
+              }
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "reiniciar": {},
+      "cobre": [
+        "05.C12"
+      ]
+    },
+    {
+      "ler": {
+        "entidade": "pessoa:Maria",
+        "relacao": "apelido"
+      },
+      "espera": {
+        "t": "texto",
+        "v": "Mari"
+      },
+      "cobre": [
+        "05.C12"
+      ]
+    },
+    {
+      "ler": {
+        "entidade": "pessoa:Maria",
+        "relacao": "nascimento"
+      },
+      "espera": {
+        "t": "instante",
+        "v": 631152000000
+      },
+      "cobre": [
+        "05.C12"
+      ]
+    },
+    {
+      "ler": {
+        "entidade": "pessoa:Maria",
+        "relacao": "ativa"
+      },
+      "espera": {
+        "t": "booleano",
+        "v": true
+      },
+      "cobre": [
+        "05.C12"
+      ]
+    },
+    {
+      "ler": {
+        "entidade": "pessoa:Maria",
+        "relacao": "mora_em"
+      },
+      "espera": {
+        "t": "referencia",
+        "v": "endereco:9"
+      },
+      "cobre": [
+        "05.C12"
+      ]
+    },
+    {
+      "ler": {
+        "entidade": "pessoa:Maria",
+        "relacao": "endereco_postal"
+      },
+      "espera": {
+        "t": "registro",
+        "v": {
+          "rua": {
+            "t": "texto",
+            "v": "Rua das Flores"
+          },
+          "numero": {
+            "t": "quantia",
+            "q": 42,
+            "u": "numero"
+          },
+          "cidade": {
+            "t": "texto",
+            "v": "Recife"
+          }
+        }
+      },
+      "cobre": [
+        "05.C12"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "relacoes": [
+    {
+      "nome": "limite_disponivel",
+      "significado": "Crédito ainda disponível para compras no cartão",
+      "tipo": {"quantia": "BRL"},
+      "dona": "banco",
+      "invariantes": [
+        {
+          "nome": "nunca_negativo",
+          "texto": "O limite disponível de um cartão nunca fica negativo.",
+          "comparacao": ">=",
+          "limite": {"t": "quantia", "q": 0, "u": "BRL"},
+          "versao": 3
+        }
+      ]
+    }
+  ],
+  "tipos": [
+    {
+      "nome": "emissao",
+      "fonte": "banco",
+      "papeis": ["cartao"],
+      "ancora": "cartao",
+      "permissao": {"texto": "Só o emissor emite cartões.", "autores": ["sistema:emissor"], "proposito": "emitir_cartao"},
+      "efeitos": [{"papel": "cartao", "relacao": "limite_disponivel", "operacao": "=", "campo": "limite"}]
+    },
+    {
+      "nome": "reserva",
+      "fonte": "banco",
+      "papeis": ["cartao", "a_favor_de"],
+      "ancora": "cartao",
+      "permissao": {
+        "texto": "Só os autorizadores do banco reservam limite, e só para autorizar um pagamento.",
+        "autores": ["sistema:autorizador"],
+        "proposito": "autorizar_pagamento"
+      },
+      "efeitos": [{"papel": "cartao", "relacao": "limite_disponivel", "operacao": "-=", "campo": "valor"}]
+    },
+    {
+      "nome": "desconto_direto",
+      "fonte": "marketplace",
+      "papeis": ["cartao"],
+      "ancora": "cartao",
+      "permissao": {"texto": "Checkout do marketplace.", "autores": ["sistema:checkout"], "proposito": "concluir_compra"},
+      "efeitos": [{"papel": "cartao", "relacao": "limite_disponivel", "operacao": "-=", "campo": "valor"}]
+    }
+  ]
+}

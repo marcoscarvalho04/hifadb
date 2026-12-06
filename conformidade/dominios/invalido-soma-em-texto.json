@@ -1,0 +1,35 @@
+{
+  "relacoes": [
+    {
+      "nome": "apelido",
+      "significado": "apelido",
+      "tipo": "texto",
+      "dona": "cadastro"
+    }
+  ],
+  "tipos": [
+    {
+      "nome": "somar_apelido",
+      "fonte": "cadastro",
+      "papeis": [
+        "pessoa"
+      ],
+      "ancora": "pessoa",
+      "permissao": {
+        "texto": "Só o cadastro altera dados de pessoas.",
+        "autores": [
+          "sistema:cadastro"
+        ],
+        "proposito": "manter_cadastro"
+      },
+      "efeitos": [
+        {
+          "papel": "pessoa",
+          "relacao": "apelido",
+          "operacao": "+=",
+          "campo": "valor"
+        }
+      ]
+    }
+  ]
+}

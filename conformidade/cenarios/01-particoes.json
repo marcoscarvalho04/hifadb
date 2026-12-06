@@ -1,0 +1,113 @@
+{
+  "descricao": "Spec 01 C13: com duas partições, uma escrita não toca o registro da outra. cartao:1234 cai na p0 e cartao:4411 na p1 (CRC-32 mod 2).",
+  "dominio": "nucleo.json",
+  "particoes": {
+    "banco": 2,
+    "marketplace": 1
+  },
+  "passos": [
+    {
+      "escrever": {
+        "tipo": "emissao",
+        "papeis": {
+          "cartao": "cartao:1234"
+        },
+        "dados": {
+          "limite": {
+            "t": "quantia",
+            "q": 500000,
+            "u": "BRL"
+          }
+        },
+        "autor": "sistema:emissor",
+        "proposito": "emitir_cartao"
+      },
+      "espera": {
+        "aceita": true
+      }
+    },
+    {
+      "escrever": {
+        "tipo": "emissao",
+        "papeis": {
+          "cartao": "cartao:4411"
+        },
+        "dados": {
+          "limite": {
+            "t": "quantia",
+            "q": 500000,
+            "u": "BRL"
+          }
+        },
+        "autor": "sistema:emissor",
+        "proposito": "emitir_cartao"
+      },
+      "espera": {
+        "aceita": true
+      }
+    },
+    {
+      "registro": {
+        "fonte": "banco",
+        "indice": 0
+      },
+      "espera": {
+        "total": 1,
+        "ultima": {
+          "papeis": {
+            "cartao": "cartao:1234"
+          }
+        }
+      }
+    },
+    {
+      "escrever": {
+        "tipo": "reserva",
+        "papeis": {
+          "cartao": "cartao:4411",
+          "a_favor_de": "fonte:marketplace"
+        },
+        "dados": {
+          "valor": {
+            "t": "quantia",
+            "q": 10000,
+            "u": "BRL"
+          }
+        },
+        "autor": "sistema:autorizador",
+        "proposito": "autorizar_pagamento"
+      },
+      "espera": {
+        "aceita": true,
+        "id": "banco/p1/2"
+      },
+      "cobre": [
+        "01.C13"
+      ]
+    },
+    {
+      "registro": {
+        "fonte": "banco",
+        "indice": 0
+      },
+      "espera": {
+        "total": 1
+      },
+      "cobre": [
+        "01.C13"
+      ]
+    },
+    {
+      "registro": {
+        "fonte": "banco",
+        "indice": 1
+      },
+      "espera": {
+        "total": 2
+      },
+      "cobre": [
+        "01.C13"
+      ]
+    }
+  ]
+}

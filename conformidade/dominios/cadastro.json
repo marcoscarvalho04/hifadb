@@ -1,0 +1,176 @@
+{
+  "relacoes": [
+    {
+      "nome": "apelido",
+      "significado": "apelido",
+      "tipo": "texto",
+      "dona": "cadastro"
+    },
+    {
+      "nome": "nascimento",
+      "significado": "nascimento",
+      "tipo": "instante",
+      "dona": "cadastro"
+    },
+    {
+      "nome": "ativa",
+      "significado": "ativa",
+      "tipo": "booleano",
+      "dona": "cadastro"
+    },
+    {
+      "nome": "mora_em",
+      "significado": "mora_em",
+      "tipo": {
+        "referencia": "endereco"
+      },
+      "dona": "cadastro"
+    },
+    {
+      "nome": "endereco_postal",
+      "significado": "endereco_postal",
+      "tipo": {
+        "registro": {
+          "rua": "texto",
+          "numero": {
+            "quantia": "numero"
+          },
+          "cidade": "texto"
+        }
+      },
+      "dona": "cadastro"
+    }
+  ],
+  "tipos": [
+    {
+      "nome": "definir_apelido",
+      "fonte": "cadastro",
+      "papeis": [
+        "pessoa"
+      ],
+      "ancora": "pessoa",
+      "permissao": {
+        "texto": "Só o cadastro altera dados de pessoas.",
+        "autores": [
+          "sistema:cadastro"
+        ],
+        "proposito": "manter_cadastro"
+      },
+      "efeitos": [
+        {
+          "papel": "pessoa",
+          "relacao": "apelido",
+          "operacao": "=",
+          "campo": "valor"
+        }
+      ]
+    },
+    {
+      "nome": "definir_nascimento",
+      "fonte": "cadastro",
+      "papeis": [
+        "pessoa"
+      ],
+      "ancora": "pessoa",
+      "permissao": {
+        "texto": "Só o cadastro altera dados de pessoas.",
+        "autores": [
+          "sistema:cadastro"
+        ],
+        "proposito": "manter_cadastro"
+      },
+      "efeitos": [
+        {
+          "papel": "pessoa",
+          "relacao": "nascimento",
+          "operacao": "=",
+          "campo": "valor"
+        }
+      ]
+    },
+    {
+      "nome": "definir_ativa",
+      "fonte": "cadastro",
+      "papeis": [
+        "pessoa"
+      ],
+      "ancora": "pessoa",
+      "permissao": {
+        "texto": "Só o cadastro altera dados de pessoas.",
+        "autores": [
+          "sistema:cadastro"
+        ],
+        "proposito": "manter_cadastro"
+      },
+      "efeitos": [
+        {
+          "papel": "pessoa",
+          "relacao": "ativa",
+          "operacao": "=",
+          "campo": "valor"
+        }
+      ]
+    },
+    {
+      "nome": "definir_mora_em",
+      "fonte": "cadastro",
+      "papeis": [
+        "pessoa"
+      ],
+      "ancora": "pessoa",
+      "permissao": {
+        "texto": "Só o cadastro altera dados de pessoas.",
+        "autores": [
+          "sistema:cadastro"
+        ],
+        "proposito": "manter_cadastro"
+      },
+      "efeitos": [
+        {
+          "papel": "pessoa",
+          "relacao": "mora_em",
+          "operacao": "=",
+          "campo": "valor"
+        }
+      ]
+    },
+    {
+      "nome": "definir_endereco_postal",
+      "fonte": "cadastro",
+      "papeis": [
+        "pessoa"
+      ],
+      "ancora": "pessoa",
+      "permissao": {
+        "texto": "Só o cadastro altera dados de pessoas.",
+        "autores": [
+          "sistema:cadastro"
+        ],
+        "proposito": "manter_cadastro"
+      },
+      "efeitos": [
+        {
+          "papel": "pessoa",
+          "relacao": "endereco_postal",
+          "operacao": "=",
+          "campo": "valor"
+        }
+      ]
+    },
+    {
+      "nome": "mudanca",
+      "fonte": "cadastro",
+      "papeis": [
+        "pessoa"
+      ],
+      "ancora": "pessoa",
+      "permissao": {
+        "texto": "Só o cadastro altera dados de pessoas.",
+        "autores": [
+          "sistema:cadastro"
+        ],
+        "proposito": "manter_cadastro"
+      }
+    }
+  ]
+}

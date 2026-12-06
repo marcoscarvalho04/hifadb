@@ -1,0 +1,22 @@
+{
+  "relacoes": [
+    {
+      "nome": "apelido",
+      "significado": "apelido",
+      "tipo": "texto",
+      "dona": "cadastro",
+      "invariantes": [
+        {
+          "nome": "x",
+          "texto": "x",
+          "comparacao": ">=",
+          "limite": {
+            "t": "quantia",
+            "q": 0,
+            "u": "BRL"
+          }
+        }
+      ]
+    }
+  ]
+}

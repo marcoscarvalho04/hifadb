@@ -1,0 +1,451 @@
+{
+  "descricao": "Spec 01: decisão, registro, histórico, idempotência, simulação, ligações, soberania e recuperação.",
+  "dominio": "nucleo.json",
+  "particoes": {
+    "banco": 1,
+    "marketplace": 1
+  },
+  "passos": [
+    {
+      "escrever": {
+        "tipo": "emissao",
+        "papeis": {
+          "cartao": "cartao:4411"
+        },
+        "dados": {
+          "limite": {
+            "t": "quantia",
+            "q": 500000,
+            "u": "BRL"
+          }
+        },
+        "autor": "sistema:emissor",
+        "proposito": "emitir_cartao"
+      },
+      "espera": {
+        "aceita": true
+      }
+    },
+    {
+      "escrever": {
+        "tipo": "reserva",
+        "papeis": {
+          "cartao": "cartao:4411",
+          "a_favor_de": "fonte:marketplace"
+        },
+        "dados": {
+          "valor": {
+            "t": "quantia",
+            "q": 180000,
+            "u": "BRL"
+          }
+        },
+        "autor": "sistema:autorizador",
+        "proposito": "autorizar_pagamento"
+      },
+      "guardar": "r1",
+      "espera": {
+        "aceita": true
+      },
+      "cobre": [
+        "01.C1"
+      ]
+    },
+    {
+      "ler": {
+        "entidade": "cartao:4411",
+        "relacao": "limite_disponivel"
+      },
+      "espera": {
+        "t": "quantia",
+        "q": 320000,
+        "u": "BRL"
+      },
+      "cobre": [
+        "01.C1"
+      ]
+    },
+    {
+      "escrever": {
+        "tipo": "reserva",
+        "papeis": {
+          "cartao": "cartao:4411",
+          "a_favor_de": "fonte:marketplace"
+        },
+        "dados": {
+          "valor": {
+            "t": "quantia",
+            "q": 600000,
+            "u": "BRL"
+          }
+        },
+        "autor": "sistema:autorizador",
+        "proposito": "autorizar_pagamento"
+      },
+      "cobre": [
+        "01.C2",
+        "01.C3"
+      ],
+      "espera": {
+        "aceita": false,
+        "regra": "nunca_negativo",
+        "versao": 3,
+        "detalhes": {
+          "valor_resultante": -280000,
+          "unidade": "BRL"
+        }
+      }
+    },
+    {
+      "ler": {
+        "entidade": "cartao:4411",
+        "relacao": "limite_disponivel"
+      },
+      "espera": {
+        "t": "quantia",
+        "q": 320000,
+        "u": "BRL"
+      },
+      "cobre": [
+        "01.C2"
+      ]
+    },
+    {
+      "escrever": {
+        "tipo": "reserva",
+        "papeis": {
+          "cartao": "cartao:4411",
+          "a_favor_de": "fonte:marketplace"
+        },
+        "dados": {
+          "valor": {
+            "t": "quantia",
+            "q": 1000,
+            "u": "BRL"
+          }
+        },
+        "autor": "sistema:intruso",
+        "proposito": "autorizar_pagamento"
+      },
+      "cobre": [
+        "01.C4"
+      ],
+      "espera": {
+        "aceita": false,
+        "regra": "permissao"
+      }
+    },
+    {
+      "registro": {
+        "fonte": "banco",
+        "entidade": "cartao:4411"
+      },
+      "espera": {
+        "total": 2
+      },
+      "cobre": [
+        "01.C4"
+      ]
+    },
+    {
+      "escrever": {
+        "tipo": "reserva",
+        "papeis": {
+          "cartao": "cartao:4411",
+          "a_favor_de": "fonte:marketplace"
+        },
+        "dados": {
+          "valor": {
+            "t": "quantia",
+            "q": 1000,
+            "u": "BRL"
+          }
+        },
+        "autor": "sistema:autorizador",
+        "proposito": "outro"
+      },
+      "cobre": [
+        "01.C5"
+      ],
+      "espera": {
+        "aceita": false,
+        "regra": "permissao"
+      }
+    },
+    {
+      "registro": {
+        "fonte": "banco",
+        "entidade": "cartao:4411"
+      },
+      "espera": {
+        "total": 2
+      },
+      "cobre": [
+        "01.C5"
+      ]
+    },
+    {
+      "registro": {
+        "fonte": "banco",
+        "entidade": "cartao:4411"
+      },
+      "cobre": [
+        "01.C6"
+      ],
+      "espera": {
+        "ultima": {
+          "id": "banco/p0/2",
+          "tipo": "reserva",
+          "fonte": "banco",
+          "instante": 2,
+          "papeis": {
+            "cartao": "cartao:4411",
+            "a_favor_de": "fonte:marketplace"
+          },
+          "dados": {
+            "valor": {
+              "t": "quantia",
+              "q": 180000,
+              "u": "BRL"
+            }
+          },
+          "autor": "sistema:autorizador",
+          "proposito": "autorizar_pagamento"
+        }
+      }
+    },
+    {
+      "ler_em": {
+        "entidade": "cartao:4411",
+        "relacao": "limite_disponivel",
+        "antes_de": "r1"
+      },
+      "espera": {
+        "t": "quantia",
+        "q": 500000,
+        "u": "BRL"
+      },
+      "cobre": [
+        "01.C7"
+      ]
+    },
+    {
+      "escrever": {
+        "tipo": "reserva",
+        "papeis": {
+          "cartao": "cartao:4411",
+          "a_favor_de": "fonte:marketplace"
+        },
+        "dados": {
+          "valor": {
+            "t": "quantia",
+            "q": 10000,
+            "u": "BRL"
+          }
+        },
+        "autor": "sistema:autorizador",
+        "proposito": "autorizar_pagamento",
+        "chave": "pedido-77"
+      },
+      "guardar": "k1",
+      "espera": {
+        "aceita": true
+      }
+    },
+    {
+      "escrever": {
+        "tipo": "reserva",
+        "papeis": {
+          "cartao": "cartao:4411",
+          "a_favor_de": "fonte:marketplace"
+        },
+        "dados": {
+          "valor": {
+            "t": "quantia",
+            "q": 10000,
+            "u": "BRL"
+          }
+        },
+        "autor": "sistema:autorizador",
+        "proposito": "autorizar_pagamento",
+        "chave": "pedido-77"
+      },
+      "espera": {
+        "aceita": true,
+        "mesmo_id_de": "k1"
+      },
+      "cobre": [
+        "01.C8"
+      ]
+    },
+    {
+      "registro": {
+        "fonte": "banco",
+        "entidade": "cartao:4411"
+      },
+      "espera": {
+        "total": 3
+      },
+      "cobre": [
+        "01.C8"
+      ]
+    },
+    {
+      "ler": {
+        "entidade": "cartao:4411",
+        "relacao": "limite_disponivel"
+      },
+      "espera": {
+        "t": "quantia",
+        "q": 310000,
+        "u": "BRL"
+      },
+      "cobre": [
+        "01.C8"
+      ]
+    },
+    {
+      "simular": {
+        "tipo": "reserva",
+        "papeis": {
+          "cartao": "cartao:4411",
+          "a_favor_de": "fonte:marketplace"
+        },
+        "dados": {
+          "valor": {
+            "t": "quantia",
+            "q": 10000,
+            "u": "BRL"
+          }
+        },
+        "autor": "sistema:autorizador",
+        "proposito": "autorizar_pagamento"
+      },
+      "espera": {
+        "aceita": true
+      },
+      "cobre": [
+        "01.C9"
+      ]
+    },
+    {
+      "registro": {
+        "fonte": "banco",
+        "entidade": "cartao:4411"
+      },
+      "espera": {
+        "total": 3
+      },
+      "cobre": [
+        "01.C9"
+      ]
+    },
+    {
+      "ler": {
+        "entidade": "cartao:4411",
+        "relacao": "limite_disponivel"
+      },
+      "espera": {
+        "t": "quantia",
+        "q": 310000,
+        "u": "BRL"
+      },
+      "cobre": [
+        "01.C9"
+      ]
+    },
+    {
+      "ligacoes": {
+        "de": "r1"
+      },
+      "espera": {
+        "cartao": "cartao:4411",
+        "a_favor_de": "fonte:marketplace"
+      },
+      "cobre": [
+        "01.C11"
+      ]
+    },
+    {
+      "escrever": {
+        "tipo": "desconto_direto",
+        "papeis": {
+          "cartao": "cartao:4411"
+        },
+        "dados": {
+          "valor": {
+            "t": "quantia",
+            "q": 100,
+            "u": "BRL"
+          }
+        },
+        "autor": "sistema:checkout",
+        "proposito": "concluir_compra"
+      },
+      "espera": {
+        "aceita": false,
+        "regra": "dono_unico"
+      },
+      "cobre": [
+        "01.C12"
+      ]
+    },
+    {
+      "escrever": {
+        "tipo": "reserva",
+        "papeis": {
+          "cartao": "cartao:4411",
+          "a_favor_de": "fonte:marketplace"
+        },
+        "dados": {
+          "valor": {
+            "t": "quantia",
+            "q": 1,
+            "u": "quantidade"
+          }
+        },
+        "autor": "sistema:autorizador",
+        "proposito": "autorizar_pagamento"
+      },
+      "espera": {
+        "aceita": false,
+        "regra": "unidade"
+      },
+      "cobre": [
+        "01.C14"
+      ]
+    },
+    {
+      "reiniciar": {},
+      "cobre": [
+        "01.C10"
+      ]
+    },
+    {
+      "ler": {
+        "entidade": "cartao:4411",
+        "relacao": "limite_disponivel"
+      },
+      "espera": {
+        "t": "quantia",
+        "q": 310000,
+        "u": "BRL"
+      },
+      "cobre": [
+        "01.C10"
+      ]
+    },
+    {
+      "registro": {
+        "fonte": "banco",
+        "entidade": "cartao:4411"
+      },
+      "espera": {
+        "total": 3
+      },
+      "cobre": [
+        "01.C10"
+      ]
+    }
+  ]
+}
