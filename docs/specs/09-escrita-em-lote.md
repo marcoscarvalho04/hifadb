@@ -11,8 +11,8 @@ Várias escritas passam a ser decididas em sequência e gravadas no disco com um
 - [ ] **C2** `[persistencia]` — Com o mesmo relógio, um lote e as mesmas escritas feitas uma a uma com `escrever` deixam o diretório do ecossistema com os mesmos arquivos, byte a byte, inclusive quando o lote atravessa o limite de segmento.
 - [ ] **C3** `[dominio]` — Dentro de um lote, cada acontecimento é decidido vendo os efeitos dos aceitos antes dele no mesmo lote: o segundo de dois débitos que juntos violam uma invariante é recusado.
 - [ ] **C4** `[dominio]` — Dois acontecimentos com a mesma chave de idempotência no mesmo lote: o segundo recebe a decisão do primeiro, e o registro ganha uma entrada só.
-- [ ] **C5** `[performance]` — Um lote com N aceitos numa partição faz exatamente uma sincronização naquela partição, contada por `Particao::sincronizacoes()`.
-- [ ] **C6** `[performance]` — Um lote que toca k partições faz uma sincronização em cada uma delas e nenhuma nas demais.
+- [ ] **C5** `[performance]` — Um lote com N aceitos numa partição faz naquela partição uma sincronização, mais uma por segmento fechado durante o lote, contadas por `Particao::sincronizacoes()`.
+- [ ] **C6** `[performance]` — Um lote que toca k partições, sem fechar segmento, faz uma sincronização em cada uma delas e nenhuma nas demais.
 - [ ] **C7** `[performance]` — Um lote só de recusas não faz nenhuma sincronização.
 - [ ] **C8** `[persistencia]` — Depois de `escrever_lote` devolver `Ok`, reabrir o ecossistema sem fotografia devolve em `ler` os valores de todos os aceitos do lote.
 - [ ] **C9** `[dominio]` — `escrever` passa a ser o lote de um acontecimento: não há outro caminho de gravação em `Particao`.
@@ -25,7 +25,7 @@ Várias escritas passam a ser decididas em sequência e gravadas no disco com um
 
 ## Contrato técnico
 - Ordem dentro do lote: decidir e aplicar em memória na ordem de entrada, lendo o relógio uma vez por aceito, como `escrever` faz hoje; acrescentar as linhas ao segmento aberto sem sincronizar; ao fim, uma `sync_data` por partição tocada; só então devolver.
-- Um segmento que atinge o limite durante o lote é fechado depois da sincronização, nunca antes.
+- Um segmento que atinge o limite durante o lote é sincronizado e então fechado ali mesmo, antes de o lote seguir: um segmento fechado é sempre inteiro verdade, e os limites de segmento ficam onde ficariam com escritas uma a uma. Cada fechamento custa uma sincronização a mais (emenda de 2026-12-06, decisão humana).
 - Erro de E/S em qualquer partição: a chamada devolve `Err`, e cada partição tocada é reconstituída a partir do disco antes disso, para a memória nunca mostrar o que não está sincronizado. Quem chamou repete com as mesmas chaves de idempotência; o que já tinha sido aceito volta como decisão lembrada.
 - O passo `escrever_lote` do executor Python chama `escrever` em sequência: o Python é a referência do comportamento, não da gravação.
 - Sem dependência nova; sem threads no núcleo.

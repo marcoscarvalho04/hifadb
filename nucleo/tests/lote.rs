@@ -187,3 +187,15 @@ fn c9_escrever_e_o_lote_de_um() {
     mundo.escrever(reserva("R1", 100, SETE_DIAS));
     assert_eq!(mundo.banco().sincronizacoes() - antes, 2);
 }
+
+#[test]
+fn c5_lote_que_atravessa_o_limite_sincroniza_mais_uma_vez_por_segmento_fechado() {
+    // Limite 3: sete aceitos fecham dois segmentos (posições 1–3 e 4–6) e deixam um no aberto.
+    let mut mundo = Mundo::novo(3);
+    let antes = mundo.banco().sincronizacoes();
+    let mut lote = vec![emissao(CARTAO, 5000)];
+    lote.extend((0..6).map(|i| reserva(&format!("R{i}"), 1, SETE_DIAS)));
+    let decisoes = mundo.lote(lote);
+    assert!(decisoes.iter().all(aceita));
+    assert_eq!(mundo.banco().sincronizacoes() - antes, 1 + 2);
+}
