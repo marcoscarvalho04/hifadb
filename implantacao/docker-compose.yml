@@ -1,0 +1,33 @@
+# Três nós da porta, cada um num container com volume próprio (spec 27). O mapa de partições está em config/.
+# Os tokens são de demonstração: numa implantação real, cada configuração vem de um segredo.
+name: novo-db
+
+x-no: &no
+  build:
+    context: ..
+    dockerfile: Dockerfile
+  image: novo-db/porta:local
+  init: true
+  restart: "no"
+
+services:
+  no-a:
+    <<: *no
+    command: ["/config/no-a.json"]
+    volumes: ["dados-a:/dados", "./config:/config:ro"]
+    ports: ["7001:7000"]
+  no-b:
+    <<: *no
+    command: ["/config/no-b.json"]
+    volumes: ["dados-b:/dados", "./config:/config:ro"]
+    ports: ["7002:7000"]
+  no-c:
+    <<: *no
+    command: ["/config/no-c.json"]
+    volumes: ["dados-c:/dados", "./config:/config:ro"]
+    ports: ["7003:7000"]
+
+volumes:
+  dados-a:
+  dados-b:
+  dados-c:
