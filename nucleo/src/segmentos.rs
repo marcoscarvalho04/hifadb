@@ -427,6 +427,27 @@ impl Segmentos {
             .map_err(io::Error::other)
     }
 
+    /// Até `maximo` entradas depois de `posicao`, em ordem. Só os segmentos fechados que cobrem o trecho são lidos.
+    pub fn trecho(&self, posicao: u64, maximo: usize) -> io::Result<Vec<Entrada>> {
+        let mut entradas = Vec::new();
+        let ate = posicao.saturating_add(maximo as u64);
+        for fechado in self
+            .fechados
+            .iter()
+            .filter(|f| f.ultima() > posicao && f.primeira <= ate)
+        {
+            self.segmentos_lidos.set(self.segmentos_lidos.get() + 1);
+            let (lidas, _, _) = ler_com_deslocamentos(&self.caminho_do_fechado(*fechado))?;
+            let pular = posicao.saturating_sub(fechado.primeira - 1) as usize;
+            let faltam = maximo - entradas.len();
+            entradas.extend(lidas.into_iter().skip(pular).take(faltam));
+        }
+        let pular = posicao.saturating_sub(self.primeira_aberta - 1) as usize;
+        let faltam = maximo - entradas.len();
+        entradas.extend(self.aberto.iter().skip(pular).take(faltam).cloned());
+        Ok(entradas)
+    }
+
     /// O fluxo: todas as entradas depois de `posicao`, em ordem, atravessando fechados e aberto.
     pub fn desde(&self, posicao: u64) -> io::Result<Vec<Entrada>> {
         let mut entradas = Vec::new();

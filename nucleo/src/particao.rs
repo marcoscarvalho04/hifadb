@@ -242,6 +242,11 @@ impl Particao {
         self.segmentos.desde(posicao)
     }
 
+    /// Até `maximo` entradas depois de `posicao`, em ordem (spec 11).
+    pub fn trecho(&self, posicao: u64, maximo: usize) -> io::Result<Vec<Entrada>> {
+        self.segmentos.trecho(posicao, maximo)
+    }
+
     pub fn total(&self) -> u64 {
         self.segmentos.total()
     }

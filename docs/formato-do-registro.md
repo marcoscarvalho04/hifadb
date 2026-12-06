@@ -65,3 +65,15 @@ Todo valor é um objeto com o campo `t`, que nomeia o tipo.
 As ligações de um acontecimento são seus `papeis` mais **toda referência nos `dados`**, inclusive dentro de registros.
 O papel de uma referência é o caminho do campo: `entrega` para um campo de topo, `endereco.condominio` para um campo
 dentro de um registro.
+
+## Posição de um leitor do fluxo
+
+Cada leitor do fluxo (spec 11) guarda até onde leu em `<diretório do ecossistema>/leitores/<nome>.json`, gravado por
+troca atômica de arquivo (temporário `.tmp`, depois troca de nome). O nome só tem letras minúsculas, dígitos, `-` e `_`.
+
+```json
+{"particoes": [{"fonte": "banco", "indice": 0, "posicao": 1042, "instante": 1764979200000}]}
+```
+
+`posicao` é quantas entradas da partição o leitor já tratou: a próxima a entregar é a `posicao + 1`. `instante` é o da
+última tratada, ou `null` se nenhuma foi. Uma partição ausente da lista ainda não foi lida.

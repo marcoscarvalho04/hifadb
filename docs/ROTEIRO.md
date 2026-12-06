@@ -54,7 +54,10 @@ podem ser revistas:
 3. **Porta em HTTP/1.1 com JSON**, o protocolo que qualquer agente já fala.
 4. **Inferência semântica** (modelos de linguagem) fica com agentes externos, que escrevem pela porta como qualquer
    participante (P25). O roteiro entrega os degraus baratos da escada e a promoção.
-5. **Respostas padrão às questões em aberto da ARQUITETURA (seção 15), quando uma spec precisar delas:**
+5. **Execução como prova.** Um critério que só se prova executando (suíte, cenário, medição) e sai "não verificável"
+   do veredito, que só lê o diff, fecha com a saída real registrada no veredito. Decidido duas vezes pelo humano
+   (specs 07 e 09) e aplicado daqui em diante.
+6. **Respostas padrão às questões em aberto da ARQUITETURA (seção 15), quando uma spec precisar delas:**
    - troca de decisor por época com arrendamento;
    - cotas ligadas por declaração no domínio, sem critério automático;
    - orçamento padrão de 500 ms, 3 saltos e 10.000 entidades.

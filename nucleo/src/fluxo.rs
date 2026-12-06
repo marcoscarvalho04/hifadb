@@ -1,0 +1,173 @@
+//! O sistema nervoso (ARQUITETURA.md, 5): leitores com nome e posição sobre o registro de cada partição.
+//!
+//! Um leitor só lê. Se ele atrasa, fica mais atrás; a escrita não espera por ele. A entrega é pelo menos uma vez: a
+//! posição é gravada depois do tratamento, então quem trata é idempotente pela posição ou pelo id da entrada.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::acontecimento::Entrada;
+use crate::ecossistema::Ecossistema;
+use crate::segmentos::gravar_atomicamente;
+
+/// Até onde um leitor chegou numa partição: a posição e o instante da última entrada tratada.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Marca {
+    pub posicao: u64,
+    pub instante: Option<i64>,
+}
+
+/// O arquivo de posições: `{"particoes": [{"fonte", "indice", "posicao", "instante"}]}`.
+#[derive(Serialize, Deserialize)]
+struct Arquivo {
+    particoes: Vec<Posicao>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Posicao {
+    fonte: String,
+    indice: u32,
+    posicao: u64,
+    instante: Option<i64>,
+}
+
+pub struct Leitor {
+    pub nome: String,
+    caminho: PathBuf,
+    marcas: BTreeMap<(String, u32), Marca>,
+}
+
+fn nome_valido(nome: &str) -> bool {
+    !nome.is_empty()
+        && nome
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+}
+
+impl Leitor {
+    /// Abre o leitor com este nome, na posição gravada; um leitor novo começa do início do registro.
+    pub fn abrir(eco: &Ecossistema, nome: &str) -> io::Result<Leitor> {
+        if !nome_valido(nome) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("nome de leitor inválido: {nome:?} (só a-z, 0-9, '-' e '_')"),
+            ));
+        }
+        let caminho = eco
+            .diretorio()
+            .join("leitores")
+            .join(format!("{nome}.json"));
+        let mut marcas = BTreeMap::new();
+        match fs::read_to_string(&caminho) {
+            Ok(texto) => {
+                let arquivo: Arquivo = serde_json::from_str(&texto).map_err(io::Error::other)?;
+                for p in arquivo.particoes {
+                    let marca = Marca {
+                        posicao: p.posicao,
+                        instante: p.instante,
+                    };
+                    marcas.insert((p.fonte, p.indice), marca);
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        Ok(Leitor {
+            nome: nome.into(),
+            caminho,
+            marcas,
+        })
+    }
+
+    /// Abre o leitor; se ele é novo, começa no fim do registro de hoje e recebe só o que vier depois.
+    pub fn abrir_desde_o_fim(eco: &Ecossistema, nome: &str) -> io::Result<Leitor> {
+        let mut leitor = Leitor::abrir(eco, nome)?;
+        if leitor.marcas.is_empty() {
+            for particao in eco.particoes() {
+                let marca = Marca {
+                    posicao: particao.total(),
+                    instante: particao.ultima().map(|e| e.instante),
+                };
+                leitor
+                    .marcas
+                    .insert((particao.fonte.clone(), particao.indice), marca);
+            }
+            leitor.gravar()?;
+        }
+        Ok(leitor)
+    }
+
+    /// Entrega, partição a partição e na ordem do registro, até `maximo` entradas pendentes de cada partição.
+    /// Devolve quantas foram tratadas. Se `tratar` falha, a posição fica na última tratada e o erro volta.
+    pub fn processar_pendentes(
+        &mut self,
+        eco: &Ecossistema,
+        maximo: usize,
+        mut tratar: impl FnMut(&Entrada) -> io::Result<()>,
+    ) -> io::Result<u64> {
+        let mut tratadas = 0;
+        let mut resultado = Ok(());
+        'particoes: for particao in eco.particoes() {
+            let chave = (particao.fonte.clone(), particao.indice);
+            let marca = self.marcas.get(&chave).copied().unwrap_or_default();
+            for entrada in particao.trecho(marca.posicao, maximo)? {
+                if let Err(e) = tratar(&entrada) {
+                    resultado = Err(e);
+                    break 'particoes;
+                }
+                let marca = self.marcas.entry(chave.clone()).or_default();
+                marca.posicao += 1;
+                marca.instante = Some(entrada.instante);
+                tratadas += 1;
+            }
+        }
+        if tratadas > 0 {
+            self.gravar()?;
+        }
+        resultado.map(|()| tratadas)
+    }
+
+    /// Por partição, até onde o leitor chegou: a marca de frescor (P20).
+    pub fn frescor(&self) -> &BTreeMap<(String, u32), Marca> {
+        &self.marcas
+    }
+
+    /// Quantas entradas, somando todas as partições, o leitor ainda não tratou.
+    pub fn atraso(&self, eco: &Ecossistema) -> u64 {
+        eco.particoes()
+            .map(|p| {
+                let lidas = self
+                    .marcas
+                    .get(&(p.fonte.clone(), p.indice))
+                    .map_or(0, |m| m.posicao);
+                p.total().saturating_sub(lidas)
+            })
+            .sum()
+    }
+
+    fn gravar(&self) -> io::Result<()> {
+        let arquivo = Arquivo {
+            particoes: self
+                .marcas
+                .iter()
+                .map(|((fonte, indice), m)| Posicao {
+                    fonte: fonte.clone(),
+                    indice: *indice,
+                    posicao: m.posicao,
+                    instante: m.instante,
+                })
+                .collect(),
+        };
+        if let Some(pai) = self.caminho.parent() {
+            fs::create_dir_all(pai)?;
+        }
+        gravar_atomicamente(
+            &self.caminho,
+            &serde_json::to_vec(&arquivo).map_err(io::Error::other)?,
+        )
+    }
+}
