@@ -11,7 +11,7 @@ Várias escritas passam a ser decididas em sequência e gravadas no disco com um
 - [ ] **C2** `[persistencia]` — Com o mesmo relógio, um lote e as mesmas escritas feitas uma a uma com `escrever` deixam o diretório do ecossistema com os mesmos arquivos, byte a byte, inclusive quando o lote atravessa o limite de segmento.
 - [ ] **C3** `[dominio]` — Dentro de um lote, cada acontecimento é decidido vendo os efeitos dos aceitos antes dele no mesmo lote: o segundo de dois débitos que juntos violam uma invariante é recusado.
 - [ ] **C4** `[dominio]` — Dois acontecimentos com a mesma chave de idempotência no mesmo lote: o segundo recebe a decisão do primeiro, e o registro ganha uma entrada só.
-- [ ] **C5** `[performance]` — Um lote com N aceitos numa partição faz naquela partição uma sincronização, mais uma por segmento fechado durante o lote, contadas por `Particao::sincronizacoes()`.
+- [ ] **C5** `[performance]` — Um lote com N aceitos numa partição faz naquela partição uma sincronização por segmento fechado durante o lote, mais uma se ficar entrada pendente no segmento aberto, contadas por `Particao::sincronizacoes()`.
 - [ ] **C6** `[performance]` — Um lote que toca k partições, sem fechar segmento, faz uma sincronização em cada uma delas e nenhuma nas demais.
 - [ ] **C7** `[performance]` — Um lote só de recusas não faz nenhuma sincronização.
 - [ ] **C8** `[persistencia]` — Depois de `escrever_lote` devolver `Ok`, reabrir o ecossistema sem fotografia devolve em `ler` os valores de todos os aceitos do lote.

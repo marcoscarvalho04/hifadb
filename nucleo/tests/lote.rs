@@ -199,3 +199,18 @@ fn c5_lote_que_atravessa_o_limite_sincroniza_mais_uma_vez_por_segmento_fechado()
     assert!(decisoes.iter().all(aceita));
     assert_eq!(mundo.banco().sincronizacoes() - antes, 1 + 2);
 }
+
+#[test]
+fn c5_lote_cujo_ultimo_aceito_fecha_o_segmento_nao_sincroniza_de_novo() {
+    // Limite 3 e segmento vazio: o terceiro aceito fecha o segmento, e nada fica pendente no aberto.
+    let mut mundo = Mundo::novo(3);
+    let antes = mundo.banco().sincronizacoes();
+    let decisoes = mundo.lote(vec![
+        emissao(CARTAO, 5000),
+        reserva("R1", 1, SETE_DIAS),
+        reserva("R2", 1, SETE_DIAS),
+    ]);
+    assert!(decisoes.iter().all(aceita));
+    assert_eq!(mundo.banco().sincronizacoes() - antes, 1);
+    assert_eq!(mundo.banco().memoria().entradas_do_segmento_aberto, 0);
+}

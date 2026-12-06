@@ -1,13 +1,13 @@
 # Veredito: 09-escrita-em-lote
 
-Base: diff `35f73af..1414727`. Nenhum teste foi executado; o julgamento vem da leitura do diff e da spec.
+Base: diff `35f73af..8cffc68`. Nenhum teste foi executado. O julgamento vem só da leitura do diff e da spec.
 
 - **C1** — atendido
 - **C2** — atendido
 - **C3** — atendido
 - **C4** — atendido
 - **C5** — não atendido
-- **C6** — não atendido
+- **C6** — atendido
 - **C7** — atendido
 - **C8** — atendido
 - **C9** — não verificável
@@ -15,37 +15,43 @@ Base: diff `35f73af..1414727`. Nenhum teste foi executado; o julgamento vem da l
 - **C11** — atendido
 - **C12** — não verificável
 - **C13** — não verificável
-- **C14** — não atendido
+- **C14** — atendido
 - **C15** — atendido
 
 ## Por quê
 
-**C1.** `Ecossistema::escrever_lote(&[Acontecimento]) -> io::Result<Vec<Decisao>>` percorre os acontecimentos em ordem e acrescenta uma decisão para cada um. O teste `c1_uma_decisao_por_acontecimento_na_ordem_de_entrada` confere o tamanho e a ordem aceita/recusada/aceita.
+**C1.** `Ecossistema::escrever_lote(&[Acontecimento]) -> io::Result<Vec<Decisao>>` percorre os acontecimentos na ordem e empurra uma decisão para cada um. O teste `c1_uma_decisao_por_acontecimento_na_ordem_de_entrada` confere o tamanho e a sequência aceita/recusada/aceita.
 
-**C2.** A única mudança na gravação é quando acontece o `sync_data`: as linhas e o fechamento do segmento são os mesmos dos dois jeitos, porque `acrescentar` continua fechando o segmento ao atingir o limite. O relógio é passado para `gravar` por acontecimento, como antes. O teste `c2_...` usa limite 3, confirma que um `.indice.json` foi criado e compara os diretórios byte a byte.
+**C2.** O relógio continua sendo lido por acontecimento dentro de `gravar`. As linhas são as mesmas. `acrescentar` fecha o segmento no mesmo ponto, ao atingir o limite, só que agora sincroniza antes de fechar. Assim os arquivos ficam iguais nos dois caminhos. O teste `c2_...` usa limite 3 com sete escritas, confirma que um `.indice.json` existe e compara os dois diretórios byte a byte.
 
-**C3.** `gravar` decide e aplica em memória antes do próximo acontecimento do lote. O teste `c3_...` (limite 100, duas reservas de 60) espera que a segunda seja recusada.
+**C3.** `gravar` decide e aplica em memória antes do acontecimento seguinte. O teste `c3_...` (limite 100, duas reservas de 60) exige que a segunda seja recusada.
 
-**C4.** `gravar` consulta a decisão lembrada pela chave antes de decidir. Como o primeiro acontecimento já foi aplicado em memória, o segundo do mesmo lote a encontra. O teste `c4_...` confere que as duas decisões são iguais e que `total() == 2`.
+**C4.** `gravar` consulta primeiro a decisão lembrada pela chave. Como o primeiro acontecimento já foi aplicado, o segundo do mesmo lote a encontra. O teste `c4_...` confere que as duas decisões são iguais e que `total() == 2`.
 
-**C5.** `acrescentar` passou a chamar `self.sincronizar()` e depois `self.fechar()` quando o segmento atinge o limite, no meio do lote. `concluir` sincroniza de novo no fim. Um lote cujos aceitos atravessam o limite de segmento faz então duas ou mais sincronizações na partição, e não exatamente uma. Isso também vai contra o contrato ("uma `sync_data` por partição tocada") e contra o passo 1 do plano ("fechamento adiado para depois do sync"). O teste `c5_...` usa limite 100.000 e por isso não cobre esse caso. O caso fica de fora só quando o lote termina exatamente no limite, porque aí o `sincronizar` final não encontra nada pendente.
+**C5.** Pelo critério, um lote com N aceitos faz 1 sincronização mais 1 por segmento fechado. A implementação sincroniza em `acrescentar` sempre que o segmento atinge o limite e depois faz uma sincronização final em `concluir`. Essa final só chama `sync_data` quando `bytes_abertos > bytes_sincronizados`.
 
-**C6.** As partições que não são tocadas não recebem `concluir`, e uma partição tocada só por recusas cai no `sincronizar` sem nada pendente. A parte "nenhuma nas demais" é cumprida. A parte "uma sincronização em cada uma delas" falha pelo mesmo motivo do C5 quando o lote atravessa o limite de segmento em alguma das k partições. O teste `c6_...` usa limite 100.000.
+O problema aparece quando o último aceito do lote fecha um segmento. `fechar` zera `bytes_abertos` e `bytes_sincronizados`, então a sincronização final não acontece. A contagem fica igual ao número de fechamentos, e não 1 + fechamentos. Exemplo: com limite 3 e segmento aberto vazio, um lote de 3 aceitos faz 1 sincronização, e o critério prevê 2.
 
-**C7.** `sincronizar` só chama `sync_data` quando `bytes_abertos > bytes_sincronizados`. Recusas não acrescentam nada, então nada é sincronizado. O teste `c7_...` confere isso.
+O novo teste `c5_lote_que_atravessa_o_limite_...` (7 aceitos, limite 3, espera 3) e o `c5_uma_sincronizacao_por_lote_numa_particao` (limite 100.000) passam fora desse caso de borda e não o exercitam. Fora da borda, a contagem bate com o critério.
 
-**C8.** `concluir` sincroniza antes de `escrever_lote` devolver `Ok`. O teste `c8_...` reabre, confirma que a fotografia não existe e lê os valores dos dois cartões.
+**C6.** `concluir` só é chamado nas partições tocadas, e as demais não recebem sincronização. Como o critério exclui o fechamento de segmento, cada partição tocada com aceitos sincroniza uma vez. O teste `c6_...` usa 4 partições do banco, toca duas e verifica 1 nas tocadas e 0 nas outras.
 
-**C9.** `Particao::escrever` e `Ecossistema::escrever` agora delegam para o lote. Mas `acrescentar` deixou de sincronizar, e o diff não mostra o resto de `particao.rs`. Não dá para confirmar que nenhum outro caminho (por exemplo `processar_prazos`, que pela seção Fora de escopo "continua uma sincronização por expiração") chama `gravar` ou `segmentos.acrescentar` sem passar por `concluir`. Se algum chamar, essa gravação ficaria sem sincronização. O teste `c9_...` só conta duas sincronizações para duas chamadas de `escrever`.
+**C7.** Recusas não acrescentam nada ao segmento. Por isso `sincronizar` não encontra nada pendente e não chama `sync_data`. O teste `c7_...` confere a contagem inalterada.
 
-**C10.** Depende de rodar `cargo test` nos dois modos, e nenhum resultado de execução está no diff.
+**C8.** `concluir` sincroniza antes de `escrever_lote` devolver `Ok`. O teste `c8_...` reinicia, confirma que a fotografia não existe e lê os valores dos dois cartões.
 
-**C11.** `conformidade/LEIAME.md` ganhou a linha `escrever_lote | lista de acontecimentos | lista de decisões, na ordem de entrada; igual a escrevê-los um a um`, e a regra de comparação de listas foi ajustada.
+**C9.** `Particao::escrever` e `Ecossistema::escrever` agora delegam ao lote. Mas `acrescentar` deixou de sincronizar sozinho, e o diff não mostra o restante de `particao.rs`. Em especial, não mostra `processar_prazos`, que pela seção Fora de escopo continua gravando com "uma sincronização por expiração". Não dá para confirmar que nenhum outro caminho chama `gravar` ou `segmentos.acrescentar` sem passar por `concluir`. O teste `c9_...` só conta duas sincronizações para duas chamadas de `escrever`.
 
-**C12.** O cenário `conformidade/cenarios/09-lote.json` existe com `escrever_lote`, e `tests/conformidade.py` ganhou `_escrever_lote` e a comparação de listas. O diff não mostra se o despacho de passos encontra `_escrever_lote`, e o cenário não foi executado. Os ids esperados (`banco/p1/…`, `banco/p0/…`) dependem do roteamento por hash, que não aparece no diff.
+**C10.** Para julgar, seria preciso rodar `cargo test` nos dois modos, e o diff não traz nenhum resultado de execução.
 
-**C13.** `nucleo/tests/conformidade.rs` ganhou o ramo `"escrever_lote"` e a comparação de listas, mas o cenário não foi executado. Os ids esperados dependem do roteamento, como no C12.
+**C11.** `conformidade/LEIAME.md` ganhou a linha `escrever_lote | lista de acontecimentos | lista de decisões, na ordem de entrada; igual a escrevê-los um a um`. A regra de comparação de listas também mudou: elemento a elemento, com o mesmo tamanho.
 
-**C14.** O relatório tem os dados de 1, 10 e 100, mas a tabela sai malformada. A string de formato em `medir.rs` produz a linha de cabeçalho `         | Acontecimentos por lote | ...` com 9 espaços à esquerda, logo depois de uma linha em branco, e `docs/medicoes/2026-12-06.md` foi gravado assim. Em Markdown essa linha vira bloco de código indentado, e a linha `|---|---|---|` fica sem cabeçalho, então não se forma uma tabela. A frase anterior também tem espaços espúrios no meio ("decidido em          ordem").
+**C12.** Existe o cenário `conformidade/cenarios/09-lote.json` com `escrever_lote`. `tests/conformidade.py` ganhou `_escrever_lote`, que chama `escrever` em sequência como pede o contrato, e a comparação de listas. Os valores esperados do cenário são coerentes entre si (4411: 10000 − 6000 = 4000, com a segunda reserva recusada; 1234: 5000 − 1000 = 4000; registro de `banco/p0` com 2 entradas).
 
-**C15.** O relatório gravado mostra 2108/s com lote de 1 e 55600/s com lote de 100 (26,4×, ou seja, ≥ 10×). `ARQUITETURA.md` repete o número (26×).
+Três coisas ficam sem confirmação: o diff não mostra que o despacho de passos chega a `_escrever_lote`, os ids esperados (`banco/p1/…`, `banco/p0/…`) dependem do roteamento por hash, que não está no diff, e o cenário não foi executado.
+
+**C13.** `nucleo/tests/conformidade.rs` ganhou o ramo `"escrever_lote"` no despacho e a comparação de listas. O cenário não foi executado, e os ids esperados dependem do roteamento, como em C12.
+
+**C14.** `medir.rs` ganhou `vazao_em_lote` e a seção "Vazão com escrita em lote" com `LOTES = [1, 10, 100]`. Os `\` de continuação de linha removem a indentação seguinte, e o cabeçalho da tabela começa em `|`. `docs/medicoes/2026-12-06.md` foi regravado e traz uma tabela bem formada com linhas para 1, 10 e 100 acontecimentos.
+
+**C15.** Na tabela gravada, o lote de 1 dá 1706/s e o de 100 dá 56967/s, ou seja, 33,4×, acima de 10×. `ARQUITETURA.md` repete esse número (33×).
