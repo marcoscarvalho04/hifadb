@@ -23,11 +23,17 @@ fn participante(nome: &str, propositos: &[&str]) -> Participante {
     Participante {
         nome: nome.into(),
         propositos: propositos.iter().map(|p| p.to_string()).collect(),
+        replica: false,
     }
 }
 
 impl Ambiente {
     pub fn novo() -> Ambiente {
+        Ambiente::com(|_| {})
+    }
+
+    /// Um ambiente cuja configuração é ajustada antes de a porta subir.
+    pub fn com(ajustar: impl FnOnce(&mut Configuracao)) -> Ambiente {
         static N: AtomicU32 = AtomicU32::new(0);
         let diretorio = std::env::temp_dir().join(format!(
             "porta-{}-{}",
@@ -43,7 +49,7 @@ impl Ambiente {
         dominio["propositos"] = json!({"atendimento": ["comum"], "medico": ["comum", "saude"]});
         let arquivo_do_dominio = diretorio.join("dominio.json");
         fs::write(&arquivo_do_dominio, dominio.to_string()).unwrap();
-        let configuracao = Configuracao {
+        let mut configuracao = Configuracao {
             endereco: "127.0.0.1:0".into(),
             diretorio: diretorio.join("dados"),
             dominio: arquivo_do_dominio,
@@ -62,7 +68,11 @@ impl Ambiente {
                     participante("agente:risco", &["atendimento"]),
                 ),
             ]),
+            replica_de: None,
+            replicas_exigidas: 0,
+            arrendamento: None,
         };
+        ajustar(&mut configuracao);
         let porta = Porta::iniciar(configuracao.clone()).unwrap();
         Ambiente {
             diretorio,

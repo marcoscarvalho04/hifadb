@@ -95,6 +95,35 @@ impl Ecossistema {
         self.particao(fonte, indice_da_particao(entidade, self.total[fonte]))
     }
 
+    /// Aplica entradas decididas por outro decisor, cada uma na partição que o id dela diz (spec 23). Devolve quantas
+    /// eram novas.
+    pub fn replicar(&mut self, entradas: &[Entrada]) -> io::Result<u64> {
+        let mut por_particao: BTreeMap<(String, u32), Vec<Entrada>> = BTreeMap::new();
+        for entrada in entradas {
+            let chave = entrada
+                .id
+                .split_once("/p")
+                .and_then(|(fonte, resto)| {
+                    let (indice, _) = resto.split_once('/')?;
+                    Some((fonte.to_string(), indice.parse::<u32>().ok()?))
+                })
+                .filter(|chave| self.particoes.contains_key(chave))
+                .ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("id sem partição conhecida: {}", entrada.id),
+                    )
+                })?;
+            por_particao.entry(chave).or_default().push(entrada.clone());
+        }
+        let mut novas = 0;
+        for (chave, entradas) in por_particao {
+            let particao = self.particoes.get_mut(&chave).expect("conferida acima");
+            novas += particao.replicar(&self.dominio, &entradas)?;
+        }
+        Ok(novas)
+    }
+
     /// Desce para o frio os segmentos fechados de cada partição, menos os `manter` mais recentes (P17).
     pub fn descer(&mut self, manter: usize) -> io::Result<u64> {
         let mut descidos = 0;

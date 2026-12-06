@@ -1,6 +1,7 @@
 //! A porta do ecossistema (ARQUITETURA 2): HTTP/1.1 com JSON. Autentica o participante, confere que ele escreve em
 //! nome próprio (P15) e lê só com propósito concedido (P18), e entrega tudo ao único decisor.
 
+pub mod arrendamento;
 mod decisor;
 pub mod http;
 
@@ -9,18 +10,20 @@ use std::io::{self, BufReader};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use nucleo::{
-    Acontecimento, Decisao, Dominio, Inscricao, Interrupcao, Orcamento, Resultado, Travessia,
+    Acontecimento, Decisao, Dominio, Entrada, Inscricao, Interrupcao, Orcamento, Resultado,
+    Travessia,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use decisor::{Abertura, Ordem};
+use arrendamento::{Arrendamento, ConfiguracaoDeArrendamento};
+use decisor::{Abertura, INDISPONIVEL, Ordem, Papel};
 use http::{Falha, Pedido};
 
 /// O mais que um pedido de avisos espera com a conexão aberta.
@@ -33,6 +36,16 @@ pub struct Participante {
     pub nome: String,
     #[serde(default)]
     pub propositos: HashSet<String>,
+    /// Pode puxar o fluxo do registro (spec 23).
+    #[serde(default)]
+    pub replica: bool,
+}
+
+/// O decisor de quem esta porta é réplica, e o token com que ela puxa o fluxo.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Origem {
+    pub endereco: String,
+    pub token: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -43,6 +56,24 @@ pub struct Configuracao {
     pub particoes: BTreeMap<String, u32>,
     /// Token -> participante.
     pub participantes: BTreeMap<String, Participante>,
+    /// Com origem, esta porta é réplica: puxa o fluxo e serve leituras (spec 23).
+    #[serde(default)]
+    pub replica_de: Option<Origem>,
+    /// Quantas réplicas precisam ter uma escrita antes de ela ser respondida como aceita (0 ou 1).
+    #[serde(default)]
+    pub replicas_exigidas: usize,
+    /// Com arrendamento, só decide quem tem a época mais alta válida.
+    #[serde(default)]
+    pub arrendamento: Option<ConfiguracaoDeArrendamento>,
+}
+
+/// O que cada conexão precisa saber.
+struct Contexto {
+    ordens: Sender<Ordem>,
+    participantes: BTreeMap<String, Participante>,
+    decidindo: Arc<AtomicBool>,
+    /// Para onde mandar quem escreve numa réplica.
+    decisor: Option<String>,
 }
 
 impl Configuracao {
@@ -57,6 +88,7 @@ pub struct Porta {
     parando: Arc<AtomicBool>,
     aceitador: Option<JoinHandle<()>>,
     decisor: Option<JoinHandle<()>>,
+    auxiliares: Vec<JoinHandle<()>>,
 }
 
 impl Porta {
@@ -64,10 +96,31 @@ impl Porta {
         let texto = std::fs::read_to_string(&configuracao.dominio)?;
         let dominio =
             Dominio::de_json(&texto).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        let replica = configuracao.replica_de.is_some();
+        let papel = Papel {
+            decidindo: Arc::new(AtomicBool::new(!replica)),
+            pode_decidir_ate: Arc::new(AtomicI64::new(if replica { 0 } else { i64::MAX })),
+            replicas_exigidas: configuracao.replicas_exigidas,
+        };
+        // Um decisor com arrendamento só sobe se tomar a época: dois decisores nunca aceitam ao mesmo tempo.
+        let mut arrendado = None;
+        if let (false, Some(arrendamento)) = (replica, &configuracao.arrendamento) {
+            let tomado = arrendamento::tomar_se_livre(arrendamento)?.ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::AddrInUse,
+                    "outro decisor tem o arrendamento válido",
+                )
+            })?;
+            papel
+                .pode_decidir_ate
+                .store(tomado.valido_ate(), Ordering::SeqCst);
+            arrendado = Some(tomado);
+        }
         let abertura = Abertura {
             diretorio: configuracao.diretorio.clone(),
             dominio,
             particoes: configuracao.particoes.clone(),
+            papel: papel.clone(),
         };
         let (ordens, recebidas) = mpsc::channel();
         let (pronto, aberto) = mpsc::channel();
@@ -82,9 +135,31 @@ impl Porta {
         let ouvinte = TcpListener::bind(&configuracao.endereco)?;
         let endereco = ouvinte.local_addr()?;
         let parando = Arc::new(AtomicBool::new(false));
-        let participantes = Arc::new(configuracao.participantes);
+        let mut auxiliares = Vec::new();
+        if let Some(arrendado) = arrendado {
+            let (pode, parando) = (Arc::clone(&papel.pode_decidir_ate), Arc::clone(&parando));
+            auxiliares.push(
+                thread::Builder::new()
+                    .name("arrendamento".into())
+                    .spawn(move || renovar_enquanto(arrendado, &pode, &parando))?,
+            );
+        }
+        if let Some(origem) = configuracao.replica_de.clone() {
+            let (ordens, papel, parando) = (ordens.clone(), papel.clone(), Arc::clone(&parando));
+            let arrendamento = configuracao.arrendamento.clone();
+            auxiliares.push(
+                thread::Builder::new()
+                    .name("replicador".into())
+                    .spawn(move || replicar(origem, &ordens, papel, arrendamento, &parando))?,
+            );
+        }
+        let contexto = Arc::new(Contexto {
+            ordens: ordens.clone(),
+            participantes: configuracao.participantes,
+            decidindo: Arc::clone(&papel.decidindo),
+            decisor: configuracao.replica_de.map(|o| o.endereco),
+        });
         let aceitador = {
-            let ordens = ordens.clone();
             let parando = Arc::clone(&parando);
             thread::Builder::new()
                 .name("aceitador".into())
@@ -94,11 +169,10 @@ impl Porta {
                             break;
                         }
                         let Ok(conexao) = conexao else { continue };
-                        let ordens = ordens.clone();
-                        let participantes = Arc::clone(&participantes);
+                        let contexto = Arc::clone(&contexto);
                         let _ = thread::Builder::new()
                             .name("conexao".into())
-                            .spawn(move || atender_conexao(conexao, &ordens, &participantes));
+                            .spawn(move || atender_conexao(conexao, &contexto));
                     }
                 })?
         };
@@ -108,6 +182,7 @@ impl Porta {
             parando,
             aceitador: Some(aceitador),
             decisor: Some(decisor),
+            auxiliares,
         })
     }
 
@@ -134,6 +209,9 @@ impl Porta {
         if let Some(aceitador) = self.aceitador.take() {
             let _ = aceitador.join();
         }
+        for auxiliar in self.auxiliares.drain(..) {
+            let _ = auxiliar.join();
+        }
         if let Some(decisor) = self.decisor.take() {
             let _ = decisor.join();
         }
@@ -148,11 +226,99 @@ impl Drop for Porta {
     }
 }
 
-fn atender_conexao(
-    conexao: TcpStream,
+/// Dorme em passos curtos, para parar logo quando pedirem. Devolve se pediram para parar.
+fn dormir(tempo: Duration, parando: &AtomicBool) -> bool {
+    let fim = Instant::now() + tempo;
+    while Instant::now() < fim {
+        if parando.load(Ordering::SeqCst) {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(5).min(fim - Instant::now()));
+    }
+    parando.load(Ordering::SeqCst)
+}
+
+/// Renova o arrendamento até parar ou ser deposto; deposto, este processo não decide mais.
+fn renovar_enquanto(mut arrendado: Arrendamento, pode: &AtomicI64, parando: &AtomicBool) {
+    loop {
+        if dormir(
+            Duration::from_millis(arrendado.intervalo_de_renovacao_ms()),
+            parando,
+        ) {
+            return;
+        }
+        match arrendado.renovar() {
+            Ok(true) => pode.store(arrendado.valido_ate(), Ordering::SeqCst),
+            _ => {
+                pode.store(0, Ordering::SeqCst);
+                return;
+            }
+        }
+    }
+}
+
+/// A réplica puxa o fluxo de cada partição a partir do que já tem e o entrega ao decisor local. Quando a época mais
+/// alta vence (o decisor de origem parou de renovar), ela toma a seguinte e passa a decidir (spec 23).
+fn replicar(
+    origem: Origem,
     ordens: &Sender<Ordem>,
-    participantes: &BTreeMap<String, Participante>,
+    papel: Papel,
+    arrendamento: Option<ConfiguracaoDeArrendamento>,
+    parando: &AtomicBool,
 ) {
+    const MAXIMO: usize = 1_000;
+    loop {
+        if parando.load(Ordering::SeqCst) {
+            return;
+        }
+        let Ok(totais) = pedir(ordens, Ordem::Totais) else {
+            return;
+        };
+        let mut puxadas = 0;
+        for (fonte, indice, total) in totais {
+            let alvo =
+                format!("/fluxo?fonte={fonte}&indice={indice}&desde={total}&maximo={MAXIMO}");
+            let Ok((200, corpo)) = http::obter(
+                &origem.endereco,
+                &alvo,
+                &origem.token,
+                Duration::from_secs(2),
+            ) else {
+                continue;
+            };
+            let Ok(entradas) = serde_json::from_value::<Vec<Entrada>>(corpo["entradas"].clone())
+            else {
+                continue;
+            };
+            if entradas.is_empty() {
+                continue;
+            }
+            puxadas += entradas.len();
+            if pedir(ordens, |r| Ordem::Replicar(entradas, r)).is_err() {
+                // Um trecho que não encaixa é puxado de novo a partir do total, na volta seguinte.
+                continue;
+            }
+        }
+        if puxadas > 0 {
+            continue;
+        }
+        if let Some(configuracao) = &arrendamento
+            && let Ok(Some(tomado)) = arrendamento::tomar_se_livre(configuracao)
+        {
+            papel
+                .pode_decidir_ate
+                .store(tomado.valido_ate(), Ordering::SeqCst);
+            papel.decidindo.store(true, Ordering::SeqCst);
+            renovar_enquanto(tomado, &papel.pode_decidir_ate, parando);
+            return;
+        }
+        if dormir(Duration::from_millis(10), parando) {
+            return;
+        }
+    }
+}
+
+fn atender_conexao(conexao: TcpStream, contexto: &Contexto) {
     let _ = conexao.set_read_timeout(Some(OCIOSIDADE));
     let _ = conexao.set_nodelay(true);
     let Ok(mut escrita) = conexao.try_clone() else {
@@ -162,7 +328,7 @@ fn atender_conexao(
     loop {
         let (status, corpo, fechar) = match http::ler_pedido(&mut leitor) {
             Ok(pedido) => {
-                let (status, corpo) = rotear(&pedido, ordens, participantes);
+                let (status, corpo) = rotear(&pedido, contexto);
                 (status, corpo, pedido.fechar())
             }
             Err(Falha::Fechada) | Err(Falha::Io(_)) => return,
@@ -193,7 +359,10 @@ fn pedir<T>(
     recebida
         .recv()
         .map_err(|_| (503, erro("o decisor parou")))?
-        .map_err(|e| (500, erro(&e)))
+        .map_err(|e| match e.strip_prefix(INDISPONIVEL) {
+            Some(motivo) => (503, erro(motivo)),
+            None => (500, erro(&e)),
+        })
 }
 
 fn corpo<T: for<'de> Deserialize<'de>>(pedido: &Pedido) -> Result<T, Saida> {
@@ -290,22 +459,17 @@ struct PedidoDeTravessia {
     detalhe: bool,
 }
 
-fn rotear(
-    pedido: &Pedido,
-    ordens: &Sender<Ordem>,
-    participantes: &BTreeMap<String, Participante>,
-) -> Saida {
-    match responder(pedido, ordens, participantes) {
+fn rotear(pedido: &Pedido, contexto: &Contexto) -> Saida {
+    match responder(pedido, contexto) {
         Ok(saida) | Err(saida) => saida,
     }
 }
 
-fn responder(
-    pedido: &Pedido,
-    ordens: &Sender<Ordem>,
-    participantes: &BTreeMap<String, Participante>,
-) -> Result<Saida, Saida> {
+fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
+    let ordens = &contexto.ordens;
+    let participantes = &contexto.participantes;
     let rotas = [
+        "/fluxo",
         "/escrever",
         "/lote",
         "/ler",
@@ -324,6 +488,13 @@ fn responder(
         .and_then(|v| v.strip_prefix("Bearer "))
         .and_then(|token| participantes.get(token.trim()))
         .ok_or((401, erro("participante não identificado")))?;
+    let escreve = matches!(pedido.caminho.as_str(), "/escrever" | "/lote");
+    if escreve && !contexto.decidindo.load(Ordering::SeqCst) {
+        return Err((
+            421,
+            json!({"erro": "esta porta é réplica: escreva no decisor", "decisor": contexto.decisor}),
+        ));
+    }
     match (pedido.metodo.as_str(), pedido.caminho.as_str()) {
         ("POST", "/escrever") => {
             let acontecimento: Acontecimento = corpo(pedido)?;
@@ -345,8 +516,21 @@ fn responder(
                 parametro(pedido, "entidade")?.to_string(),
                 parametro(pedido, "relacao")?.to_string(),
             );
-            let valor = pedir(ordens, |resposta| Ordem::Ler(e, r, resposta))?;
-            Ok((200, json!({"valor": valor})))
+            let Some(ate) = pedido.consulta.get("ate").cloned() else {
+                let valor = pedir(ordens, |resposta| Ordem::Ler(e, r, resposta))?;
+                return Ok((200, json!({"valor": valor})));
+            };
+            // Ler pelo menos até a própria escrita (ARQUITETURA 11): espera a posição, nunca devolve valor velho.
+            let esperar =
+                Duration::from_millis(numero(pedido, "esperar", 1_000u64)?).min(ESPERA_MAXIMA);
+            let prazo = Instant::now() + esperar;
+            match pedir(ordens, |resposta| Ordem::LerAte(e, r, ate, prazo, resposta))? {
+                Ok(valor) => Ok((200, json!({"valor": valor}))),
+                Err(posicao) => Err((
+                    504,
+                    json!({"erro": "a posição pedida não chegou no prazo", "posicao": posicao}),
+                )),
+            }
         }
         ("GET", "/por-que") => {
             concedido(participante, parametro(pedido, "proposito")?)?;
@@ -400,6 +584,20 @@ fn responder(
             Ok((200, json!({"avisos": avisos})))
         }
         ("GET", "/saude") => Ok((200, pedir(ordens, Ordem::Saude)?)),
+        ("GET", "/fluxo") => {
+            if !participante.replica {
+                return Err((403, erro(&format!("{} não é réplica", participante.nome))));
+            }
+            let fonte = parametro(pedido, "fonte")?.to_string();
+            let indice = numero(pedido, "indice", 0u32)?;
+            let desde = numero(pedido, "desde", 0u64)?;
+            let maximo = numero(pedido, "maximo", 1_000usize)?.min(10_000);
+            let entradas = pedir(ordens, |resposta| {
+                Ordem::Fluxo(fonte, indice, desde, maximo, resposta)
+            })
+            .map_err(|(_, e)| (400, e))?;
+            Ok((200, json!({"entradas": entradas})))
+        }
         _ => Err((405, erro("método não permitido nesta rota"))),
     }
 }

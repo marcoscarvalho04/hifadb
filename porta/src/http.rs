@@ -135,8 +135,10 @@ fn razao(status: u16) -> &'static str {
         404 => "Not Found",
         405 => "Method Not Allowed",
         413 => "Payload Too Large",
+        421 => "Misdirected Request",
         422 => "Unprocessable Content",
         503 => "Service Unavailable",
+        504 => "Gateway Timeout",
         _ => "Internal Server Error",
     }
 }
@@ -158,4 +160,34 @@ pub fn responder(
     saida.extend_from_slice(&corpo);
     fluxo.write_all(&saida)?;
     fluxo.flush()
+}
+
+/// Cliente mínimo, para a réplica puxar o fluxo: um GET com o token, conexão fechada no fim.
+pub fn obter(
+    endereco: &str,
+    alvo: &str,
+    token: &str,
+    tempo: std::time::Duration,
+) -> io::Result<(u16, Value)> {
+    let mut conexao = TcpStream::connect(endereco)?;
+    conexao.set_read_timeout(Some(tempo))?;
+    conexao.set_write_timeout(Some(tempo))?;
+    write!(
+        conexao,
+        "GET {alvo} HTTP/1.1\r\nHost: decisor\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
+    )?;
+    let mut bytes = Vec::new();
+    conexao.read_to_end(&mut bytes)?;
+    let fim = bytes
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "resposta sem cabeçalho"))?;
+    let cabecalho = String::from_utf8_lossy(&bytes[..fim]);
+    let status = cabecalho
+        .split(' ')
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "resposta sem status"))?;
+    let corpo = serde_json::from_slice(&bytes[fim + 4..]).unwrap_or(Value::Null);
+    Ok((status, corpo))
 }

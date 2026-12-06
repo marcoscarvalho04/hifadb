@@ -457,6 +457,40 @@ impl Particao {
         )
     }
 
+    /// Acrescenta e aplica entradas decididas por outro decisor, como na recuperação, e sincroniza antes de devolver
+    /// (spec 23). Uma entrada que a partição já tem é pulada; uma que pula posição é erro, e nada depois dela entra.
+    pub fn replicar(&mut self, dominio: &Dominio, entradas: &[Entrada]) -> io::Result<u64> {
+        let prefixo = format!("{}/p{}/", self.fonte, self.indice);
+        let mut novas = 0;
+        let mut erro = None;
+        for entrada in entradas {
+            if !entrada.id.starts_with(&prefixo) {
+                erro = Some(format!("{} não é desta partição ({prefixo})", entrada.id));
+                break;
+            }
+            let posicao = posicao_do_id(&entrada.id);
+            let total = self.segmentos.total();
+            if posicao <= total {
+                continue;
+            }
+            if posicao != total + 1 {
+                erro = Some(format!(
+                    "lacuna: a partição tem {total} e chegou {}",
+                    entrada.id
+                ));
+                break;
+            }
+            self.segmentos.acrescentar(entrada)?;
+            self.aplicar(dominio, entrada);
+            novas += 1;
+        }
+        self.segmentos.sincronizar()?;
+        match erro {
+            Some(motivo) => Err(io::Error::new(io::ErrorKind::InvalidData, motivo)),
+            None => Ok(novas),
+        }
+    }
+
     /// Aplica os efeitos registrados. A recuperação usa o mesmo caminho, sem decidir de novo.
     fn aplicar(&mut self, dominio: &Dominio, entrada: &Entrada) {
         for (entidade, relacao, valor) in &entrada.efeitos {

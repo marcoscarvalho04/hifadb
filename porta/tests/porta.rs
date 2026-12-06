@@ -328,6 +328,7 @@ fn c12_inscritos_de_nomes_parecidos_nao_se_confundem() {
         porta::Participante {
             nome: "agente-risco".into(),
             propositos: ["atendimento".to_string()].into(),
+            replica: false,
         },
     );
     a.reabrir();
