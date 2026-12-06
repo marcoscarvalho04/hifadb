@@ -34,8 +34,9 @@ escrita, a leitura e o "por que" até ele (ARQUITETURA 2, roteamento por entidad
   - `Ecossistema::abrir_parte` recebe o conjunto de partições locais. `abrir` continua abrindo todas.
   - O total de partições de cada fonte é o do mapa inteiro, para o roteamento por CRC-32 dar a mesma partição em
     qualquer nó.
-  - `Ecossistema::particao_do_acontecimento` diz a partição dona, ou a recusa. As recusas são `tipo_desconhecido` e
-    `ancora_ausente`, e nenhuma delas toca partição.
+  - `particao_do_acontecimento` diz a partição dona, ou a recusa, sem tocar partição. Tipo que o domínio não declara
+    é `tipo_desconhecido`. Sem a âncora, a recusa é a que a decisão daria (permissão ou papéis ausentes); só se a
+    decisão aceitasse, ela vira `ancora_ausente`. Tipo de fonte sem partições é `fonte_sem_particoes`.
 - **Porta.**
   - O nó de entrada confere autor (P15) e propósito (P18). Depois divide o lote por nó dono e manda cada parte ao dono
     pela rota pública, com o token dos nós. A ordem das decisões volta a ser a do lote.
