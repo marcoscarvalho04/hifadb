@@ -226,8 +226,14 @@ impl Inferidor {
         });
         let resultado = lidas.and_then(|lidas| {
             let mut escritas = Vec::new();
+            // Todos os fatos do trecho entram antes de inferir: a ordem de chegada dentro do trecho não muda o degrau.
+            let mut mudadas = BTreeSet::new();
             for entrada in &entradas {
-                self.tratar(entrada, &mut escritas);
+                self.tratar(entrada, &mut mudadas);
+            }
+            for entidade in mudadas {
+                self.reavaliar(&entidade, &mut escritas);
+                self.inferir(&entidade, &mut escritas);
             }
             eco.escrever_lote(&escritas)?;
             let conteudo = serde_json::to_vec(&self.estado).map_err(io::Error::other)?;
@@ -251,12 +257,11 @@ impl Inferidor {
         }
     }
 
-    fn tratar(&mut self, entrada: &Entrada, escritas: &mut Vec<Acontecimento>) {
+    fn tratar(&mut self, entrada: &Entrada, mudadas: &mut BTreeSet<String>) {
         if entrada.fonte == FONTE_DA_INFERENCIA {
             self.acompanhar_promocao(entrada);
             return;
         }
-        let mut mudadas = BTreeSet::new();
         for (entidade, relacao, valor) in &entrada.efeitos {
             if !self.relacoes_de_chave.contains(relacao) {
                 continue;
@@ -274,10 +279,6 @@ impl Inferidor {
                 .insert(relacao.clone(), fato);
             self.indexar(entidade);
             mudadas.insert(entidade.clone());
-        }
-        for entidade in mudadas {
-            self.reavaliar(&entidade, escritas);
-            self.inferir(&entidade, escritas);
         }
     }
 
@@ -365,11 +366,16 @@ impl Inferidor {
             for outra in candidatas {
                 self.comparacoes += 1;
                 let (par, a, b) = entidade_do_par(entidade, &outra);
-                let geracao = match self.estado.entendimentos.get(&par) {
-                    Some(e) if e.situacao != A_REAVALIAR && e.situacao != DESFEITO => continue,
-                    Some(e) => e.geracao + 1,
-                    None => 0,
-                };
+                // Um par já entendido só ganha nova geração se perdeu a sustentação ou se um degrau mais barato o
+                // confirma agora; a promoção, se houve, continua valendo.
+                let anterior = self.estado.entendimentos.get(&par);
+                let vivo =
+                    anterior.is_some_and(|e| e.situacao != A_REAVALIAR && e.situacao != DESFEITO);
+                if anterior.is_some_and(|e| vivo && e.degrau <= chave.degrau) {
+                    continue;
+                }
+                let geracao = anterior.map_or(0, |e| e.geracao + 1);
+                let mut promovido = anterior.is_some_and(|e| vivo && e.promovido);
                 let Some((_, evidencia_outra)) = self.estado.valor(&outra, chave) else {
                     continue;
                 };
@@ -400,7 +406,7 @@ impl Inferidor {
                     evidencia: evidencia.clone(),
                     geracao,
                     situacao: VIGENTE.into(),
-                    promovido: false,
+                    promovido,
                 };
                 escritas.push(Acontecimento {
                     tipo,
@@ -410,7 +416,10 @@ impl Inferidor {
                         ("b".into(), b),
                     ]),
                     dados: BTreeMap::from([
-                        ("situacao".into(), texto(VIGENTE)),
+                        (
+                            "situacao".into(),
+                            texto(if promovido { PROMOVIDO } else { VIGENTE }),
+                        ),
                         ("relacao".into(), texto("mesma_que")),
                         ("certeza".into(), Valor::quantia(chave.certeza, "milesimos")),
                         (
@@ -438,6 +447,12 @@ impl Inferidor {
                         proposito: "promover".into(),
                         chave: Some(format!("{par}/{geracao}/promocao")),
                     });
+                    promovido = true;
+                }
+                let mut entendimento = entendimento;
+                entendimento.promovido = promovido;
+                if promovido {
+                    entendimento.situacao = PROMOVIDO.into();
                 }
                 self.estado.entendimentos.insert(par, entendimento);
             }

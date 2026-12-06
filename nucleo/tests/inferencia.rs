@@ -442,3 +442,57 @@ fn c15_retoma_depois_de_reabrir() {
     assert_eq!(m.processar(), 1, "só a matrícula nova é lida");
     assert_eq!(m.entendimentos().len(), 1);
 }
+
+#[test]
+fn c6_identificador_que_chega_depois_supera_a_estrutura() {
+    let mut m = Mundo::novo();
+    m.escrever(
+        "endereco_banco",
+        CLIENTE,
+        &[("cep", "01310-100"), ("numero", "12")],
+    );
+    m.escrever(
+        "endereco_escola",
+        ALUNO,
+        &[("cep", "01310100"), ("numero", "12")],
+    );
+    m.processar();
+    m.escrever("cadastro_banco", CLIENTE, &[("cpf", "123")]);
+    m.escrever("matricula", ALUNO, &[("cpf", "123")]);
+    m.processar();
+    let vigente = m.inferidor.entendimentos_de(CLIENTE)[0].clone();
+    assert_eq!(
+        (vigente.degrau, vigente.geracao),
+        (nucleo::dominio::Degrau::Identificador, 1)
+    );
+}
+
+#[test]
+fn c6_ordem_dentro_do_trecho_nao_importa() {
+    let mut m = Mundo::novo();
+    m.escrever(
+        "endereco_banco",
+        CLIENTE,
+        &[("cep", "01310-100"), ("numero", "12")],
+    );
+    m.escrever(
+        "endereco_escola",
+        ALUNO,
+        &[("cep", "01310100"), ("numero", "12")],
+    );
+    m.escrever("cadastro_banco", CLIENTE, &[("cpf", "123")]);
+    m.escrever("matricula", ALUNO, &[("cpf", "123")]);
+    m.processar();
+    let entendimentos = m.entendimentos();
+    assert_eq!(entendimentos.len(), 1);
+    assert_eq!(entendimentos[0].dados["degrau"], texto("identificador"));
+}
+
+#[test]
+fn c13_promocao_automatica_vale_ja_no_mesmo_processamento() {
+    let mut m = Mundo::com(dominio(Some(990)));
+    m.escrever("cadastro_banco", CLIENTE, &[("cpf", "123")]);
+    m.escrever("matricula", ALUNO, &[("cpf", "123")]);
+    m.processar();
+    assert!(m.inferidor.mesma_que(CLIENTE).contains(ALUNO));
+}
