@@ -313,11 +313,40 @@ ocupar o espaço caro.
 
 ## 12. Metas de desenho
 
-Metas de ordem de grandeza. A coluna "medido" vem do núcleo em Rust numa máquina só, com disco local
-([docs/medicoes/2026-12-06.md](docs/medicoes/2026-12-06.md)); onde ela está vazia, ainda não há medição.
+Metas de ordem de grandeza. A coluna "medido" vem do Rust numa máquina só, com disco local:
+[docs/medicoes/2026-12-06.md](docs/medicoes/2026-12-06.md) para o núcleo, e
+[docs/medicoes/2026-12-06-final.md](docs/medicoes/2026-12-06-final.md) para a porta, a réplica e as peças do roteiro
+(spec 24). Decisor e réplica rodam na mesma máquina; a latência de rede entre regiões não está nos números.
 
 | Operação | Meta | Medido |
 |---|---|---|
+| Leitura na superfície | Abaixo de 1 ms, da memória | 0,5 µs de mediana e 1,1 µs de p99 com 1 milhão de entradas no registro |
+| Escrita na superfície | Uma ida e volta de replicação na região: alguns ms | Pela porta, sem réplica: 0,53 ms de mediana e 2,4 ms de p99. **Com uma réplica exigida, não atingida:** 13 ms de mediana e 26 ms de p99, porque a réplica puxa o fluxo e dorme 10 ms quando não há nada novo |
+| Sentido de volta das ligações e avisos | Milissegundos depois da escrita | O leitor de vizinhança custa 2,7 ms por escrita nova. **Aviso pela porta, não atingida:** 73 ms de mediana, porque os leitores da porta andam a cada 50 ms |
+| Inferência por identificador e estrutural | Segundos | 77 ms de mediana para uma entidade nova virar entendimento, com 100.000 já indexadas; indexar as 100.000, 1,1 s |
+| Inferência semântica | Minutos, ou sob demanda | Fora do núcleo: agentes externos escrevem entendimentos pela porta (ROTEIRO, decisão 4) |
+| Vazão de escrita | Linear no número de partições | **Não atingida num disco só:** 920/s com 1 partição, 5.177/s com 8. Pela porta, com os chamadores concorrentes juntados em lote, uma partição faz 21.908/s; com uma réplica exigida, 3.052/s |
+| Escritas numa partição só | Mais de 90% | 100% de 8.200 acontecimentos num fluxo de 2.000 pedidos que cruza produto, pedido e conta em partições diferentes, com 4 acontecimentos por pedido e nenhuma transação entre partições |
+| Leitura do histórico (`ler_em`) | — | 6 µs de mediana com 1 milhão de entradas, com os índices em memória; a primeira leitura, do disco, 0,76 s |
+| Recuperação | — | Com fotografia: 122 ms com 1 milhão de entradas; sem fotografia: 5,1 s |
+| Troca de decisor | — | 1,09 s sem escrita, com arrendamento de 1 s: o tempo é o do arrendamento |
+| Análise colunar | — | `agregar` sobre 100.000 linhas: 66 ms |
+| Leitura fria | — | 32 µs por entrada, contra 30 µs no morno, com o frio no mesmo disco |
+
+O que os números pedem, em ordem:
+
+1. ~~**Agrupar escritas num único sync**~~ (*group commit*): feito na spec 09 (`escrever_lote`) e na porta (spec 18).
+2. ~~**Índices de segmento em cache, com faixa de instantes**~~: feito na spec 10.
+3. **Fluxo com espera longa para a réplica:** a réplica pergunta de 10 em 10 ms. Um `/fluxo` que segure o pedido até
+   haver entrada nova tira esse tempo da escrita com réplica exigida, e devolve a vazão com réplica para perto da sem.
+4. **Leitores da porta acordados pela escrita:** hoje andam a cada 50 ms, e o aviso espera a volta. Acordar os leitores
+   quando o lote é sincronizado leva o aviso para a casa dos milissegundos.
+5. **Estado da inferência incremental:** a cada trecho, o inferidor regrava o estado inteiro (77 ms com 100.000
+   entidades). Gravar só o que mudou deixa o custo proporcional à mudança, e não ao tamanho.
+6. **Partições em discos ou máquinas diferentes:** num disco só, as partições disputam o mesmo sync, e a vazão não
+   cresce em linha reta.
+
+---|---|---|
 | Leitura na superfície | Abaixo de 1 ms, da memória | 0,5 µs de mediana e 1,1 µs de p99 com 1 milhão de entradas no registro |
 | Escrita na superfície | Uma ida e volta de replicação na região: alguns ms | Sem replicação: ~0,6 ms por escrita isolada, dominado pela sincronização com o disco; em lotes de 100, ~18 µs por escrita |
 | Sentido de volta das ligações e avisos | Milissegundos depois da escrita | |
