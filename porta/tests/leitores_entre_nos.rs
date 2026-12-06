@@ -216,7 +216,10 @@ fn a_com_b_mudo(mudo: &Mudo) -> Ambiente {
 fn c8_com_b_mudo_a_atravessa_em_menos_de_2_s() {
     let mudo = Mudo::novo();
     let a = a_com_b_mudo(&mudo);
-    for _ in 0..3 {
+    // Mais de uma janela de recuo (5 s): o nó A volta a perguntar ao nó B no meio delas.
+    let fim = Instant::now() + Duration::from_secs(12);
+    while Instant::now() < fim {
+        thread::sleep(Duration::from_millis(400));
         let inicio = Instant::now();
         let (status, corpo) = atravessar(&a, false);
         assert_eq!(status, 200, "{corpo}");
