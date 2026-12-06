@@ -11,7 +11,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nucleo::{Acontecimento, Dominio, Entrada, Particao, Valor};
 
-const LIMITE_DE_SEGMENTO: usize = 10_000;
+/// Com 5 mil, todo tamanho medido tem ao menos dois segmentos fechados, e a metade do registro fica antes do último
+/// (spec 08, C4).
+const LIMITE_DE_SEGMENTO: usize = 5_000;
 const TAMANHOS: [u64; 3] = [10_000, 100_000, 1_000_000];
 const PARTICOES: [usize; 4] = [1, 2, 4, 8];
 const DURACAO_DA_VAZAO: Duration = Duration::from_secs(3);

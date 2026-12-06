@@ -318,15 +318,15 @@ Metas de ordem de grandeza. A coluna "medido" vem do núcleo em Rust numa máqui
 
 | Operação | Meta | Medido |
 |---|---|---|
-| Leitura na superfície | Abaixo de 1 ms, da memória | 0,5 µs de mediana e 1,1 µs de p99 com 1 milhão de entradas no registro |
-| Escrita na superfície | Uma ida e volta de replicação na região: alguns ms | Sem replicação: ~0,8 ms por escrita, dominado pela sincronização com o disco |
+| Leitura na superfície | Abaixo de 1 ms, da memória | 0,5 µs de mediana e 0,9 µs de p99 com 1 milhão de entradas no registro |
+| Escrita na superfície | Uma ida e volta de replicação na região: alguns ms | Sem replicação: ~1 ms por escrita, dominado pela sincronização com o disco |
 | Sentido de volta das ligações e avisos | Milissegundos depois da escrita | |
 | Inferência por identificador e estrutural | Segundos | |
 | Inferência semântica | Minutos, ou sob demanda | |
-| Vazão de escrita | Linear no número de partições | **Não atingida num disco só:** 1.286/s com 1 partição, 4.549/s com 8 (3,5×) |
+| Vazão de escrita | Linear no número de partições | **Não atingida num disco só:** 1.057/s com 1 partição, 5.198/s com 8 (4,9× para 8×) |
 | Escritas numa partição só | Mais de 90% | |
-| Leitura do histórico (`ler_em`) | — | **Lenta:** 0,77 s de mediana com 1 milhão de entradas; os índices dos segmentos são lidos do disco a cada chamada |
-| Recuperação | — | Com fotografia: 148 ms com 1 milhão de entradas; sem fotografia: 5,2 s |
+| Leitura do histórico (`ler_em`) | — | **Lenta:** 0,68 s de mediana com 1 milhão de entradas; os índices dos segmentos são lidos do disco a cada chamada |
+| Recuperação | — | Com fotografia: 118 ms com 1 milhão de entradas; sem fotografia: 5,5 s |
 
 O que os números pedem, em ordem:
 
