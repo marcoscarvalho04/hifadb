@@ -40,13 +40,15 @@ fn dominio() -> Value {
             relacao("gasto_medico", json!({"quantia": "BRL"}), Some("quente_pontual")),
             relacao("apelido", json!("texto"), None),
             relacao("endereco", json!("texto"), Some("ligacao")),
+            relacao("reclamacao", json!("texto"), Some("textual")),
             nome
         ],
         "tipos": [
             tipo("compra", "valor_da_compra", "comum"),
             tipo("consulta", "gasto_medico", "saude"),
             tipo("apelidar", "apelido", "comum"),
-            tipo("mudar", "endereco", "comum")
+            tipo("mudar", "endereco", "comum"),
+            tipo("reclamar", "reclamacao", "comum")
         ],
         "propositos": {"analise": ["comum"], "medico": ["comum", "saude"]}
     })
@@ -201,6 +203,7 @@ fn c3_relacao_sem_perfil_colunar_nao_ganha_arquivo() {
     let mut m = Mundo::novo();
     m.escrever("apelidar", ANA, json!({"t": "texto", "v": "Aninha"}));
     m.escrever("mudar", ANA, json!({"t": "texto", "v": "Rua A"}));
+    m.escrever("reclamar", ANA, json!({"t": "texto", "v": "atrasou"}));
     m.compra(ANA, 1);
     let mut c = m.colunar();
     m.processar(&mut c);
@@ -208,6 +211,7 @@ fn c3_relacao_sem_perfil_colunar_nao_ganha_arquivo() {
     assert!(colunar.join("valor_da_compra").exists());
     assert!(!colunar.join("apelido").exists());
     assert!(!colunar.join("endereco").exists());
+    assert!(!colunar.join("reclamacao").exists());
 }
 
 #[test]
@@ -453,4 +457,73 @@ fn c15_efeito_de_esquecido_entra_anonimo() {
     for segmento in segmentos(&m.diretorio.join("colunar")) {
         assert!(!fs::read_to_string(&segmento).unwrap().contains(TITULAR));
     }
+}
+
+fn sem_titular_nos_segmentos(m: &Mundo) {
+    for segmento in segmentos(&m.diretorio.join("colunar")) {
+        assert!(
+            !fs::read_to_string(&segmento).unwrap().contains(TITULAR),
+            "{}",
+            segmento.display()
+        );
+    }
+}
+
+#[test]
+fn c13_fato_e_esquecimento_no_mesmo_trecho() {
+    let mut m = Mundo::novo();
+    m.compra(TITULAR, 100);
+    m.esquecer(TITULAR);
+    let mut c = m.colunar();
+    m.processar(&mut c);
+    sem_titular_nos_segmentos(&m);
+    assert!(
+        linhas(&c, "valor_da_compra", "analise")[0]
+            .entidade
+            .starts_with("anonimo:")
+    );
+}
+
+#[test]
+fn c10_reconstruir_do_zero_mantem_o_esquecimento() {
+    let mut m = Mundo::novo();
+    m.compra(TITULAR, 100);
+    m.compra(ANA, 5);
+    let mut c = m.colunar();
+    m.processar(&mut c);
+    m.esquecer(TITULAR);
+    m.processar(&mut c);
+    let antes = c
+        .agregar("valor_da_compra", "analise", TUDO.0, TUDO.1)
+        .unwrap();
+    drop(c);
+    fs::remove_dir_all(m.diretorio.join("colunar")).unwrap();
+    fs::remove_file(m.diretorio.join("leitores/colunar.json")).unwrap();
+    let mut c = m.colunar();
+    m.processar(&mut c);
+    sem_titular_nos_segmentos(&m);
+    assert_eq!(
+        c.agregar("valor_da_compra", "analise", TUDO.0, TUDO.1)
+            .unwrap(),
+        antes
+    );
+}
+
+#[test]
+fn c15_reprocessar_do_zero_sem_estado_entra_anonimo() {
+    let mut m = Mundo::novo();
+    m.compra(TITULAR, 100);
+    m.esquecer(TITULAR);
+    m.compra(TITULAR, 7);
+    let mut c = m.colunar();
+    m.processar(&mut c);
+    drop(c);
+    fs::remove_dir_all(m.diretorio.join("colunar")).unwrap();
+    fs::remove_file(m.diretorio.join("leitores/colunar.json")).unwrap();
+    let mut c = m.colunar();
+    while c.processar_pendentes(&m.eco, 1).unwrap() > 0 {}
+    sem_titular_nos_segmentos(&m);
+    let compras = linhas(&c, "valor_da_compra", "analise");
+    assert_eq!(compras.len(), 2);
+    assert!(compras.iter().all(|l| l.entidade.starts_with("anonimo:")));
 }

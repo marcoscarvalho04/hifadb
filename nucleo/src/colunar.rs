@@ -113,18 +113,37 @@ impl Segmento {
         self.valor.push(celula);
     }
 
-    /// Troca o titular, no dicionário, por um nome que não diz quem é. Devolve se havia o que trocar.
-    fn anonimizar(&mut self, titular: &str) -> bool {
-        let Some(i) = self.entidades.iter().position(|e| e == titular) else {
-            return false;
-        };
+    /// Troca o titular por um nome que não diz quem é: no dicionário e em valores que o referenciam.
+    fn anonimizar(&mut self, titular: &str) {
         let n = self
             .entidades
             .iter()
             .filter(|e| e.starts_with("anonimo:"))
             .count();
-        self.entidades[i] = format!("anonimo:{n}");
-        true
+        let anonimo = format!("anonimo:{n}");
+        let mut trocou = false;
+        if let Some(i) = self.entidades.iter().position(|e| e == titular) {
+            self.entidades[i] = anonimo.clone();
+            trocou = true;
+        }
+        for celula in &mut self.valor {
+            if let Celula::Outro(Valor::Referencia { v } | Valor::Texto { v }) = celula
+                && v == titular
+            {
+                *v = anonimo.clone();
+                trocou = true;
+            }
+        }
+        if trocou && !self.entidades.contains(&anonimo) {
+            self.entidades.push(anonimo);
+        }
+    }
+
+    fn cita(&self, titular: &str) -> bool {
+        self.entidades.iter().any(|e| e == titular)
+            || self.valor.iter().any(|c| {
+                matches!(c, Celula::Outro(Valor::Referencia { v } | Valor::Texto { v }) if v == titular)
+            })
     }
 
     fn linhas(&self) -> impl Iterator<Item = (Linha, &str)> + '_ {
@@ -282,14 +301,15 @@ impl Colunar {
             .filter_map(|e| e.papeis.get("titular").cloned())
             .collect();
         if !novos_esquecidos.is_empty() {
-            for (relacao, dia) in self.todos_os_segmentos()? {
+            // Os segmentos no disco e os abertos neste trecho, que ainda não foram gravados.
+            let mut todos: BTreeSet<(String, i64)> =
+                self.todos_os_segmentos()?.into_iter().collect();
+            todos.extend(tocados.keys().cloned());
+            for (relacao, dia) in todos {
                 let chave = (relacao, dia);
                 if !tocados.contains_key(&chave) {
                     let segmento = Segmento::ler(&self.caminho(&chave.0, chave.1))?;
-                    if !novos_esquecidos
-                        .iter()
-                        .any(|t| segmento.entidades.contains(t))
-                    {
+                    if !novos_esquecidos.iter().any(|t| segmento.cita(t)) {
                         continue;
                     }
                     tocados.insert(chave.clone(), segmento);
