@@ -41,6 +41,7 @@ fn dominio() -> Value {
             relacao("apelido", json!("texto"), None),
             relacao("endereco", json!("texto"), Some("ligacao")),
             relacao("reclamacao", json!("texto"), Some("textual")),
+            relacao("indicado_por", json!("texto"), Some("historico_analitico")),
             nome
         ],
         "tipos": [
@@ -48,7 +49,8 @@ fn dominio() -> Value {
             tipo("consulta", "gasto_medico", "saude"),
             tipo("apelidar", "apelido", "comum"),
             tipo("mudar", "endereco", "comum"),
-            tipo("reclamar", "reclamacao", "comum")
+            tipo("reclamar", "reclamacao", "comum"),
+            tipo("indicar", "indicado_por", "comum")
         ],
         "propositos": {"analise": ["comum"], "medico": ["comum", "saude"]}
     })
@@ -526,4 +528,17 @@ fn c15_reprocessar_do_zero_sem_estado_entra_anonimo() {
     let compras = linhas(&c, "valor_da_compra", "analise");
     assert_eq!(compras.len(), 2);
     assert!(compras.iter().all(|l| l.entidade.starts_with("anonimo:")));
+}
+
+#[test]
+fn c13_valor_que_cita_esquecido_depois_do_esquecimento() {
+    let mut m = Mundo::novo();
+    m.escrever("indicar", ANA, json!({"t": "texto", "v": TITULAR}));
+    m.esquecer(TITULAR);
+    let mut c = m.colunar();
+    m.processar(&mut c);
+    m.escrever("indicar", BIA, json!({"t": "texto", "v": TITULAR}));
+    m.processar(&mut c);
+    sem_titular_nos_segmentos(&m);
+    assert_eq!(linhas(&c, "indicado_por", "analise").len(), 2);
 }

@@ -294,6 +294,12 @@ impl Colunar {
                 if self.estado.esquecidos.contains(entidade) {
                     segmento.anonimizar(entidade);
                 }
+                // Um valor que cita um titular já esquecido também entra anônimo.
+                if let Valor::Referencia { v } | Valor::Texto { v } = valor
+                    && self.estado.esquecidos.contains(v)
+                {
+                    segmento.anonimizar(v);
+                }
             }
         }
         let novos_esquecidos: Vec<String> = esquecimentos
