@@ -45,6 +45,7 @@ para o acontecimento aceito, usado por passos seguintes), `cobre` (critérios de
 | Operação | Argumento | Obtido |
 |---|---|---|
 | `escrever` | acontecimento | decisão |
+| `escrever_lote` | lista de acontecimentos | lista de decisões, na ordem de entrada; igual a escrevê-los um a um |
 | `simular` | acontecimento | decisão, sem gravar nada |
 | `ler` | `{"entidade", "relacao"}` | valor, ou `null` |
 | `ler_em` | `{"entidade", "relacao", "instante"}` ou `{..., "antes_de": <guardado>}` | valor vigente no instante (ou no instante do guardado menos 1) |
@@ -62,7 +63,7 @@ para o acontecimento aceito, usado por passos seguintes), `cobre` (critérios de
 Em `espera`, `"mesmo_id_de": "<guardado>"` exige que o id seja o do acontecimento guardado com esse nome.
 
 **Comparação:** objetos esperados são comparados como **subconjunto** do obtido (o obtido pode ter campos a mais); o
-resto, por igualdade. Listas são comparadas por igualdade.
+resto, por igualdade. Listas são comparadas elemento a elemento, com o mesmo tamanho, pela mesma regra.
 
 ## Relógio do cenário
 

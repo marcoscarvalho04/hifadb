@@ -15,6 +15,7 @@ use nucleo::{Acontecimento, Dominio, Entrada, Particao, Valor};
 /// (spec 08, C4).
 const LIMITE_DE_SEGMENTO: usize = 5_000;
 const TAMANHOS: [u64; 3] = [10_000, 100_000, 1_000_000];
+const LOTES: [usize; 3] = [1, 10, 100];
 const PARTICOES: [usize; 4] = [1, 2, 4, 8];
 const DURACAO_DA_VAZAO: Duration = Duration::from_secs(3);
 const AMOSTRAS_DE_LER: usize = 100_000;
@@ -119,6 +120,31 @@ fn vazao(n: usize) -> (f64, f64) {
     let _ = fs::remove_dir_all(&raiz);
     let total = escritas.iter().sum::<u64>() as f64 / DURACAO_DA_VAZAO.as_secs_f64();
     (total, total / n as f64)
+}
+
+/// Escritas aceitas por segundo numa partição, em lotes de `tamanho`: uma sincronização por lote (spec 09).
+fn vazao_em_lote(tamanho: usize) -> f64 {
+    let raiz = diretorio_temporario(&format!("lote-{tamanho}"));
+    let dominio = dominio();
+    let mut particao = abrir(&dominio, &raiz.join("banco/p0"));
+    let mut instante = 0;
+    let mut relogio = move || {
+        instante += 1;
+        instante
+    };
+    let (inicio, mut feitas) = (Instant::now(), 0u64);
+    while inicio.elapsed() < DURACAO_DA_VAZAO {
+        let lote: Vec<Acontecimento> = (0..tamanho as u64)
+            .map(|k| emissao(&format!("cartao:{}", (feitas + k) % 1000), 1000))
+            .collect();
+        let decisoes = particao
+            .escrever_lote(&dominio, &lote, &mut relogio)
+            .unwrap();
+        assert!(decisoes.iter().all(|d| d.aceita()));
+        feitas += tamanho as u64;
+    }
+    let _ = fs::remove_dir_all(&raiz);
+    feitas as f64 / DURACAO_DA_VAZAO.as_secs_f64()
 }
 
 // ---------- registros grandes ----------
@@ -314,6 +340,29 @@ fn main() {
         let (total, por) = vazao(n);
         eprintln!("  {n} partições: {total:.0}/s");
         r += &format!("| {n} | {total:.0} | {por:.0} |\n");
+    }
+
+    r += &format!(
+        "
+## Vazão com escrita em lote
+
+Uma partição, escrevendo durante {} s em lotes; cada lote é decidido em          ordem e sincronizado com o disco uma vez antes de responder (spec 09).
+
+         | Acontecimentos por lote | Escritas/s | Em relação ao lote de 1 |
+|---|---|---|
+",
+        DURACAO_DA_VAZAO.as_secs()
+    );
+    let mut base = None;
+    for tamanho in LOTES {
+        let v = vazao_em_lote(tamanho);
+        let base = *base.get_or_insert(v);
+        eprintln!("  lote de {tamanho}: {v:.0}/s");
+        r += &format!(
+            "| {tamanho} | {v:.0} | {:.1}× |
+",
+            v / base
+        );
     }
 
     let mut tamanhos = Vec::new();

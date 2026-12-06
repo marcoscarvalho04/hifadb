@@ -1,6 +1,6 @@
 //! Fontes, domínio e roteamento por entidade (ARQUITETURA.md, seção 3.1; conformidade/LEIAME.md).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -104,12 +104,47 @@ impl Ecossistema {
     }
 
     pub fn escrever(&mut self, acontecimento: &Acontecimento) -> io::Result<Decisao> {
-        let chave = self.chave_do_acontecimento(acontecimento);
-        let particao = self
-            .particoes
-            .get_mut(&chave)
-            .expect("toda partição é aberta junto com o ecossistema");
-        particao.escrever(&self.dominio, acontecimento, &mut self.relogio)
+        let mut decisoes = self.escrever_lote(std::slice::from_ref(acontecimento))?;
+        Ok(decisoes.pop().expect("uma decisão por acontecimento"))
+    }
+
+    /// Decide na ordem de entrada, lendo o relógio uma vez por aceito, e sincroniza uma vez cada partição tocada. Só
+    /// devolve depois disso. Em erro, as partições tocadas voltam ao que está no disco; quem chamou repete com as
+    /// mesmas chaves de idempotência (spec 09).
+    pub fn escrever_lote(&mut self, acontecimentos: &[Acontecimento]) -> io::Result<Vec<Decisao>> {
+        let mut tocadas = BTreeSet::new();
+        let mut decisoes = Vec::with_capacity(acontecimentos.len());
+        let mut erro = None;
+        for acontecimento in acontecimentos {
+            let chave = self.chave_do_acontecimento(acontecimento);
+            let particao = self
+                .particoes
+                .get_mut(&chave)
+                .expect("toda partição é aberta junto com o ecossistema");
+            tocadas.insert(chave);
+            match particao.gravar(&self.dominio, acontecimento, &mut self.relogio) {
+                Ok(decisao) => decisoes.push(decisao),
+                Err(e) => {
+                    erro = Some(e);
+                    break;
+                }
+            }
+        }
+        // Depois de um erro, cada partição tocada volta ao disco em vez de sincronizar o que tem.
+        for chave in tocadas {
+            let particao = self.particoes.get_mut(&chave).expect("tocada");
+            let ate_aqui = match erro {
+                Some(_) => Err(io::Error::other("lote interrompido")),
+                None => Ok(()),
+            };
+            if let Err(e) = particao.concluir(&self.dominio, ate_aqui) {
+                erro.get_or_insert(e);
+            }
+        }
+        match erro {
+            Some(e) => Err(e),
+            None => Ok(decisoes),
+        }
     }
 
     pub fn simular(&self, acontecimento: &Acontecimento) -> Decisao {

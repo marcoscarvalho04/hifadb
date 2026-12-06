@@ -40,6 +40,8 @@ pub struct Particao {
     pub fonte: String,
     pub indice: u32,
     total: u32,
+    base: PathBuf,
+    limite_de_segmento: usize,
     caminho_da_fotografia: PathBuf,
     segmentos: Segmentos,
     estado: HashMap<(String, String), Vigente>,
@@ -69,6 +71,8 @@ impl Particao {
             fonte: fonte.into(),
             indice,
             total,
+            base,
+            limite_de_segmento,
             caminho_da_fotografia,
             segmentos,
             estado: HashMap::new(),
@@ -271,8 +275,69 @@ impl Particao {
         self.decidir(dominio, acontecimento)
     }
 
-    /// Só devolve "aceita" depois de a entrada estar sincronizada com o disco.
+    /// Um lote de um acontecimento: só devolve "aceita" depois de a entrada estar sincronizada com o disco.
     pub fn escrever(
+        &mut self,
+        dominio: &Dominio,
+        acontecimento: &Acontecimento,
+        relogio: &mut dyn FnMut() -> i64,
+    ) -> io::Result<Decisao> {
+        let mut decisoes =
+            self.escrever_lote(dominio, std::slice::from_ref(acontecimento), relogio)?;
+        Ok(decisoes.pop().expect("uma decisão por acontecimento"))
+    }
+
+    /// Decide em ordem, cada um vendo os efeitos dos anteriores; uma sincronização no fim (spec 09).
+    pub fn escrever_lote(
+        &mut self,
+        dominio: &Dominio,
+        acontecimentos: &[Acontecimento],
+        relogio: &mut dyn FnMut() -> i64,
+    ) -> io::Result<Vec<Decisao>> {
+        let gravadas = acontecimentos
+            .iter()
+            .map(|a| self.gravar(dominio, a, relogio))
+            .collect::<io::Result<Vec<Decisao>>>();
+        let decisoes = self.concluir(dominio, gravadas)?;
+        Ok(decisoes)
+    }
+
+    /// Fecha um lote: sincroniza o que foi gravado. Se o lote ou a sincronização falhou, a partição volta ao que está
+    /// no disco, para a memória nunca mostrar o que não é verdade.
+    pub(crate) fn concluir<T>(
+        &mut self,
+        dominio: &Dominio,
+        resultado: io::Result<T>,
+    ) -> io::Result<T> {
+        match resultado.and_then(|r| self.segmentos.sincronizar().map(|()| r)) {
+            Ok(r) => Ok(r),
+            Err(erro) => {
+                self.reconstituir(dominio)?;
+                Err(erro)
+            }
+        }
+    }
+
+    fn reconstituir(&mut self, dominio: &Dominio) -> io::Result<()> {
+        self.segmentos.descartar_nao_sincronizado()?;
+        *self = Particao::abrir(
+            dominio,
+            &self.fonte,
+            self.indice,
+            self.total,
+            self.base.clone(),
+            self.limite_de_segmento,
+        )?;
+        Ok(())
+    }
+
+    /// Quantas vezes o registro desta partição foi sincronizado com o disco desde que ela foi aberta.
+    pub fn sincronizacoes(&self) -> u64 {
+        self.segmentos.sincronizacoes
+    }
+
+    /// Decide e acrescenta ao registro, sem sincronizar. Só `concluir` torna o lote verdade.
+    pub(crate) fn gravar(
         &mut self,
         dominio: &Dominio,
         acontecimento: &Acontecimento,

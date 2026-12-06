@@ -26,6 +26,7 @@ pub struct Mundo {
     pub agora: Rc<Cell<i64>>,
     pub dominio: Value,
     pub opcoes: Opcoes,
+    pub particoes_do_banco: u32,
     pub eco: Ecossistema,
 }
 
@@ -35,6 +36,14 @@ impl Mundo {
     }
 
     pub fn com_dominio(dominio: Value, limite_de_segmento: usize) -> Mundo {
+        Mundo::montar(dominio, limite_de_segmento, 1)
+    }
+
+    pub fn com_particoes(particoes_do_banco: u32) -> Mundo {
+        Mundo::montar(dominio_da_compra(), 100_000, particoes_do_banco)
+    }
+
+    fn montar(dominio: Value, limite_de_segmento: usize, particoes_do_banco: u32) -> Mundo {
         static CONTADOR: AtomicU32 = AtomicU32::new(0);
         let n = CONTADOR.fetch_add(1, Ordering::SeqCst);
         let diretorio =
@@ -42,19 +51,26 @@ impl Mundo {
         let _ = fs::remove_dir_all(&diretorio);
         let agora = Rc::new(Cell::new(0));
         let opcoes = Opcoes { limite_de_segmento };
-        let eco = abrir(&diretorio, &dominio, &agora, opcoes);
+        let eco = abrir(&diretorio, &dominio, &agora, opcoes, particoes_do_banco);
         Mundo {
             diretorio,
             agora,
             dominio,
             opcoes,
+            particoes_do_banco,
             eco,
         }
     }
 
     /// Descarta tudo em memória e reabre a partir do disco, com o mesmo relógio.
     pub fn reiniciar(&mut self) {
-        self.eco = abrir(&self.diretorio, &self.dominio, &self.agora, self.opcoes);
+        self.eco = abrir(
+            &self.diretorio,
+            &self.dominio,
+            &self.agora,
+            self.opcoes,
+            self.particoes_do_banco,
+        );
     }
 
     pub fn reiniciar_com(&mut self, dominio: Value) {
@@ -75,6 +91,14 @@ impl Mundo {
         self.eco.escrever(&acontecimento).unwrap()
     }
 
+    pub fn lote(&mut self, acontecimentos: Vec<Value>) -> Vec<Decisao> {
+        let acontecimentos: Vec<Acontecimento> = acontecimentos
+            .into_iter()
+            .map(|a| serde_json::from_value(a).unwrap())
+            .collect();
+        self.eco.escrever_lote(&acontecimentos).unwrap()
+    }
+
     pub fn ler(&self, relacao: &str) -> Option<Valor> {
         self.eco.ler(CARTAO, relacao)
     }
@@ -91,9 +115,18 @@ impl Drop for Mundo {
     }
 }
 
-fn abrir(diretorio: &Path, dominio: &Value, agora: &Rc<Cell<i64>>, opcoes: Opcoes) -> Ecossistema {
+fn abrir(
+    diretorio: &Path,
+    dominio: &Value,
+    agora: &Rc<Cell<i64>>,
+    opcoes: Opcoes,
+    particoes_do_banco: u32,
+) -> Ecossistema {
     let dominio = Dominio::de_json(&dominio.to_string()).unwrap();
-    let particoes = BTreeMap::from([("banco".to_string(), 1), ("marketplace".to_string(), 1)]);
+    let particoes = BTreeMap::from([
+        ("banco".to_string(), particoes_do_banco),
+        ("marketplace".to_string(), 1),
+    ]);
     let agora = Rc::clone(agora);
     let relogio = Box::new(move || {
         agora.set(agora.get() + 1);

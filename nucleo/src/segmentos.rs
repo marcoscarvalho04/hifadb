@@ -70,11 +70,15 @@ pub struct Segmentos {
     aberto: Vec<Entrada>,
     deslocamentos_abertos: Vec<u64>,
     bytes_abertos: u64,
+    /// Bytes do segmento aberto que já estão sincronizados com o disco; o resto foi escrito e ainda não é verdade.
+    bytes_sincronizados: u64,
     primeira_aberta: u64,
     arquivo: Option<File>,
     ultima: Option<Entrada>,
     /// Quantos arquivos de segmento fechado foram lidos (para observação: spec 04, C13).
     pub segmentos_lidos: Cell<u64>,
+    /// Quantas vezes o registro foi sincronizado com o disco (spec 09, C5–C7).
+    pub sincronizacoes: u64,
 }
 
 fn nome(primeira: u64) -> String {
@@ -169,9 +173,11 @@ impl Segmentos {
             aberto,
             deslocamentos_abertos,
             bytes_abertos,
+            bytes_sincronizados: bytes_abertos,
             primeira_aberta,
             arquivo: Some(arquivo),
             segmentos_lidos: Cell::new(0),
+            sincronizacoes: 0,
         };
         if segmentos.ultima.is_none() && !segmentos.fechados.is_empty() {
             let ultima = segmentos.fechados.last().unwrap().ultima();
@@ -233,7 +239,8 @@ impl Segmentos {
         self.aberto.len()
     }
 
-    /// Acrescenta e sincroniza; fecha o segmento ao atingir o limite.
+    /// Acrescenta sem sincronizar. Ao atingir o limite, sincroniza e fecha o segmento: um segmento fechado é sempre
+    /// inteiro verdade.
     pub fn acrescentar(&mut self, entrada: &Entrada) -> io::Result<()> {
         let mut linha = serde_json::to_string(entrada).map_err(io::Error::other)?;
         linha.push('\n');
@@ -242,15 +249,39 @@ impl Segmentos {
             .as_mut()
             .expect("o segmento aberto está sempre aberto fora de `fechar`");
         arquivo.write_all(linha.as_bytes())?;
-        arquivo.sync_data()?;
         self.deslocamentos_abertos.push(self.bytes_abertos);
         self.bytes_abertos += linha.len() as u64;
         self.aberto.push(entrada.clone());
         self.ultima = Some(entrada.clone());
         if self.aberto.len() >= self.limite {
+            self.sincronizar()?;
             self.fechar()?;
         }
         Ok(())
+    }
+
+    /// Uma sincronização para tudo o que foi acrescentado desde a última; nada pendente, nada a fazer.
+    pub fn sincronizar(&mut self) -> io::Result<()> {
+        if self.bytes_abertos > self.bytes_sincronizados {
+            self.arquivo
+                .as_ref()
+                .expect("o segmento aberto está sempre aberto fora de `fechar`")
+                .sync_data()?;
+            self.sincronizacoes += 1;
+            self.bytes_sincronizados = self.bytes_abertos;
+        }
+        Ok(())
+    }
+
+    /// Corta do segmento aberto o que foi escrito e não sincronizado. Depois disso o arquivo só tem o que é verdade, e
+    /// a partição pode ser reaberta a partir dele.
+    pub fn descartar_nao_sincronizado(&mut self) -> io::Result<()> {
+        self.arquivo = None;
+        let arquivo = OpenOptions::new()
+            .write(true)
+            .open(self.base.with_extension("jsonl"))?;
+        arquivo.set_len(self.bytes_sincronizados)?;
+        arquivo.sync_all()
     }
 
     /// Grava o índice, move o segmento para o diretório dos fechados e abre um novo.
@@ -280,6 +311,7 @@ impl Segmentos {
         self.aberto.clear();
         self.deslocamentos_abertos.clear();
         self.bytes_abertos = 0;
+        self.bytes_sincronizados = 0;
         Ok(())
     }
 

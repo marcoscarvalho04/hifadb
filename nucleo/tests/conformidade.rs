@@ -50,12 +50,15 @@ fn particoes(dado: &Value) -> BTreeMap<String, u32> {
     serde_json::from_value(dado.clone()).unwrap()
 }
 
-/// Objetos esperados são subconjunto do obtido; o resto, igualdade.
+/// Objetos esperados são subconjunto do obtido; listas, elemento a elemento e com o mesmo tamanho; o resto, igualdade.
 fn contem(esperado: &Value, obtido: &Value) -> bool {
     match (esperado, obtido) {
         (Value::Object(e), Value::Object(o)) => e
             .iter()
             .all(|(k, v)| o.get(k).is_some_and(|ov| contem(v, ov))),
+        (Value::Array(e), Value::Array(o)) => {
+            e.len() == o.len() && e.iter().zip(o).all(|(e, o)| contem(e, o))
+        }
         _ => esperado == obtido,
     }
 }
@@ -177,6 +180,12 @@ impl Executor {
                     self.guardados.insert(nome.into(), guardado);
                 }
                 self.decisao(&decisao, passo)
+            }
+            "escrever_lote" => {
+                let acontecimentos: Vec<Acontecimento> =
+                    serde_json::from_value(dado.clone()).unwrap();
+                let decisoes = self.eco.escrever_lote(&acontecimentos).unwrap();
+                Value::Array(decisoes.iter().map(|d| self.decisao(d, passo)).collect())
             }
             "simular" => {
                 let acontecimento: Acontecimento = serde_json::from_value(dado.clone()).unwrap();

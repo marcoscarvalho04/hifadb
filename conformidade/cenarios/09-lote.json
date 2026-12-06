@@ -1,0 +1,231 @@
+{
+  "descricao": "Spec 09: escrita em lote — ordem, efeitos dos anteriores, idempotência dentro do lote, várias partições, recuperação.",
+  "dominio": "nucleo.json",
+  "particoes": {
+    "banco": 2,
+    "marketplace": 1
+  },
+  "passos": [
+    {
+      "escrever_lote": [
+        {
+          "tipo": "emissao",
+          "papeis": {
+            "cartao": "cartao:4411"
+          },
+          "dados": {
+            "limite": {
+              "t": "quantia",
+              "q": 10000,
+              "u": "BRL"
+            }
+          },
+          "autor": "sistema:emissor",
+          "proposito": "emitir_cartao"
+        },
+        {
+          "tipo": "emissao",
+          "papeis": {
+            "cartao": "cartao:1234"
+          },
+          "dados": {
+            "limite": {
+              "t": "quantia",
+              "q": 5000,
+              "u": "BRL"
+            }
+          },
+          "autor": "sistema:emissor",
+          "proposito": "emitir_cartao"
+        },
+        {
+          "tipo": "reserva",
+          "papeis": {
+            "cartao": "cartao:4411",
+            "a_favor_de": "fonte:marketplace"
+          },
+          "dados": {
+            "valor": {
+              "t": "quantia",
+              "q": 6000,
+              "u": "BRL"
+            }
+          },
+          "autor": "sistema:autorizador",
+          "proposito": "autorizar_pagamento",
+          "chave": "L1"
+        },
+        {
+          "tipo": "reserva",
+          "papeis": {
+            "cartao": "cartao:4411",
+            "a_favor_de": "fonte:marketplace"
+          },
+          "dados": {
+            "valor": {
+              "t": "quantia",
+              "q": 6000,
+              "u": "BRL"
+            }
+          },
+          "autor": "sistema:autorizador",
+          "proposito": "autorizar_pagamento",
+          "chave": "L2"
+        },
+        {
+          "tipo": "reserva",
+          "papeis": {
+            "cartao": "cartao:1234",
+            "a_favor_de": "fonte:marketplace"
+          },
+          "dados": {
+            "valor": {
+              "t": "quantia",
+              "q": 1000,
+              "u": "BRL"
+            }
+          },
+          "autor": "sistema:autorizador",
+          "proposito": "autorizar_pagamento",
+          "chave": "L3"
+        },
+        {
+          "tipo": "reserva",
+          "papeis": {
+            "cartao": "cartao:1234",
+            "a_favor_de": "fonte:marketplace"
+          },
+          "dados": {
+            "valor": {
+              "t": "quantia",
+              "q": 1000,
+              "u": "BRL"
+            }
+          },
+          "autor": "sistema:autorizador",
+          "proposito": "autorizar_pagamento",
+          "chave": "L3"
+        }
+      ],
+      "espera": [
+        {
+          "aceita": true,
+          "id": "banco/p1/1"
+        },
+        {
+          "aceita": true,
+          "id": "banco/p0/1"
+        },
+        {
+          "aceita": true,
+          "id": "banco/p1/2"
+        },
+        {
+          "aceita": false,
+          "regra": "nunca_negativo"
+        },
+        {
+          "aceita": true,
+          "id": "banco/p0/2"
+        },
+        {
+          "aceita": true,
+          "id": "banco/p0/2"
+        }
+      ],
+      "cobre": [
+        "09.C12",
+        "09.C13"
+      ],
+      "nota": "O segundo débito vê o primeiro e é recusado; a chave repetida devolve a mesma decisão; cada cartão na sua partição."
+    },
+    {
+      "ler": {
+        "entidade": "cartao:4411",
+        "relacao": "limite_disponivel"
+      },
+      "espera": {
+        "t": "quantia",
+        "q": 4000,
+        "u": "BRL"
+      }
+    },
+    {
+      "ler": {
+        "entidade": "cartao:1234",
+        "relacao": "limite_disponivel"
+      },
+      "espera": {
+        "t": "quantia",
+        "q": 4000,
+        "u": "BRL"
+      }
+    },
+    {
+      "registro": {
+        "fonte": "banco",
+        "indice": 0
+      },
+      "espera": {
+        "total": 2
+      }
+    },
+    {
+      "reiniciar": {}
+    },
+    {
+      "ler": {
+        "entidade": "cartao:4411",
+        "relacao": "limite_disponivel"
+      },
+      "espera": {
+        "t": "quantia",
+        "q": 4000,
+        "u": "BRL"
+      }
+    },
+    {
+      "ler": {
+        "entidade": "cartao:1234",
+        "relacao": "limite_disponivel"
+      },
+      "espera": {
+        "t": "quantia",
+        "q": 4000,
+        "u": "BRL"
+      }
+    },
+    {
+      "escrever_lote": [],
+      "espera": []
+    },
+    {
+      "escrever_lote": [
+        {
+          "tipo": "reserva",
+          "papeis": {
+            "cartao": "cartao:1234",
+            "a_favor_de": "fonte:marketplace"
+          },
+          "dados": {
+            "valor": {
+              "t": "quantia",
+              "q": 1000,
+              "u": "BRL"
+            }
+          },
+          "autor": "sistema:autorizador",
+          "proposito": "autorizar_pagamento",
+          "chave": "L3"
+        }
+      ],
+      "espera": [
+        {
+          "aceita": true,
+          "id": "banco/p0/2"
+        }
+      ],
+      "nota": "Depois de reiniciar, a chave aceita no lote continua lembrada."
+    }
+  ]
+}

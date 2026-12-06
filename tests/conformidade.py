@@ -28,9 +28,16 @@ class Divergencia(AssertionError):
 
 
 def contem(esperado, obtido) -> bool:
-    """Objetos são comparados como subconjunto; o resto, por igualdade."""
+    """Objetos são comparados como subconjunto; listas, elemento a elemento e com o mesmo tamanho; o resto, por
+    igualdade."""
     if isinstance(esperado, dict):
         return isinstance(obtido, dict) and all(k in obtido and contem(v, obtido[k]) for k, v in esperado.items())
+    if isinstance(esperado, list):
+        return (
+            isinstance(obtido, list)
+            and len(esperado) == len(obtido)
+            and all(contem(e, o) for e, o in zip(esperado, obtido, strict=True))
+        )
     return esperado == obtido
 
 
@@ -90,6 +97,10 @@ class Executor:
         if decisao.aceita and "guardar" in passo:
             self.guardados[passo["guardar"]] = self._guardado(acontecimento, decisao.acontecimento_id)
         return self._com_mesmo_id(obtido, passo)
+
+    def _escrever_lote(self, dado: list, _passo: dict) -> list:
+        """A referência do comportamento: o lote é igual às mesmas escritas feitas uma a uma (spec 09)."""
+        return [self._decisao(self.eco.escrever(_acontecimento(a))) for a in dado]
 
     def _simular(self, dado: dict, passo: dict) -> dict:
         return self._com_mesmo_id(self._decisao(self.eco.simular(_acontecimento(dado))), passo)
