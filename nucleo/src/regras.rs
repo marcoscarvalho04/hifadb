@@ -34,6 +34,11 @@ fn motivo_de_tipo(regra: &str) -> &'static str {
     }
 }
 
+/// `cofre:<titular>/<n>`, como texto ou referência.
+fn referencia_do_cofre(valor: &Valor) -> bool {
+    matches!(valor, Valor::Texto { v } | Valor::Referencia { v } if v.starts_with("cofre:"))
+}
+
 pub fn decidir(
     dominio: &Dominio,
     tipo: &TipoDeAcontecimento,
@@ -73,6 +78,20 @@ pub fn decidir(
         );
     }
 
+    if let Some(permitidos) = &tipo.dados_permitidos
+        && let Some(campo) = acontecimento
+            .dados
+            .keys()
+            .find(|c| !permitidos.contains(*c))
+    {
+        return recusa(
+            "dado_nao_permitido",
+            tipo.versao,
+            "o tipo não aceita este dado",
+            detalhes!("campo": campo),
+        );
+    }
+
     // Em ordem de primeiro toque, como a implementação de referência: as invariantes são verificadas nessa ordem.
     let mut provisorio: Vec<((String, String), Valor)> = Vec::new();
     for efeito in &tipo.efeitos {
@@ -106,6 +125,14 @@ pub fn decidir(
             let mut completo = detalhes!("relacao": relacao.nome);
             completo.extend(extra);
             return recusa(regra, tipo.versao, motivo_de_tipo(regra), completo);
+        }
+        if relacao.pessoal && !referencia_do_cofre(valor) {
+            return recusa(
+                "conteudo_pessoal_fora_do_cofre",
+                tipo.versao,
+                "conteúdo pessoal fica no cofre; no grafo vai só a referência",
+                detalhes!("relacao": relacao.nome),
+            );
         }
 
         let chave = (entidade.clone(), relacao.nome.clone());

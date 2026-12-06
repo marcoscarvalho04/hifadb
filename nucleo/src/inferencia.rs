@@ -24,6 +24,13 @@ pub const VIGENTE: &str = "vigente";
 pub const A_REAVALIAR: &str = "a_reavaliar";
 pub const PROMOVIDO: &str = "promovido";
 pub const DESFEITO: &str = "desfeito";
+/// O titular foi esquecido: o entendimento perde a evidência e não volta (MODELO 11.4).
+pub const DESCARTADO: &str = "descartado";
+
+/// Um entendimento que ainda se sustenta.
+fn vivo(situacao: &str) -> bool {
+    situacao != A_REAVALIAR && situacao != DESFEITO && situacao != DESCARTADO
+}
 
 /// O valor de uma relação de chave numa entidade, e de onde ele veio.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -229,7 +236,7 @@ impl Inferidor {
             // Todos os fatos do trecho entram antes de inferir: a ordem de chegada dentro do trecho não muda o degrau.
             let mut mudadas = BTreeSet::new();
             for entrada in &entradas {
-                self.tratar(entrada, &mut mudadas);
+                self.tratar(entrada, &mut mudadas, &mut escritas);
             }
             for entidade in mudadas {
                 self.reavaliar(&entidade, &mut escritas);
@@ -257,7 +264,19 @@ impl Inferidor {
         }
     }
 
-    fn tratar(&mut self, entrada: &Entrada, mudadas: &mut BTreeSet<String>) {
+    fn tratar(
+        &mut self,
+        entrada: &Entrada,
+        mudadas: &mut BTreeSet<String>,
+        escritas: &mut Vec<Acontecimento>,
+    ) {
+        if entrada.tipo == "titular_esquecido"
+            && let Some(titular) = entrada.papeis.get("titular")
+        {
+            self.descartar(titular, escritas);
+            mudadas.remove(titular);
+            return;
+        }
         if entrada.fonte == FONTE_DA_INFERENCIA {
             self.acompanhar_promocao(entrada);
             return;
@@ -303,17 +322,34 @@ impl Inferidor {
         }
     }
 
+    /// O titular esquecido sai do índice, e todo entendimento sobre ele é descartado: o grupo se separa (MODELO 11.4).
+    fn descartar(&mut self, titular: &str, escritas: &mut Vec<Acontecimento>) {
+        self.desindexar(titular);
+        self.estado.fatos.remove(titular);
+        for (par, e) in self.estado.entendimentos.iter_mut() {
+            if (e.a != titular && e.b != titular) || e.situacao == DESCARTADO {
+                continue;
+            }
+            e.situacao = DESCARTADO.into();
+            e.promovido = false;
+            escritas.push(Acontecimento {
+                tipo: "reavaliacao".into(),
+                papeis: BTreeMap::from([("entendimento".into(), par.clone())]),
+                dados: BTreeMap::from([("situacao".into(), texto(DESCARTADO))]),
+                autor: AUTOR_DA_INFERENCIA.into(),
+                proposito: "reavaliar".into(),
+                chave: Some(format!("{par}/descarte/{}", e.geracao)),
+            });
+        }
+    }
+
     /// Quando o valor que sustentou um entendimento muda e o par não casa mais, ele é marcado para reavaliação (P22).
     fn reavaliar(&mut self, entidade: &str, escritas: &mut Vec<Acontecimento>) {
         let afetados: Vec<String> = self
             .estado
             .entendimentos
             .iter()
-            .filter(|(_, e)| {
-                (e.a == entidade || e.b == entidade)
-                    && e.situacao != A_REAVALIAR
-                    && e.situacao != DESFEITO
-            })
+            .filter(|(_, e)| (e.a == entidade || e.b == entidade) && vivo(&e.situacao))
             .map(|(par, _)| par.clone())
             .collect();
         for par in afetados {
@@ -369,8 +405,7 @@ impl Inferidor {
                 // Um par já entendido só ganha nova geração se perdeu a sustentação ou se um degrau mais barato o
                 // confirma agora; a promoção, se houve, continua valendo.
                 let anterior = self.estado.entendimentos.get(&par);
-                let vivo =
-                    anterior.is_some_and(|e| e.situacao != A_REAVALIAR && e.situacao != DESFEITO);
+                let vivo = anterior.is_some_and(|e| vivo(&e.situacao));
                 if anterior.is_some_and(|e| vivo && e.degrau <= chave.degrau) {
                     continue;
                 }

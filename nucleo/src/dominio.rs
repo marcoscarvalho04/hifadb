@@ -79,6 +79,8 @@ pub struct Relacao {
     pub invariantes: Vec<Invariante>,
     /// Em quantas cotas o estado de uma entidade pode ser dividido (ARQUITETURA 3.6; spec 16).
     pub cotas: Option<u32>,
+    /// O valor é conteúdo pessoal: no grafo fica só a referência ao cofre (MODELO 11.1).
+    pub pessoal: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -110,6 +112,8 @@ pub struct TipoDeAcontecimento {
     pub sensibilidade: String,
     /// O que este acontecimento pede a donos de outras partições (spec 14).
     pub pedidos: Vec<Pedido>,
+    /// Se declarado, só estes campos podem vir nos dados (o esquecimento não carrega conteúdo, MODELO 11.3).
+    pub dados_permitidos: Option<BTreeSet<String>>,
 }
 
 /// Um efeito em outra partição é um pedido ao dono (MODELO 12.2).
@@ -162,6 +166,8 @@ pub struct Compensacao {
 pub const FONTE_DO_CARTORIO: &str = "cartorio";
 pub const AUTOR_DAS_COTAS: &str = "sistema:cotas";
 pub const FONTE_DA_INFERENCIA: &str = "inferencia";
+pub const FONTE_DO_COFRE: &str = "cofre";
+pub const AUTOR_DO_COFRE: &str = "sistema:cofre";
 pub const AUTOR_DA_INFERENCIA: &str = "agente:inferencia";
 
 /// O que a inferência barata compara (MODELO 8; MANIFESTO P21, P22).
@@ -226,6 +232,7 @@ fn tipo_interno(
         ao_vencer: None,
         sensibilidade: "comum".into(),
         pedidos: Vec::new(),
+        dados_permitidos: None,
     }
 }
 pub const AUTOR_DO_CARTORIO: &str = "sistema:cartorio";
@@ -277,6 +284,8 @@ struct RelacaoDeclarada {
     #[serde(default)]
     invariantes: Vec<InvarianteDeclarada>,
     cotas: Option<u32>,
+    #[serde(default)]
+    pessoal: bool,
 }
 
 #[derive(Deserialize)]
@@ -314,6 +323,7 @@ struct TipoDeclarado {
     sensibilidade: String,
     #[serde(default)]
     pedidos: Vec<Pedido>,
+    dados_permitidos: Option<BTreeSet<String>>,
 }
 
 fn versao_inicial() -> u32 {
@@ -350,6 +360,7 @@ impl Dominio {
         }
         dominio.acrescentar_repasses()?;
         dominio.acrescentar_inferencia()?;
+        dominio.acrescentar_cofre();
         dominio.validar_pedidos()?;
         dominio.validar_acordos()?;
         if !dominio.acordos.is_empty() {
@@ -457,6 +468,25 @@ impl Dominio {
         Ok(())
     }
 
+    /// Havendo conteúdo pessoal, o esquecimento de um titular é um acontecimento sem conteúdo (MODELO 11.3).
+    fn acrescentar_cofre(&mut self) {
+        if !self.relacoes.values().any(|r| r.pessoal) {
+            return;
+        }
+        let mut tipo = tipo_interno(
+            "titular_esquecido",
+            FONTE_DO_COFRE,
+            &["titular"],
+            &[AUTOR_DO_COFRE.to_string()],
+            "esquecer",
+        );
+        tipo.dados_permitidos = Some(BTreeSet::from([
+            "finalidades".to_string(),
+            "base".to_string(),
+        ]));
+        self.tipos.insert(tipo.nome.clone(), tipo);
+    }
+
     /// O entendimento é entidade da fonte `inferencia`; sua situação é estado dela, e nunca das entidades comparadas.
     fn acrescentar_inferencia(&mut self) -> Result<(), String> {
         let Some(declaracao) = self.inferencia.clone() else {
@@ -498,6 +528,7 @@ impl Dominio {
                 dona: FONTE_DA_INFERENCIA.into(),
                 invariantes: Vec::new(),
                 cotas: None,
+                pessoal: false,
             },
         );
         let situacao = Efeito {
@@ -576,6 +607,7 @@ impl Dominio {
                 dona: FONTE_DO_CARTORIO.into(),
                 invariantes: Vec::new(),
                 cotas: None,
+                pessoal: false,
             },
         );
         let mut testemunho = tipo_interno(
@@ -689,6 +721,7 @@ impl Dominio {
             dona: dado.dona,
             invariantes,
             cotas: dado.cotas,
+            pessoal: dado.pessoal,
         })
     }
 
@@ -729,6 +762,7 @@ impl Dominio {
             ao_vencer: dado.ao_vencer,
             sensibilidade: dado.sensibilidade,
             pedidos: dado.pedidos,
+            dados_permitidos: dado.dados_permitidos,
         })
     }
 }

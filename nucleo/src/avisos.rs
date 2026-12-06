@@ -200,7 +200,7 @@ impl Avisos {
         let resultado = self
             .leitor
             .entregar(eco, maximo, |entrada| {
-                if !entrada.efeitos.is_empty() {
+                if !entrada.efeitos.is_empty() || entrada.tipo == "titular_esquecido" {
                     entradas.push(entrada.clone());
                 }
                 Ok(())
@@ -227,6 +227,35 @@ impl Avisos {
     fn gravar(&mut self, eco: &Ecossistema, entradas: &[Entrada]) -> io::Result<u64> {
         let mut novos: BTreeMap<String, Vec<Aviso>> = BTreeMap::new();
         for entrada in entradas {
+            // Quem já foi avisado sobre um titular esquecido é avisado do esquecimento, inscrito ou não (MODELO 11.4).
+            if entrada.tipo == "titular_esquecido"
+                && let Some(titular) = entrada.papeis.get("titular")
+            {
+                for (nome, caixa) in &self.caixas {
+                    if !caixa.avisos.iter().any(|a| &a.entidade == titular) {
+                        continue;
+                    }
+                    let fila = novos.entry(nome.clone()).or_default();
+                    let aviso = Aviso {
+                        posicao: (caixa.avisos.len() + fila.len()) as u64,
+                        acontecimento: entrada.id.clone(),
+                        tipo: entrada.tipo.clone(),
+                        instante: entrada.instante,
+                        entidade: titular.clone(),
+                        relacao: "esquecimento".into(),
+                        valor: entrada
+                            .dados
+                            .get("finalidades")
+                            .cloned()
+                            .unwrap_or(Valor::Texto { v: String::new() }),
+                    };
+                    let k = chave(&aviso);
+                    if !caixa.vistos.contains(&k) && !fila.iter().any(|a| chave(a) == k) {
+                        fila.push(aviso);
+                    }
+                }
+                continue;
+            }
             for (nome, inscricao) in &self.inscricoes {
                 let alcanca = eco
                     .dominio
