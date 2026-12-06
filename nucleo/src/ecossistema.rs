@@ -82,6 +82,11 @@ impl Ecossistema {
         &self.particoes[&(fonte.to_string(), indice)]
     }
 
+    /// Quantas partições a fonte tem; 0 se ela não existe neste ecossistema.
+    pub fn particoes_da_fonte(&self, fonte: &str) -> u32 {
+        self.total.get(fonte).copied().unwrap_or(0)
+    }
+
     pub fn particao_de(&self, fonte: &str, entidade: &str) -> &Particao {
         self.particao(fonte, indice_da_particao(entidade, self.total[fonte]))
     }

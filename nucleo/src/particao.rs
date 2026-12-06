@@ -281,6 +281,11 @@ impl Particao {
 
     // ---------- escrita ----------
 
+    /// A decisão já tomada para esta chave de idempotência, se a partição ainda a lembra.
+    pub fn decisao_lembrada(&self, chave: &str) -> Option<&Decisao> {
+        self.idempotencia.get(chave).map(|l| &l.decisao)
+    }
+
     pub fn simular(&self, dominio: &Dominio, acontecimento: &Acontecimento) -> Decisao {
         if let Some(lembrada) = acontecimento
             .chave

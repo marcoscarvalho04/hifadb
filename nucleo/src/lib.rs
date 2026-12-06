@@ -6,6 +6,7 @@
 pub mod acontecimento;
 pub mod cartorio;
 pub mod consulta;
+pub mod cotas;
 pub mod dominio;
 pub mod ecossistema;
 pub mod encaminhador;

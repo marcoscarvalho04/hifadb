@@ -77,6 +77,8 @@ pub struct Relacao {
     pub tipo: TipoDeValor,
     pub dona: String,
     pub invariantes: Vec<Invariante>,
+    /// Em quantas cotas o estado de uma entidade pode ser dividido (ARQUITETURA 3.6; spec 16).
+    pub cotas: Option<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -158,6 +160,43 @@ pub struct Compensacao {
 }
 
 pub const FONTE_DO_CARTORIO: &str = "cartorio";
+pub const AUTOR_DAS_COTAS: &str = "sistema:cotas";
+pub const PROPOSITO_DAS_COTAS: &str = "repassar_cota";
+
+/// `repasse_de_<relacao>` e `recebimento_de_<relacao>`.
+pub fn nomes_do_repasse(relacao: &str) -> (String, String) {
+    (
+        format!("repasse_de_{relacao}"),
+        format!("recebimento_de_{relacao}"),
+    )
+}
+
+/// Um tipo que o próprio núcleo acrescenta ao domínio: ancorado no primeiro papel, sem efeitos nem pedidos.
+fn tipo_interno(
+    nome: &str,
+    fonte: &str,
+    papeis: &[&str],
+    autores: &[String],
+    proposito: &str,
+) -> TipoDeAcontecimento {
+    TipoDeAcontecimento {
+        nome: nome.into(),
+        fonte: fonte.into(),
+        papeis: papeis.iter().map(|p| p.to_string()).collect(),
+        ancora: papeis[0].into(),
+        permissao: Permissao {
+            texto: format!("Acrescentado pelo núcleo: {proposito}."),
+            autores: autores.iter().cloned().collect(),
+            proposito: proposito.into(),
+        },
+        efeitos: Vec::new(),
+        versao: 1,
+        prazo_campo: None,
+        ao_vencer: None,
+        sensibilidade: "comum".into(),
+        pedidos: Vec::new(),
+    }
+}
 pub const AUTOR_DO_CARTORIO: &str = "sistema:cartorio";
 
 /// O que uma fonte declara sobre si mesma.
@@ -203,6 +242,7 @@ struct RelacaoDeclarada {
     dona: String,
     #[serde(default)]
     invariantes: Vec<InvarianteDeclarada>,
+    cotas: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -273,6 +313,7 @@ impl Dominio {
             let tipo = dominio.tipo(tipo)?;
             dominio.tipos.insert(tipo.nome.clone(), tipo);
         }
+        dominio.acrescentar_repasses()?;
         dominio.validar_pedidos()?;
         dominio.validar_acordos()?;
         if !dominio.acordos.is_empty() {
@@ -324,6 +365,62 @@ impl Dominio {
         Ok(())
     }
 
+    /// Para cada relação com cotas, o repasse (sai de uma cota) pede o recebimento (entra na outra).
+    fn acrescentar_repasses(&mut self) -> Result<(), String> {
+        let com_cotas: Vec<Relacao> = self
+            .relacoes
+            .values()
+            .filter(|r| r.cotas.is_some())
+            .cloned()
+            .collect();
+        for r in com_cotas {
+            let (repasse, recebimento) = nomes_do_repasse(&r.nome);
+            if self.tipos.contains_key(&repasse) || self.tipos.contains_key(&recebimento) {
+                return Err(format!(
+                    "{}: {repasse} e {recebimento} são tipos reservados às cotas",
+                    r.nome
+                ));
+            }
+            let autores = [AUTOR_DAS_COTAS.to_string(), format!("fonte:{}", r.dona)];
+            let efeito = |papel: &str, operacao| Efeito {
+                papel: papel.into(),
+                relacao: r.nome.clone(),
+                operacao,
+                campo: "quantidade".into(),
+            };
+            let mut saida = tipo_interno(
+                &repasse,
+                &r.dona,
+                &["de", "para"],
+                &autores,
+                PROPOSITO_DAS_COTAS,
+            );
+            saida.efeitos = vec![efeito("de", Operacao::Subtrair)];
+            saida.pedidos = vec![Pedido {
+                tipo: recebimento.clone(),
+                papeis: BTreeMap::from([
+                    ("para".into(), "para".into()),
+                    ("de".into(), "de".into()),
+                ]),
+                dados: BTreeMap::from([("quantidade".into(), "quantidade".into())]),
+                proposito: PROPOSITO_DAS_COTAS.into(),
+                ao_recusar: None,
+                ao_aceitar: None,
+            }];
+            let mut entrada = tipo_interno(
+                &recebimento,
+                &r.dona,
+                &["para", "de"],
+                &autores,
+                PROPOSITO_DAS_COTAS,
+            );
+            entrada.efeitos = vec![efeito("para", Operacao::Somar)];
+            self.tipos.insert(repasse, saida);
+            self.tipos.insert(recebimento, entrada);
+        }
+        Ok(())
+    }
+
     /// A situação de um acordo é estado da fonte do cartório, escrito por um tipo só dele.
     fn acrescentar_cartorio(&mut self) {
         self.relacoes.insert(
@@ -334,33 +431,23 @@ impl Dominio {
                 tipo: TipoDeValor::Texto,
                 dona: FONTE_DO_CARTORIO.into(),
                 invariantes: Vec::new(),
+                cotas: None,
             },
         );
-        self.tipos.insert(
-            "testemunho".into(),
-            TipoDeAcontecimento {
-                nome: "testemunho".into(),
-                fonte: FONTE_DO_CARTORIO.into(),
-                papeis: vec!["acordo".into()],
-                ancora: "acordo".into(),
-                permissao: Permissao {
-                    texto: "Só o cartório testemunha acordos.".into(),
-                    autores: BTreeSet::from([AUTOR_DO_CARTORIO.to_string()]),
-                    proposito: "testemunhar".into(),
-                },
-                efeitos: vec![Efeito {
-                    papel: "acordo".into(),
-                    relacao: "situacao_do_acordo".into(),
-                    operacao: Operacao::Atribuir,
-                    campo: "situacao".into(),
-                }],
-                versao: 1,
-                prazo_campo: None,
-                ao_vencer: None,
-                sensibilidade: "comum".into(),
-                pedidos: Vec::new(),
-            },
+        let mut testemunho = tipo_interno(
+            "testemunho",
+            FONTE_DO_CARTORIO,
+            &["acordo"],
+            &[AUTOR_DO_CARTORIO.to_string()],
+            "testemunhar",
         );
+        testemunho.efeitos = vec![Efeito {
+            papel: "acordo".into(),
+            relacao: "situacao_do_acordo".into(),
+            operacao: Operacao::Atribuir,
+            campo: "situacao".into(),
+        }];
+        self.tipos.insert("testemunho".into(), testemunho);
     }
 
     /// Com o domínio inteiro carregado: o pedido cita tipos que existem e papéis que a origem tem; as respostas são
@@ -419,7 +506,7 @@ impl Dominio {
                 tipo.nome()
             ));
         }
-        let invariantes = dado
+        let invariantes: Vec<Invariante> = dado
             .invariantes
             .into_iter()
             .map(|i| {
@@ -438,12 +525,26 @@ impl Dominio {
                 })
             })
             .collect::<Result<_, String>>()?;
+        if let Some(n) = dado.cotas {
+            // Cada cota >= 0 garante total >= 0; com outro limite ou outra comparação a soma não preserva nada.
+            let somavel = tipo.e_quantia()
+                && invariantes
+                    .iter()
+                    .all(|i| i.comparacao == Comparacao::MaiorOuIgual && i.limite == 0);
+            if n < 2 || !somavel {
+                return Err(format!(
+                    "{}: cotas pedem quantia, ao menos 2 cotas e só invariantes >= 0",
+                    dado.nome
+                ));
+            }
+        }
         Ok(Relacao {
             nome: dado.nome,
             significado: dado.significado,
             tipo,
             dona: dado.dona,
             invariantes,
+            cotas: dado.cotas,
         })
     }
 
