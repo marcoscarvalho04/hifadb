@@ -1,0 +1,75 @@
+{
+  "endereco": "0.0.0.0:7000",
+  "diretorio": "/dados",
+  "dominio": "/config/dominio.json",
+  "particoes": {
+    "banco": 3,
+    "marketplace": 1,
+    "cartorio": 1
+  },
+  "participantes": {
+    "t-emissor": {
+      "nome": "sistema:emissor",
+      "propositos": [
+        "atendimento"
+      ]
+    },
+    "t-autorizador": {
+      "nome": "sistema:autorizador",
+      "propositos": [
+        "atendimento"
+      ]
+    },
+    "t-checkout": {
+      "nome": "sistema:checkout",
+      "propositos": [
+        "atendimento"
+      ]
+    },
+    "t-leitor": {
+      "nome": "agente:leitor",
+      "propositos": [
+        "atendimento"
+      ]
+    },
+    "t-replica-b": {
+      "nome": "sistema:replica-b",
+      "replica": true
+    }
+  },
+  "nos": {
+    "este": "b",
+    "token": "t-nos-demonstracao",
+    "mapa": {
+      "a": {
+        "endereco": "no-a:7000",
+        "particoes": [
+          "banco/p0",
+          "cartorio/p0"
+        ]
+      },
+      "b": {
+        "endereco": "no-b:7000",
+        "particoes": [
+          "banco/p1"
+        ],
+        "replicas": [
+          "no-b-replica:7000"
+        ]
+      },
+      "c": {
+        "endereco": "no-c:7000",
+        "particoes": [
+          "banco/p2",
+          "marketplace/p0"
+        ]
+      }
+    }
+  },
+  "replicas_exigidas": 1,
+  "arrendamento": {
+    "diretorio": "/arrendamento",
+    "duracao_ms": 2000,
+    "dono": "no-b"
+  }
+}

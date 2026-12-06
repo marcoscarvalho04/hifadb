@@ -416,7 +416,13 @@ fn replicar(
         if puxadas > 0 {
             continue;
         }
+        // A réplica sucede um decisor: sem época nenhuma, ele ainda não subiu, e ela espera (spec 29). Assumir aqui
+        // deixaria o decisor, que sobe depois, sem poder decidir.
         if let Some(configuracao) = &arrendamento
+            && matches!(
+                arrendamento::mais_alta(&configuracao.diretorio),
+                Ok(Some(_))
+            )
             && let Ok(Some(tomado)) = arrendamento::tomar_se_livre(configuracao)
         {
             papel
@@ -651,21 +657,42 @@ fn nao_e_daqui(contexto: &Contexto, particao: &ParticaoId) -> Saida {
     )
 }
 
-/// Leva o pedido ao nó `no`, com o token dos nós, e devolve a resposta de lá. Sai da thread da conexão: a do decisor
-/// nunca espera a rede.
-fn levar(contexto: &Contexto, no: &str, metodo: &str, alvo: &str, corpo: Option<&[u8]>) -> Saida {
+/// Chama o nó `no` com o token dos nós, pelos endereços do mapa, na ordem (spec 29). Um endereço sem ninguém ouvindo
+/// é pulado, e uma réplica também: ela responde 421 com o endereço do decisor. O primeiro que responde de outro jeito
+/// dá a resposta. Se nenhum responde, volta a última falha.
+fn chamar_no(
+    contexto: &Contexto,
+    no: &str,
+    metodo: &str,
+    alvo: &str,
+    corpo: Option<&[u8]>,
+    tempo: Duration,
+) -> io::Result<(u16, Value)> {
     let token = contexto
         .mapa
         .token()
         .expect("só há outro nó quando há token dos nós");
-    match http::chamar(
-        contexto.mapa.endereco(no),
-        metodo,
-        alvo,
-        token,
-        corpo,
-        ESPERA_DE_OUTRO_NO,
-    ) {
+    let mut ultima = None;
+    for endereco in contexto.mapa.enderecos(no) {
+        match http::chamar(endereco, metodo, alvo, token, corpo, tempo) {
+            Ok((421, resposta)) if resposta.get("decisor").is_some() => {
+                ultima = Some(Ok((421, resposta)));
+            }
+            Ok(resposta) => return Ok(resposta),
+            Err(e) => ultima = Some(Err(e)),
+        }
+    }
+    ultima.unwrap_or_else(|| Err(io::Error::other(format!("o nó {no} não tem endereço"))))
+}
+
+/// Leva o pedido ao nó `no` e devolve a resposta de lá. Sai da thread da conexão: a do decisor nunca espera a rede.
+fn levar(contexto: &Contexto, no: &str, metodo: &str, alvo: &str, corpo: Option<&[u8]>) -> Saida {
+    match chamar_no(contexto, no, metodo, alvo, corpo, ESPERA_DE_OUTRO_NO) {
+        // Só réplicas responderam: o nó está sem decisor agora (a troca ainda não terminou).
+        Ok((421, _)) => (
+            503,
+            json!({"erro": format!("o nó {no} está sem decisor agora"), "no": no}),
+        ),
         Ok(resposta) => resposta,
         Err(e) => (
             503,

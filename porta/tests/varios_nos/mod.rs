@@ -41,6 +41,19 @@ pub fn no(
     totais: &[(&str, u32)],
     mapa: &[(&str, &str, &[&str])],
 ) -> Ambiente {
+    no_com(este, dominio, totais, mapa, &[], |_| {})
+}
+
+/// Como `no`, com os endereços das réplicas de cada nó (nome -> endereço) e um ajuste feito na configuração por
+/// último.
+pub fn no_com(
+    este: &str,
+    dominio: &Value,
+    totais: &[(&str, u32)],
+    mapa: &[(&str, &str, &[&str])],
+    replicas: &[(&str, &str)],
+    ajustar: impl FnOnce(&mut Configuracao),
+) -> Ambiente {
     let mapa: BTreeMap<String, No> = mapa
         .iter()
         .map(|(nome, endereco, particoes)| {
@@ -49,6 +62,11 @@ pub fn no(
                 No {
                     endereco: endereco.to_string(),
                     particoes: particoes.iter().map(|p| p.to_string()).collect(),
+                    replicas: replicas
+                        .iter()
+                        .filter(|(dono, _)| dono == nome)
+                        .map(|(_, endereco)| endereco.to_string())
+                        .collect(),
                 },
             )
         })
@@ -70,6 +88,7 @@ pub fn no(
             token: TOKEN_DOS_NOS.into(),
             mapa,
         });
+        ajustar(c);
     })
 }
 

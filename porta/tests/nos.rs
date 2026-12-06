@@ -31,6 +31,7 @@ fn mapa(a: &str, b: &str) -> BTreeMap<String, No> {
             No {
                 endereco: a.into(),
                 particoes: vec!["banco/p0".into(), "marketplace/p0".into()],
+                replicas: Vec::new(),
             },
         ),
         (
@@ -38,6 +39,7 @@ fn mapa(a: &str, b: &str) -> BTreeMap<String, No> {
             No {
                 endereco: b.into(),
                 particoes: vec!["banco/p1".into()],
+                replicas: Vec::new(),
             },
         ),
     ])

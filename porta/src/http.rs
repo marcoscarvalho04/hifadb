@@ -199,6 +199,32 @@ fn codificar(texto: &str, caminho: bool) -> String {
     saida
 }
 
+/// O mais que se espera para achar o endereço de um nó e para conectar a ele.
+const ESPERA_PARA_CONECTAR: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// O endereço de rede de `endereco` (`host:porta`), em até `prazo`. A biblioteca padrão não tem prazo para resolver
+/// nomes: a resolução roda numa thread à parte, que termina sozinha quando o sistema responde.
+fn resolver(endereco: &str, prazo: std::time::Duration) -> io::Result<std::net::SocketAddr> {
+    if let Ok(alvo) = endereco.parse() {
+        return Ok(alvo);
+    }
+    let (resposta, recebida) = std::sync::mpsc::channel();
+    let nome = endereco.to_string();
+    std::thread::Builder::new()
+        .name("resolver".into())
+        .spawn(move || {
+            let alvo = std::net::ToSocketAddrs::to_socket_addrs(&nome)
+                .and_then(|mut alvos| alvos.next().ok_or_else(|| io::Error::other("sem destino")));
+            let _ = resposta.send(alvo);
+        })?;
+    recebida.recv_timeout(prazo).unwrap_or_else(|_| {
+        Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("o nome {endereco} não resolveu em {prazo:?}"),
+        ))
+    })
+}
+
 /// Um pedido com o token e, se houver, um corpo JSON; conexão fechada no fim. Devolve o status e o corpo.
 pub fn chamar(
     endereco: &str,
@@ -208,14 +234,11 @@ pub fn chamar(
     corpo: Option<&[u8]>,
     tempo: std::time::Duration,
 ) -> io::Result<(u16, Value)> {
-    // Prazo curto para conectar: num endereço sem ninguém ouvindo, o sistema pode demorar segundos para recusar.
-    let alvo_de_rede = std::net::ToSocketAddrs::to_socket_addrs(endereco)?
-        .next()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "endereço sem destino"))?;
-    let mut conexao = TcpStream::connect_timeout(
-        &alvo_de_rede,
-        tempo.min(std::time::Duration::from_millis(250)),
-    )?;
+    // Prazo curto para achar o nó e conectar: um nome que não resolve (o container parado) pode levar segundos para
+    // falhar, e um endereço sem ninguém ouvindo também.
+    let prazo = tempo.min(ESPERA_PARA_CONECTAR);
+    let alvo_de_rede = resolver(endereco, prazo)?;
+    let mut conexao = TcpStream::connect_timeout(&alvo_de_rede, prazo)?;
     conexao.set_nodelay(true)?;
     conexao.set_read_timeout(Some(tempo))?;
     conexao.set_write_timeout(Some(tempo))?;

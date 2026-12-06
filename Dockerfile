@@ -16,10 +16,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 FROM debian:bookworm-slim
 RUN useradd --system --uid 10001 --no-create-home porta \
-    && mkdir /dados \
-    && chown porta /dados
+    && mkdir /dados /arrendamento \
+    && chown porta /dados /arrendamento
 COPY --from=construcao /usr/local/bin/porta /usr/local/bin/porta
 USER porta
+# /arrendamento existe para o volume compartilhado entre o decisor de um nó e as réplicas dele (spec 29).
 VOLUME /dados
 EXPOSE 7000
 ENTRYPOINT ["porta"]

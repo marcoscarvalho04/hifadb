@@ -1,0 +1,18 @@
+# O nó b com uma réplica em outro container (spec 29). Soma-se ao docker-compose.yml:
+#   docker compose -f docker-compose.yml -f docker-compose.replica.yml up -d
+# O nó b e a réplica disputam o arrendamento no volume arrendamento-b; cada um tem o próprio volume de dados.
+services:
+  no-b:
+    command: ["/config/no-b-com-replica.json"]
+    volumes: ["dados-b:/dados", "arrendamento-b:/arrendamento", "./config:/config:ro"]
+  no-b-replica:
+    image: novo-db/porta:local
+    init: true
+    restart: "no"
+    command: ["/config/no-b-replica.json"]
+    volumes: ["dados-b-replica:/dados", "arrendamento-b:/arrendamento", "./config:/config:ro"]
+    ports: ["7004:7000"]
+
+volumes:
+  dados-b-replica:
+  arrendamento-b:

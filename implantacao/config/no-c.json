@@ -48,6 +48,9 @@
         "endereco": "no-b:7000",
         "particoes": [
           "banco/p1"
+        ],
+        "replicas": [
+          "no-b-replica:7000"
         ]
       },
       "c": {

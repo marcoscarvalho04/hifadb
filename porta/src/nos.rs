@@ -11,6 +11,10 @@ pub struct No {
     pub endereco: String,
     /// `"<fonte>/p<i>"`.
     pub particoes: Vec<String>,
+    /// Endereços das réplicas do nó, tentados depois de `endereco`: depois de uma troca de decisor, é numa delas que
+    /// o nó decide (spec 29).
+    #[serde(default)]
+    pub replicas: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -30,7 +34,7 @@ pub struct Mapa {
     token: Option<String>,
     totais: BTreeMap<String, u32>,
     donos: BTreeMap<ParticaoId, String>,
-    enderecos: BTreeMap<String, String>,
+    enderecos: BTreeMap<String, Vec<String>>,
 }
 
 fn invalido(motivo: String) -> io::Error {
@@ -54,7 +58,7 @@ impl Mapa {
                 token: None,
                 totais: totais.clone(),
                 donos: todas.map(|p| (p, String::new())).collect(),
-                enderecos: BTreeMap::from([(String::new(), String::new())]),
+                enderecos: BTreeMap::from([(String::new(), Vec::new())]),
             });
         };
         if !nos.mapa.contains_key(&nos.este) {
@@ -89,7 +93,10 @@ impl Mapa {
             enderecos: nos
                 .mapa
                 .iter()
-                .map(|(nome, no)| (nome.clone(), no.endereco.clone()))
+                .map(|(nome, no)| {
+                    let enderecos = std::iter::once(&no.endereco).chain(&no.replicas);
+                    (nome.clone(), enderecos.cloned().collect())
+                })
                 .collect(),
         })
     }
@@ -134,7 +141,8 @@ impl Mapa {
         self.dono(particao) == self.este
     }
 
-    pub fn endereco(&self, no: &str) -> &str {
+    /// O endereço do nó e os das réplicas dele, na ordem em que se tentam.
+    pub fn enderecos(&self, no: &str) -> &[String] {
         &self.enderecos[no]
     }
 }

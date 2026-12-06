@@ -257,6 +257,7 @@ fn c9_fluxo_dos_nos_nao_conta_como_replica() {
                 No {
                     endereco: endereco.clone(),
                     particoes: vec!["banco/p0".into(), "marketplace/p0".into()],
+                    replicas: Vec::new(),
                 },
             )]),
         });

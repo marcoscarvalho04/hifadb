@@ -13,7 +13,7 @@ use nucleo::{Acontecimento, Decisao, Dominio, Entrada, Vista};
 
 use crate::decisor::Ordem;
 use crate::nos::ParticaoId;
-use crate::{Contexto, Saida, decidir_nos_donos, http, pedir};
+use crate::{Contexto, Saida, chamar_no, decidir_nos_donos, pedir};
 
 /// O mais que um trecho de fluxo espera outro nó.
 const ESPERA_DO_FLUXO: Duration = Duration::from_secs(1);
@@ -73,9 +73,8 @@ impl Malha {
         {
             return Err(fora_do_ar(dono, "em recuo"));
         }
-        let token = mapa.token().expect("há outro nó, então há token dos nós");
         let alvo = format!("/fluxo?fonte={fonte}&indice={indice}&desde={desde}&maximo={maximo}");
-        let resposta = http::obter(mapa.endereco(dono), &alvo, token, ESPERA_DO_FLUXO);
+        let resposta = chamar_no(&self.contexto, dono, "GET", &alvo, None, ESPERA_DO_FLUXO);
         let (status, corpo) = match resposta {
             Ok((503, corpo)) => Err(fora_do_ar(dono, corpo)),
             Ok(resposta) => Ok(resposta),
