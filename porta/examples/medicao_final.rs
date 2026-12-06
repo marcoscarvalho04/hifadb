@@ -26,6 +26,7 @@ const CHAMADORES: usize = 64;
 const POR_CHAMADOR: usize = 100;
 const TROCAS: usize = 5;
 const ARRENDAMENTO_MS: u64 = 1_000;
+const AMOSTRAS_DE_AGREGAR: usize = 200;
 
 fn agora_ms() -> i64 {
     SystemTime::now()
@@ -258,6 +259,12 @@ fn vizinhanca() -> Vec<Duration> {
         let inicio = Instant::now();
         viz.processar_pendentes(&eco, usize::MAX).unwrap();
         amostras.push(inicio.elapsed());
+        // O sentido de volta: da reserva se chega ao cartão que a originou.
+        let reserva = format!("reserva:R{i}@cartao:{}", i % 50);
+        assert!(
+            !viz.ligacoes_de(&reserva, &nucleo::Filtro::default())
+                .is_empty()
+        );
     }
     drop(eco);
     let _ = fs::remove_dir_all(&d);
@@ -417,7 +424,7 @@ fn pedidos() -> Pedidos {
     }
 }
 
-/// `agregar` sobre 100.000 linhas da projeção colunar, 20 vezes.
+/// `agregar` sobre 100.000 linhas da projeção colunar.
 fn colunar() -> Vec<Duration> {
     let d = temporario("colunar");
     let dominio = json!({
@@ -443,7 +450,7 @@ fn colunar() -> Vec<Duration> {
     }
     let mut c = Colunar::abrir(&eco).unwrap();
     c.processar_pendentes(&eco, usize::MAX).unwrap();
-    let amostras = (0..20)
+    let amostras = (0..AMOSTRAS_DE_AGREGAR)
         .map(|_| {
             let inicio = Instant::now();
             let a = c
@@ -492,9 +499,19 @@ fn camadas() -> (Vec<Duration>, Vec<Duration>) {
             })
             .collect()
     };
+    let antes = banco.frios_lidos();
     let frio = ler(1..17_000);
+    assert!(
+        banco.frios_lidos() - antes >= AMOSTRAS as u64,
+        "cada leitura fria abre o frio"
+    );
+    let antes = banco.frios_lidos();
     let morno = ler(18_001..20_001);
-    assert!(banco.frios_lidos() > 0);
+    assert_eq!(
+        banco.frios_lidos(),
+        antes,
+        "nenhuma leitura morna abre o frio"
+    );
     drop(eco);
     let _ = fs::remove_dir_all(&d);
     (frio, morno)
@@ -592,19 +609,20 @@ fn main() {
         s,
         "{} pedidos de compra, cada um reservando estoque do produto e cobrando a conta do comprador. Loja em 4 \
          partições, pagamentos em 2; produto, pedido e conta caem em partições diferentes. O pedido vira \
-         acontecimentos ancorados, cada um decidido na partição da sua âncora (compromisso interno, spec 14).\n",
+         acontecimentos ancorados, cada um decidido na partição da sua âncora (compromisso interno, spec 14). Um \
+         acontecimento sem efeito (o próprio `pedido_feito`) não muda estado de nenhuma partição e conta como local. O \
+         núcleo não tem transação entre partições: a regra `particao_unica` recusa efeito fora da partição que decide.\n",
         p.pedidos
     )
     .unwrap();
     writeln!(
         s,
-        "| Acontecimentos no registro | Decididos numa partição só | Acontecimentos por pedido | Transações entre \
-         partições |\n|---|---|---|---|"
+        "| Acontecimentos no registro | Com todos os efeitos na partição que decidiu | Acontecimentos por pedido |\n|---|---|---|"
     )
     .unwrap();
     writeln!(
         s,
-        "| {} | {} ({:.1}%) | {:.1} | 0 |\n",
+        "| {} | {} ({:.1}%) | {:.1} |\n",
         p.acontecimentos,
         p.numa_particao,
         100.0 * p.numa_particao as f64 / p.acontecimentos as f64,
@@ -639,7 +657,7 @@ fn main() {
     .unwrap();
     writeln!(
         s,
-        "| `agregar` sobre 100.000 linhas da projeção colunar | 20 | {co_m} | {co_p} |"
+        "| `agregar` sobre 100.000 linhas da projeção colunar | {AMOSTRAS_DE_AGREGAR} | {co_m} | {co_p} |"
     )
     .unwrap();
     writeln!(

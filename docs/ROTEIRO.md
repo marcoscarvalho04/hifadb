@@ -13,9 +13,20 @@ Fica fora do roteiro, como etapa posterior e mecânica (seção 14): pôr cada p
 
 ## Onde estamos
 
-Specs 01–09 fechadas. O núcleo de partição em Rust decide, grava em lote, guarda segmentos e fotografias, e passa na
-suíte de conformidade. Fluxo, vizinhança, consulta, avisos, cartório e compromissos existem só no protótipo Python
-(specs 01–03).
+Specs 01–24 fechadas, cada uma com veredito independente em `docs/specs/`. O ecossistema do diagrama roda em Rust numa
+máquina só:
+
+- **Núcleo:** decisão, escrita em lote, segmentos, fotografias, índices e camadas.
+- **Leitores do fluxo:** vizinhança, avisos, encaminhador, cartório, inferência, colunar e esquecimento.
+- **Consulta e cotas:** consulta com orçamento e cotas.
+- **Porta e cofre:** a porta HTTP e o cofre por titular e finalidade.
+- **Réplica:** réplica com troca de decisor por arrendamento.
+
+A réplica foi provada entre duas portas que falam por TCP. Elas rodam no mesmo processo de teste, e não em dois
+executáveis: é uma prova mais fraca que a prometida em "O objetivo".
+
+Os números estão na ARQUITETURA, seção 12, e o que eles pedem está na lista de lá. O passo seguinte é o que a seção 14
+deixa fora do roteiro: partições em máquinas reais e várias regiões.
 
 ## A ordem
 
