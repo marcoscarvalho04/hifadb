@@ -14,10 +14,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::acontecimento::Entrada;
 use crate::arquivos::cortar_linha_incompleta;
-use crate::ecossistema::Ecossistema;
 use crate::fluxo::{Leitor, Marca};
 use crate::segmentos::gravar_atomicamente;
 use crate::valor::Valor;
+use crate::vista::Vista;
 
 /// O significado em que se inscreve: uma relação, de qualquer entidade ou de uma só, sob um propósito.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,7 +75,7 @@ fn chave(aviso: &Aviso) -> (String, String, String) {
 
 impl Avisos {
     /// Abre as inscrições e os avisos já gravados. Não processa o fluxo: isso é `processar_pendentes`.
-    pub fn abrir(eco: &Ecossistema) -> io::Result<Avisos> {
+    pub fn abrir(eco: &(impl Vista + ?Sized)) -> io::Result<Avisos> {
         let diretorio = eco.diretorio().join("avisos");
         fs::create_dir_all(&diretorio)?;
         let caminho = diretorio.join("inscricoes.json");
@@ -132,20 +132,20 @@ impl Avisos {
     /// Inscreve (ou troca a inscrição de) `nome`. Vale para o que o leitor processar daqui em diante.
     pub fn inscrever(
         &mut self,
-        eco: &Ecossistema,
+        eco: &(impl Vista + ?Sized),
         nome: &str,
         inscricao: Inscricao,
     ) -> io::Result<()> {
         if !nome_valido(nome) {
             return Err(invalido(format!("nome de inscrito inválido: {nome:?}")));
         }
-        if !eco.dominio.relacoes.contains_key(&inscricao.relacao) {
+        if !eco.dominio().relacoes.contains_key(&inscricao.relacao) {
             return Err(invalido(format!(
                 "relação desconhecida: {}",
                 inscricao.relacao
             )));
         }
-        if !eco.dominio.propositos.contains_key(&inscricao.proposito) {
+        if !eco.dominio().propositos.contains_key(&inscricao.proposito) {
             return Err(invalido(format!(
                 "propósito não declarado: {}",
                 inscricao.proposito
@@ -189,13 +189,17 @@ impl Avisos {
         self.leitor.frescor()
     }
 
-    pub fn atraso(&self, eco: &Ecossistema) -> u64 {
+    pub fn atraso(&self, eco: &(impl Vista + ?Sized)) -> u64 {
         self.leitor.atraso(eco)
     }
 
     /// Lê até `maximo` entradas por partição, grava e sincroniza os avisos, e só então confirma a posição. Em erro,
     /// nada entra em memória e o trecho é entregue de novo. Devolve quantos avisos novos foram gravados.
-    pub fn processar_pendentes(&mut self, eco: &Ecossistema, maximo: usize) -> io::Result<u64> {
+    pub fn processar_pendentes(
+        &mut self,
+        eco: &(impl Vista + ?Sized),
+        maximo: usize,
+    ) -> io::Result<u64> {
         let mut entradas = Vec::new();
         let resultado = self
             .leitor
@@ -224,7 +228,7 @@ impl Avisos {
         }
     }
 
-    fn gravar(&mut self, eco: &Ecossistema, entradas: &[Entrada]) -> io::Result<u64> {
+    fn gravar(&mut self, eco: &(impl Vista + ?Sized), entradas: &[Entrada]) -> io::Result<u64> {
         let mut novos: BTreeMap<String, Vec<Aviso>> = BTreeMap::new();
         // O trecho vem partição por partição: os esquecimentos vão por último, depois de todo fato do trecho.
         let esquecimento = |e: &&Entrada| e.tipo == "titular_esquecido";
@@ -269,7 +273,7 @@ impl Avisos {
             }
             for (nome, inscricao) in &self.inscricoes {
                 let alcanca = eco
-                    .dominio
+                    .dominio()
                     .propositos
                     .get(&inscricao.proposito)
                     .is_some_and(|s| s.contains(&entrada.sensibilidade));

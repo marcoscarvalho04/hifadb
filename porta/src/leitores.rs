@@ -1,0 +1,121 @@
+//! Os leitores que só leem (vizinhança e avisos) e as consultas que dependem deles (travessia, inscrição, espera de
+//! avisos), numa thread própria (spec 28). Eles leem o fluxo de todas as partições do ecossistema pela `Malha`: as
+//! daqui pelo decisor local, as de outros nós pela rede. Por isso ficam fora da thread do decisor.
+
+use std::io;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::Instant;
+
+use nucleo::{Aviso, Avisos, Inscricao, Resultado, Travessia, Vizinhanca, atravessar};
+
+use crate::decisor::{INTERVALO_DOS_LEITORES, Resposta};
+use crate::malha::Malha;
+
+/// Partes da vizinhança: fixo, como as partições de uma fonte (ARQUITETURA 6).
+const PARTES_DA_VIZINHANCA: u32 = 4;
+
+pub enum Leitura {
+    Atravessar(Travessia, Resposta<Resultado>),
+    Inscrever(String, Inscricao, Resposta<()>),
+    /// Nome, desde, máximo, prazo: responde quando houver aviso ou quando o prazo vencer.
+    Avisos(String, u64, usize, Instant, Resposta<Vec<Aviso>>),
+    /// O que a vizinhança e os avisos ainda não leram.
+    Atrasos(Resposta<(u64, u64)>),
+    Parar,
+}
+
+/// Um pedido de avisos com a conexão aberta: nome, desde, máximo, prazo.
+type Espera = (String, u64, usize, Instant, Resposta<Vec<Aviso>>);
+
+pub struct Leitores {
+    malha: Malha,
+    vizinhanca: Vizinhanca,
+    avisos: Avisos,
+    esperando: Vec<Espera>,
+}
+
+fn texto(e: io::Error) -> String {
+    e.to_string()
+}
+
+impl Leitores {
+    /// Abre a vizinhança e os avisos na posição gravada. Só lê arquivos daqui: nenhuma chamada à rede.
+    pub fn abrir(malha: Malha) -> io::Result<Leitores> {
+        Ok(Leitores {
+            vizinhanca: Vizinhanca::abrir(&malha, PARTES_DA_VIZINHANCA)?,
+            avisos: Avisos::abrir(&malha)?,
+            malha,
+            esperando: Vec::new(),
+        })
+    }
+
+    /// Atende as leituras que chegam e, a cada intervalo, faz os leitores andarem. Um erro num leitor (um nó que não
+    /// responde) não para a thread: ele tenta na volta seguinte, da posição confirmada.
+    pub fn rodar(mut self, leituras: Receiver<Leitura>) {
+        let mut ultima_volta: Option<Instant> = None;
+        loop {
+            let mut chegadas = Vec::new();
+            match leituras.recv_timeout(std::time::Duration::from_millis(5)) {
+                Ok(leitura) => chegadas.push(leitura),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+            chegadas.extend(leituras.try_iter());
+            let parar = self.atender(chegadas);
+            if parar || ultima_volta.is_none_or(|u| u.elapsed() >= INTERVALO_DOS_LEITORES) {
+                let _ = self.vizinhanca.processar_pendentes(&self.malha, 10_000);
+                let _ = self.avisos.processar_pendentes(&self.malha, 10_000);
+                ultima_volta = Some(Instant::now());
+            }
+            self.responder_esperas(parar);
+            if parar {
+                break;
+            }
+        }
+    }
+
+    /// Devolve se pediram para parar.
+    fn atender(&mut self, chegadas: Vec<Leitura>) -> bool {
+        let mut parar = false;
+        for leitura in chegadas {
+            match leitura {
+                Leitura::Atravessar(travessia, r) => {
+                    let _ = r
+                        .send(atravessar(&self.malha, &self.vizinhanca, &travessia).map_err(texto));
+                }
+                Leitura::Inscrever(nome, inscricao, r) => {
+                    let _ = r.send(
+                        self.avisos
+                            .inscrever(&self.malha, &nome, inscricao)
+                            .map_err(texto),
+                    );
+                }
+                Leitura::Avisos(nome, desde, maximo, prazo, r) => {
+                    self.esperando.push((nome, desde, maximo, prazo, r));
+                }
+                Leitura::Atrasos(r) => {
+                    let _ = r.send(Ok((
+                        self.vizinhanca.atraso(&self.malha),
+                        self.avisos.atraso(&self.malha),
+                    )));
+                }
+                Leitura::Parar => parar = true,
+            }
+        }
+        parar
+    }
+
+    fn responder_esperas(&mut self, todas: bool) {
+        let agora = Instant::now();
+        let avisos = &self.avisos;
+        self.esperando.retain(|(nome, desde, maximo, prazo, r)| {
+            let chegaram = avisos.receber(nome, *desde, *maximo);
+            if !chegaram.is_empty() || agora >= *prazo || todas {
+                let _ = r.send(Ok(chegaram));
+                false
+            } else {
+                true
+            }
+        });
+    }
+}

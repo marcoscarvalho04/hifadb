@@ -32,6 +32,30 @@ pub trait Vista {
     /// Quantas entradas a partição tem.
     fn total(&self, fonte: &str, indice: u32) -> io::Result<u64>;
 
+    /// A entrada de um acontecimento pelo id (`<fonte>/p<i>/<posição>`), lida da partição dona.
+    fn entrada(&self, id: &str) -> io::Result<Option<Entrada>> {
+        let Some((fonte, resto)) = id.split_once("/p") else {
+            return Ok(None);
+        };
+        let Some((indice, posicao)) = resto.split_once('/') else {
+            return Ok(None);
+        };
+        let (Ok(indice), Ok(posicao)) = (indice.parse::<u32>(), posicao.parse::<u64>()) else {
+            return Ok(None);
+        };
+        if posicao == 0
+            || !self
+                .particoes_lidas()
+                .contains(&(fonte.to_string(), indice))
+        {
+            return Ok(None);
+        }
+        Ok(self
+            .trecho(fonte, indice, posicao - 1, 1)?
+            .pop()
+            .filter(|e| e.id == id))
+    }
+
     /// Decide cada acontecimento na partição dona, onde ela estiver, e devolve as decisões na ordem.
     fn escrever_lote(&mut self, acontecimentos: &[Acontecimento]) -> io::Result<Vec<Decisao>>;
 }
@@ -63,6 +87,10 @@ impl Vista for Ecossistema {
 
     fn total(&self, fonte: &str, indice: u32) -> io::Result<u64> {
         Ok(self.particao(fonte, indice).total())
+    }
+
+    fn entrada(&self, id: &str) -> io::Result<Option<Entrada>> {
+        Ecossistema::entrada(self, id)
     }
 
     fn escrever_lote(&mut self, acontecimentos: &[Acontecimento]) -> io::Result<Vec<Decisao>> {

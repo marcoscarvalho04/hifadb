@@ -1,7 +1,8 @@
 //! A thread dona do ecossistema: o único decisor (ARQUITETURA 3). As conexões mandam ordens por canal; a cada volta,
 //! todas as escritas que chegaram viram um só `escrever_lote`, e cada chamador recebe a própria decisão depois do
-//! sync. Entre as voltas, os prazos vencem e os leitores que só leem andam. Os que escrevem em outras partições
-//! (encaminhador e cartório) rodam fora daqui, porque podem esperar a rede (spec 26).
+//! sync. Entre as voltas, os prazos vencem. Os leitores do fluxo rodam fora daqui, porque podem esperar a rede: os que
+//! escrevem (encaminhador e cartório) no expedidor (spec 26), os que só leem (vizinhança e avisos) nos leitores
+//! (spec 28).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -11,13 +12,8 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use nucleo::{
-    Acontecimento, Aviso, Avisos, Decisao, Dominio, Ecossistema, Entrada, Inscricao, Opcoes,
-    Resultado, Travessia, Valor, Vizinhanca, atravessar,
-};
+use nucleo::{Acontecimento, Decisao, Dominio, Ecossistema, Entrada, Opcoes, Valor};
 
-/// Partes da vizinhança: fixo, como as partições de uma fonte (ARQUITETURA 6).
-const PARTES_DA_VIZINHANCA: u32 = 4;
 /// De quanto em quanto tempo os leitores andam, mesmo com escritas chegando sem parar.
 pub const INTERVALO_DOS_LEITORES: Duration = Duration::from_millis(50);
 /// O mais que a resposta de uma escrita espera a réplica (spec 23).
@@ -31,10 +27,6 @@ pub enum Ordem {
     Escrever(Vec<Acontecimento>, Resposta<Vec<Decisao>>),
     Ler(String, String, Resposta<Option<Valor>>),
     PorQue(String, String, Resposta<Option<Entrada>>),
-    Atravessar(Travessia, Resposta<Resultado>),
-    Inscrever(String, Inscricao, Resposta<()>),
-    /// Nome, desde, máximo, prazo: responde quando houver aviso ou quando o prazo vencer.
-    Avisos(String, u64, usize, Instant, Resposta<Vec<Aviso>>),
     Saude(Resposta<serde_json::Value>),
     /// Fonte, índice, desde, máximo, se é a réplica: o fluxo de uma partição e o total dela. Para a réplica, `desde`
     /// é o que ela já tem, e conta como cópia; para outro leitor, não conta.
@@ -95,9 +87,6 @@ type LeituraEsperando = (
     Resposta<Result<Option<Valor>, u64>>,
 );
 
-/// Um pedido de avisos com a conexão aberta: nome, desde, máximo, prazo.
-type Espera = (String, u64, usize, Instant, Resposta<Vec<Aviso>>);
-
 pub struct Abertura {
     pub diretorio: PathBuf,
     pub dominio: Dominio,
@@ -109,9 +98,6 @@ pub struct Abertura {
 
 struct Decisor {
     eco: Ecossistema,
-    vizinhanca: Vizinhanca,
-    avisos: Avisos,
-    esperando: Vec<Espera>,
     papel: Papel,
     /// Até onde a réplica já tem, por partição: o `desde` do último pedido de fluxo dela.
     replicado: BTreeMap<(String, u32), u64>,
@@ -144,10 +130,7 @@ pub fn rodar(abertura: Abertura, ordens: Receiver<Ordem>, pronto: Sender<Result<
             Opcoes::default(),
         )?;
         Ok(Decisor {
-            vizinhanca: Vizinhanca::abrir(&eco, PARTES_DA_VIZINHANCA)?,
-            avisos: Avisos::abrir(&eco)?,
             eco,
-            esperando: Vec::new(),
             papel,
             replicado: BTreeMap::new(),
             escritas_esperando: Vec::new(),
@@ -175,7 +158,7 @@ pub fn rodar(abertura: Abertura, ordens: Receiver<Ordem>, pronto: Sender<Result<
         chegadas.extend(ordens.try_iter());
         let parar = decisor.atender(chegadas);
         if parar || ultima_volta.elapsed() >= INTERVALO_DOS_LEITORES {
-            decisor.andar_leitores();
+            decisor.andar_prazos();
             ultima_volta = Instant::now();
         }
         decisor.responder_esperas(parar);
@@ -234,20 +217,6 @@ impl Decisor {
                 Ordem::PorQue(entidade, relacao, r) => {
                     let _ = r.send(self.eco.por_que(&entidade, &relacao).map_err(texto));
                 }
-                Ordem::Atravessar(travessia, r) => {
-                    let _ =
-                        r.send(atravessar(&self.eco, &self.vizinhanca, &travessia).map_err(texto));
-                }
-                Ordem::Inscrever(nome, inscricao, r) => {
-                    let _ = r.send(
-                        self.avisos
-                            .inscrever(&self.eco, &nome, inscricao)
-                            .map_err(texto),
-                    );
-                }
-                Ordem::Avisos(nome, desde, maximo, prazo, r) => {
-                    self.esperando.push((nome, desde, maximo, prazo, r))
-                }
                 Ordem::Saude(r) => {
                     let _ = r.send(Ok(self.saude()));
                 }
@@ -284,15 +253,12 @@ impl Decisor {
         parar
     }
 
-    /// Prazos, vizinhança e avisos. Um erro num leitor não para a porta: ele tenta na volta seguinte, da posição
-    /// confirmada.
-    fn andar_leitores(&mut self) {
-        // Prazos escrevem: numa réplica, só o decisor de origem os faz andar.
+    /// Os prazos vencidos. Eles escrevem: numa réplica, só o decisor de origem os faz andar. Um erro não para a
+    /// porta: o prazo vence de novo na volta seguinte.
+    fn andar_prazos(&mut self) {
         if self.pode_decidir() {
             let _ = self.eco.processar_prazos();
         }
-        let _ = self.vizinhanca.processar_pendentes(&self.eco, 10_000);
-        let _ = self.avisos.processar_pendentes(&self.eco, 10_000);
     }
 
     fn pode_decidir(&self) -> bool {
@@ -386,16 +352,6 @@ impl Decisor {
                     true
                 }
             });
-        let avisos = &self.avisos;
-        self.esperando.retain(|(nome, desde, maximo, prazo, r)| {
-            let chegaram = avisos.receber(nome, *desde, *maximo);
-            if !chegaram.is_empty() || agora >= *prazo || todas {
-                let _ = r.send(Ok(chegaram));
-                false
-            } else {
-                true
-            }
-        });
     }
 
     fn saude(&self) -> serde_json::Value {
@@ -410,10 +366,6 @@ impl Decisor {
         serde_json::json!({
             "decidindo": self.pode_decidir(),
             "particoes": particoes,
-            "atraso": {
-                "vizinhanca": self.vizinhanca.atraso(&self.eco),
-                "avisos": self.avisos.atraso(&self.eco),
-            }
         })
     }
 }

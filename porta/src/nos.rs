@@ -112,6 +112,11 @@ impl Mapa {
         &self.totais
     }
 
+    /// Todas as partições do ecossistema, em ordem de (fonte, índice).
+    pub fn todas(&self) -> Vec<ParticaoId> {
+        self.donos.keys().cloned().collect()
+    }
+
     pub fn locais(&self) -> BTreeSet<ParticaoId> {
         self.donos
             .iter()

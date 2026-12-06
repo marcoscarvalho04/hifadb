@@ -4,6 +4,7 @@
 pub mod arrendamento;
 mod decisor;
 pub mod http;
+mod leitores;
 mod malha;
 pub mod nos;
 
@@ -28,6 +29,7 @@ use serde_json::{Value, json};
 use arrendamento::{Arrendamento, ConfiguracaoDeArrendamento};
 use decisor::{Abertura, INDISPONIVEL, INTERVALO_DOS_LEITORES, Ordem, Papel};
 use http::{Falha, Pedido};
+use leitores::{Leitores, Leitura};
 use malha::Malha;
 use nos::{Mapa, Nos, ParticaoId};
 
@@ -80,6 +82,8 @@ pub struct Configuracao {
 /// O que cada conexão precisa saber.
 struct Contexto {
     ordens: Sender<Ordem>,
+    /// A thread da vizinhança e dos avisos (spec 28).
+    leituras: Sender<Leitura>,
     participantes: BTreeMap<String, Participante>,
     decidindo: Arc<AtomicBool>,
     /// Para onde mandar quem escreve numa réplica.
@@ -105,6 +109,7 @@ impl Configuracao {
 pub struct Porta {
     endereco: SocketAddr,
     ordens: Sender<Ordem>,
+    leituras: Sender<Leitura>,
     parando: Arc<AtomicBool>,
     aceitador: Option<JoinHandle<()>>,
     decisor: Option<JoinHandle<()>>,
@@ -175,8 +180,10 @@ impl Porta {
                     .spawn(move || replicar(origem, &ordens, papel, arrendamento, &parando))?,
             );
         }
+        let (leituras, para_os_leitores) = mpsc::channel();
         let contexto = Arc::new(Contexto {
             ordens: ordens.clone(),
+            leituras: leituras.clone(),
             participantes: configuracao.participantes,
             decidindo: Arc::clone(&papel.decidindo),
             decisor: configuracao.replica_de.map(|o| o.endereco),
@@ -184,6 +191,17 @@ impl Porta {
             mapa,
             atraso_do_encaminhador: AtomicU64::new(0),
         });
+        let todas = Malha::nova(
+            Arc::clone(&contexto),
+            configuracao.diretorio.clone(),
+            contexto.mapa.todas(),
+        );
+        let leitores = Leitores::abrir(todas)?;
+        auxiliares.push(
+            thread::Builder::new()
+                .name("leitores".into())
+                .spawn(move || leitores.rodar(para_os_leitores))?,
+        );
         let expedidor = Expedidor::abrir(&contexto, &configuracao.diretorio)?;
         {
             let (contexto, papel, parando) =
@@ -214,6 +232,7 @@ impl Porta {
         Ok(Porta {
             endereco,
             ordens,
+            leituras,
             parando,
             aceitador: Some(aceitador),
             decisor: Some(decisor),
@@ -240,6 +259,7 @@ impl Porta {
     fn encerrar(&mut self) {
         self.parando.store(true, Ordering::SeqCst);
         let _ = self.ordens.send(Ordem::Parar);
+        let _ = self.leituras.send(Leitura::Parar);
         let _ = TcpStream::connect(self.endereco);
         if let Some(aceitador) = self.aceitador.take() {
             let _ = aceitador.join();
@@ -284,12 +304,7 @@ impl Expedidor {
             && mapa.totais().contains_key(FONTE_DO_CARTORIO)
             && mapa.local(&dono_do_cartorio)
         {
-            let todas = mapa
-                .totais()
-                .iter()
-                .flat_map(|(fonte, &total)| (0..total).map(move |i| (fonte.clone(), i)))
-                .collect();
-            let todas = Malha::nova(Arc::clone(contexto), diretorio.to_path_buf(), todas);
+            let todas = Malha::nova(Arc::clone(contexto), diretorio.to_path_buf(), mapa.todas());
             let cartorio = Cartorio::abrir(&todas)?;
             Some((todas, cartorio))
         } else {
@@ -447,17 +462,18 @@ fn erro(motivo: &str) -> Value {
 type Saida = (u16, Value);
 
 /// Manda a ordem ao decisor e espera a resposta.
-fn pedir<T>(
-    ordens: &Sender<Ordem>,
-    montar: impl FnOnce(decisor::Resposta<T>) -> Ordem,
+/// Manda a ordem à thread dona (o decisor ou os leitores) e espera a resposta.
+fn pedir<O, T>(
+    ordens: &Sender<O>,
+    montar: impl FnOnce(decisor::Resposta<T>) -> O,
 ) -> Result<T, Saida> {
     let (resposta, recebida) = mpsc::channel();
     ordens
         .send(montar(resposta))
-        .map_err(|_| (503, erro("o decisor parou")))?;
+        .map_err(|_| (503, erro("a porta está parando")))?;
     recebida
         .recv()
-        .map_err(|_| (503, erro("o decisor parou")))?
+        .map_err(|_| (503, erro("a porta está parando")))?
         .map_err(|e| match e.strip_prefix(INDISPONIVEL) {
             Some(motivo) => (503, erro(motivo)),
             None => (500, erro(&e)),
@@ -778,7 +794,9 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
                 ate: p.ate,
                 detalhe: p.detalhe,
             };
-            let resultado = pedir(ordens, |resposta| Ordem::Atravessar(travessia, resposta))?;
+            let resultado = pedir(&contexto.leituras, |resposta| {
+                Leitura::Atravessar(travessia, resposta)
+            })?;
             Ok((200, resultado_json(&resultado)))
         }
         ("POST", "/inscrever") => {
@@ -786,8 +804,8 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
             let inscricao: Inscricao = corpo(pedido)?;
             concedido(participante, &inscricao.proposito)?;
             let nome = nome_do_inscrito(participante);
-            pedir(ordens, |resposta| {
-                Ordem::Inscrever(nome.clone(), inscricao, resposta)
+            pedir(&contexto.leituras, |resposta| {
+                Leitura::Inscrever(nome.clone(), inscricao, resposta)
             })
             .map_err(|(_, e)| (400, e))?;
             Ok((200, json!({"inscrito": nome})))
@@ -800,13 +818,16 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
                 Duration::from_millis(numero(pedido, "esperar", 0u64)?).min(ESPERA_MAXIMA);
             let nome = nome_do_inscrito(participante);
             let prazo = Instant::now() + esperar;
-            let avisos = pedir(ordens, |resposta| {
-                Ordem::Avisos(nome, desde, maximo, prazo, resposta)
+            let avisos = pedir(&contexto.leituras, |resposta| {
+                Leitura::Avisos(nome, desde, maximo, prazo, resposta)
             })?;
             Ok((200, json!({"avisos": avisos})))
         }
         ("GET", "/saude") => {
             let mut saude = pedir(ordens, Ordem::Saude)?;
+            let (vizinhanca, avisos) = pedir(&contexto.leituras, Leitura::Atrasos)?;
+            saude["atraso"]["vizinhanca"] = json!(vizinhanca);
+            saude["atraso"]["avisos"] = json!(avisos);
             saude["atraso"]["encaminhador"] =
                 json!(contexto.atraso_do_encaminhador.load(Ordering::SeqCst));
             if !contexto.mapa.este().is_empty() {

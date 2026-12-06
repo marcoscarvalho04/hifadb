@@ -8,8 +8,8 @@ use std::io;
 use std::time::{Duration, Instant};
 
 use crate::acontecimento::Entrada;
-use crate::ecossistema::Ecossistema;
 use crate::fluxo::Marca;
+use crate::vista::Vista;
 use crate::vizinhanca::{Filtro, Vizinhanca};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,13 +68,13 @@ pub struct Resultado {
 
 /// Busca em largura por hiperarcos: de uma entidade, pelos acontecimentos que a citam, às outras entidades deles.
 pub fn atravessar(
-    eco: &Ecossistema,
+    eco: &(impl Vista + ?Sized),
     vizinhanca: &Vizinhanca,
     pedido: &Travessia,
 ) -> io::Result<Resultado> {
     let inicio = Instant::now();
     let orcamento = pedido.orcamento;
-    let permitidas = eco.dominio.propositos.get(&pedido.proposito);
+    let permitidas = eco.dominio().propositos.get(&pedido.proposito);
     let mut resultado = Resultado {
         frescor: vizinhanca.frescor().clone(),
         ..Resultado::default()

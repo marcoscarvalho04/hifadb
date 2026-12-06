@@ -14,8 +14,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::acontecimento::Entrada;
 use crate::arquivos::cortar_linha_incompleta;
-use crate::ecossistema::{Ecossistema, indice_da_particao};
+use crate::ecossistema::indice_da_particao;
 use crate::fluxo::{Leitor, Marca};
+use crate::vista::Vista;
 
 /// Um acontecimento que cita a entidade, visto a partir dela.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,7 +58,7 @@ pub struct Vizinhanca {
 impl Vizinhanca {
     /// Abre a vizinhança com `partes` arquivos, lendo as ligações já gravadas. Não processa o fluxo: isso é
     /// `processar_pendentes`.
-    pub fn abrir(eco: &Ecossistema, partes: u32) -> io::Result<Vizinhanca> {
+    pub fn abrir(eco: &(impl Vista + ?Sized), partes: u32) -> io::Result<Vizinhanca> {
         let leitor = Leitor::abrir(eco, "vizinhanca")?;
         let diretorio = eco.diretorio().join("vizinhanca");
         fs::create_dir_all(&diretorio)?;
@@ -97,7 +98,11 @@ impl Vizinhanca {
     /// Lê o fluxo até `maximo` entradas por partição, grava as ligações de volta, sincroniza e só então grava a
     /// posição do leitor. Se gravar as ligações falha, o leitor volta à última posição confirmada, e o trecho é
     /// entregue de novo na próxima chamada.
-    pub fn processar_pendentes(&mut self, eco: &Ecossistema, maximo: usize) -> io::Result<u64> {
+    pub fn processar_pendentes(
+        &mut self,
+        eco: &(impl Vista + ?Sized),
+        maximo: usize,
+    ) -> io::Result<u64> {
         let resultado = self.processar(eco, maximo);
         if resultado.is_err() {
             self.leitor.desfazer();
@@ -105,7 +110,7 @@ impl Vizinhanca {
         resultado
     }
 
-    fn processar(&mut self, eco: &Ecossistema, maximo: usize) -> io::Result<u64> {
+    fn processar(&mut self, eco: &(impl Vista + ?Sized), maximo: usize) -> io::Result<u64> {
         let mut novas: Vec<(String, Ligacao)> = Vec::new();
         let resultado = self.leitor.entregar(eco, maximo, |entrada: &Entrada| {
             for (papel, entidade) in entrada.ligacoes() {
@@ -208,7 +213,7 @@ impl Vizinhanca {
         self.leitor.frescor()
     }
 
-    pub fn atraso(&self, eco: &Ecossistema) -> u64 {
+    pub fn atraso(&self, eco: &(impl Vista + ?Sized)) -> u64 {
         self.leitor.atraso(eco)
     }
 }

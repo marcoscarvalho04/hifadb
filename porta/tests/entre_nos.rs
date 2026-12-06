@@ -1,111 +1,18 @@
 //! Spec 26-pedidos-entre-nos: encaminhador e cartório alcançando partições de outro nó.
 
 mod comum;
+mod varios_nos;
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::net::{TcpListener, TcpStream};
-use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use comum::*;
 use nucleo::indice_da_particao;
 use porta::nos::{No, Nos};
-use porta::{Configuracao, Participante};
 use serde_json::{Value, json};
-
-const TOKEN_DOS_NOS: &str = "t-nos";
-
-fn endereco_livre() -> String {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .to_string()
-}
-
-fn participante(nome: &str) -> Participante {
-    Participante {
-        nome: nome.into(),
-        propositos: ["atendimento".to_string()].into(),
-        replica: false,
-    }
-}
-
-/// Um nó do mapa `mapa` (nome -> (endereço, partições)), com o domínio e as partições dados.
-fn no(
-    este: &str,
-    dominio: &Value,
-    totais: &[(&str, u32)],
-    mapa: &[(&str, &str, &[&str])],
-) -> Ambiente {
-    let mapa: BTreeMap<String, No> = mapa
-        .iter()
-        .map(|(nome, endereco, particoes)| {
-            (
-                nome.to_string(),
-                No {
-                    endereco: endereco.to_string(),
-                    particoes: particoes.iter().map(|p| p.to_string()).collect(),
-                },
-            )
-        })
-        .collect();
-    let endereco = mapa[este].endereco.clone();
-    Ambiente::com(|c: &mut Configuracao| {
-        fs::write(&c.dominio, dominio.to_string()).unwrap();
-        c.endereco = endereco;
-        c.particoes = totais.iter().map(|(f, t)| (f.to_string(), *t)).collect();
-        for (token, nome) in [
-            ("t-estoque", "sistema:estoque"),
-            ("t-checkout", "sistema:checkout"),
-            ("t-banco", "sistema:banco"),
-        ] {
-            c.participantes.insert(token.into(), participante(nome));
-        }
-        c.nos = Some(Nos {
-            este: este.into(),
-            token: TOKEN_DOS_NOS.into(),
-            mapa,
-        });
-    })
-}
-
-fn esperar(o_que: &str, condicao: impl Fn() -> bool) {
-    let fim = Instant::now() + Duration::from_secs(10);
-    while !condicao() {
-        assert!(Instant::now() < fim, "não chegou em 10 s: {o_que}");
-        thread::sleep(Duration::from_millis(20));
-    }
-}
-
-fn escrever(no: &Ambiente, token: &str, acontecimento: &Value) -> (u16, Value) {
-    no.cliente()
-        .pedir("POST", "/escrever", Some(token), Some(acontecimento))
-}
-
-fn valor(no: &Ambiente, entidade: &str, relacao: &str) -> Value {
-    ler(&mut no.cliente(), entidade, relacao)
-}
-
-fn saude(no: &Ambiente) -> Value {
-    let (status, corpo) = no.cliente().pedir("GET", "/saude", Some("t-risco"), None);
-    assert_eq!(status, 200, "{corpo}");
-    corpo
-}
-
-fn entradas(no: &Ambiente, fonte: &str, indice: u32) -> u64 {
-    saude(no)["particoes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p["fonte"] == fonte && p["indice"] == indice)
-        .map(|p| p["entradas"].as_u64().unwrap())
-        .unwrap()
-}
+use varios_nos::*;
 
 // ---------- a loja: pedido em A, produto em B ----------
 
@@ -207,50 +114,6 @@ fn pedir_produto(no: &Ambiente, q: i64) -> Value {
     let (status, corpo) = escrever(no, "t-checkout", &a);
     assert_eq!(status, 200, "{corpo}");
     corpo
-}
-
-/// Um nó que aceita conexão e nunca responde, até ser solto.
-struct Mudo {
-    endereco: String,
-    soltar: Arc<AtomicBool>,
-    fio: Option<JoinHandle<()>>,
-}
-
-impl Mudo {
-    fn novo() -> Mudo {
-        let ouvinte = TcpListener::bind("127.0.0.1:0").unwrap();
-        ouvinte.set_nonblocking(true).unwrap();
-        let endereco = ouvinte.local_addr().unwrap().to_string();
-        let soltar = Arc::new(AtomicBool::new(false));
-        let fio = {
-            let soltar = Arc::clone(&soltar);
-            thread::spawn(move || {
-                let mut presas: Vec<TcpStream> = Vec::new();
-                while !soltar.load(Ordering::SeqCst) {
-                    if let Ok((conexao, _)) = ouvinte.accept() {
-                        presas.push(conexao);
-                    }
-                    thread::sleep(Duration::from_millis(5));
-                }
-                // Fechar as conexões presas acorda quem esperava a resposta.
-                drop(presas);
-            })
-        };
-        Mudo {
-            endereco,
-            soltar,
-            fio: Some(fio),
-        }
-    }
-}
-
-impl Drop for Mudo {
-    fn drop(&mut self) {
-        self.soltar.store(true, Ordering::SeqCst);
-        if let Some(fio) = self.fio.take() {
-            let _ = fio.join();
-        }
-    }
 }
 
 #[test]
@@ -421,36 +284,6 @@ fn c9_fluxo_dos_nos_nao_conta_como_replica() {
 
 // ---------- o acordo da compra: cartão e cartório em A, pedido em B ----------
 
-const ACORDO: &str = "acordo:compra:1";
-const RESERVA: &str = "reserva:1@cartao:4411";
-const PEDIDO_DA_COMPRA: &str = "pedido:1";
-
-fn dominio_da_compra() -> Value {
-    let caminho =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../conformidade/dominios/compra.json");
-    let mut d: Value = serde_json::from_str(&fs::read_to_string(caminho).unwrap()).unwrap();
-    d["propositos"] = json!({"atendimento": ["comum"]});
-    let tipos = d["tipos"].as_array_mut().unwrap();
-    let cancelamento = tipos
-        .iter_mut()
-        .find(|t| t["nome"] == "cancelamento")
-        .unwrap();
-    cancelamento["permissao"]["autores"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!("fonte:cartorio"));
-    d["acordos"] = json!({"compra": {
-        "passos": [
-            {"nome": "reserva", "tipo": "reserva", "objeto": "reserva", "desfeito_por": ["expiracao"]},
-            {"nome": "pedido", "tipo": "pedido_criado", "objeto": "pedido"},
-            {"nome": "captura", "tipo": "captura", "objeto": "reserva"}
-        ],
-        "ao_desfazer": [{"tipo": "cancelamento", "papeis": {"pedido": "pedido.pedido"},
-                         "dados": {"vigente": {"t": "booleano", "v": false}}, "proposito": "desfazer_compra"}]
-    }});
-    d
-}
-
 struct Compra {
     a: Ambiente,
     b: Ambiente,
@@ -472,24 +305,6 @@ fn par_da_compra() -> Compra {
                          "autor": "sistema:emissor", "proposito": "emitir_cartao"});
     assert_eq!(escrever(&compra.a, "t-emissor", &emissao).0, 200);
     compra
-}
-
-fn reserva_da_compra(prazo_ms: i64) -> Value {
-    json!({"tipo": "reserva", "papeis": {"cartao": CARTAO, "reserva": RESERVA, "a_favor_de": "fonte:marketplace"},
-           "dados": {"valor": brl(1800), "prazo": {"t": "quantia", "q": prazo_ms, "u": "ms"}},
-           "autor": "sistema:autorizador", "proposito": "autorizar_pagamento", "chave": "compra:1/reserva"})
-}
-
-fn pedido_da_compra() -> Value {
-    json!({"tipo": "pedido_criado",
-           "papeis": {"pedido": PEDIDO_DA_COMPRA, "comprador": "pessoa:Maria", "loja": "loja:1", "reserva": RESERVA},
-           "dados": {"vigente": {"t": "booleano", "v": true}},
-           "autor": "sistema:checkout", "proposito": "concluir_compra", "chave": "compra:1/pedido"})
-}
-
-fn captura_da_compra() -> Value {
-    json!({"tipo": "captura", "papeis": {"cartao": CARTAO, "reserva": RESERVA}, "dados": {"valor": brl(1800)},
-           "autor": "sistema:autorizador", "proposito": "capturar_pagamento", "chave": "compra:1/captura"})
 }
 
 #[test]
