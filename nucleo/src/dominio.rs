@@ -2,7 +2,7 @@
 //!
 //! Um domínio inválido falha ao carregar, antes de qualquer escrita.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use serde::Deserialize;
@@ -121,6 +121,8 @@ pub struct Dominio {
     pub fontes: HashMap<String, Fonte>,
     pub relacoes: HashMap<String, Relacao>,
     pub tipos: HashMap<String, TipoDeAcontecimento>,
+    /// Propósito -> sensibilidades que ele alcança (MODELO 10.3).
+    pub propositos: HashMap<String, HashSet<String>>,
 }
 
 // ---------- forma declarada ----------
@@ -133,6 +135,8 @@ struct DominioDeclarado {
     relacoes: Vec<RelacaoDeclarada>,
     #[serde(default)]
     tipos: Vec<TipoDeclarado>,
+    #[serde(default)]
+    propositos: HashMap<String, HashSet<String>>,
 }
 
 #[derive(Deserialize)]
@@ -199,6 +203,7 @@ impl Dominio {
         let declarado: DominioDeclarado = serde_json::from_str(texto).map_err(|e| e.to_string())?;
         let mut dominio = Dominio {
             fontes: declarado.fontes,
+            propositos: declarado.propositos,
             ..Dominio::default()
         };
         for relacao in declarado.relacoes {

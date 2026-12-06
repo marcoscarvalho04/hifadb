@@ -4,6 +4,7 @@
 //! O formato do registro está em `docs/formato-do-registro.md`.
 
 pub mod acontecimento;
+pub mod consulta;
 pub mod dominio;
 pub mod ecossistema;
 pub mod fluxo;
@@ -15,6 +16,7 @@ pub mod valor;
 pub mod vizinhanca;
 
 pub use acontecimento::{Acontecimento, Decisao, Entrada, Recusa};
+pub use consulta::{Interrupcao, Orcamento, Resultado, Travessia, atravessar};
 pub use dominio::Dominio;
 pub use ecossistema::{Ecossistema, Opcoes, Relogio, indice_da_particao};
 pub use fluxo::{Leitor, Marca};

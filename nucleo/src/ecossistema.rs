@@ -165,6 +165,21 @@ impl Ecossistema {
             .try_for_each(Particao::fotografar)
     }
 
+    /// A entrada de um acontecimento pelo id (`fonte/p<i>/<posição>`), lida da partição dona: o sentido de ida.
+    pub fn entrada(&self, id: &str) -> io::Result<Option<Entrada>> {
+        let mut partes = id.split('/');
+        let (Some(fonte), Some(particao)) = (partes.next(), partes.next()) else {
+            return Ok(None);
+        };
+        let Some(indice) = particao.strip_prefix('p').and_then(|i| i.parse().ok()) else {
+            return Ok(None);
+        };
+        match self.particoes.get(&(fonte.to_string(), indice)) {
+            Some(particao) => particao.entrada(id),
+            None => Ok(None),
+        }
+    }
+
     /// O acontecimento que produziu o valor vigente de (entidade, relação).
     pub fn por_que(&self, entidade: &str, relacao: &str) -> io::Result<Option<Entrada>> {
         let dona = &self.dominio.relacoes[relacao].dona;
