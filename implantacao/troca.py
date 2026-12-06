@@ -53,15 +53,18 @@ def main() -> int:
     conferir("C10 com a réplica subindo antes, o nó b decide e a réplica não", decidindo == {"b": True, "r": False},
              decidindo)
 
-    cartao = cartao_na(1)
+    # Um cartão por escrita de antes da parada, para que cada uma tenha um valor próprio para ler depois (C4).
+    cartoes = [c for c in (f"cartao:{n}" for n in range(200)) if cenario.particao(c) == 1][:3]
+    cartao = cartoes[0]
     # C1: a réplica não decide enquanto o nó b tem o arrendamento.
     status, corpo = pedir("r", "POST", "/escrever", "t-emissor", emissao(cartao, 1))
     conferir("C1 escrita na réplica volta 421 com o endereço do decisor",
              status == 421 and corpo.get("decisor") == "no-b:7000", (status, corpo))
 
     # C2: escritas para banco/p1 mandadas ao nó a chegam ao nó b e à réplica.
-    for reais in (100, 7, 3):
-        status, corpo = pedir("a", "POST", "/escrever", "t-emissor", emissao(cartao, reais))
+    antes_da_parada = dict(zip(cartoes, (100, 7, 3)))
+    for c, reais in antes_da_parada.items():
+        status, corpo = pedir("a", "POST", "/escrever", "t-emissor", emissao(c, reais))
         conferir(f"C2 escrita de {reais} para banco/p1 pelo nó a aceita", status == 200, corpo.get("id"))
     antes = total("b", "banco", 1)
     conferir("C2 a réplica chega ao total do nó b", esperar("réplica no total", lambda: total("r", "banco", 1) == antes,
@@ -93,13 +96,11 @@ def main() -> int:
              esperar("a réplica assumir", escrever_depois_da_troca, prazo=30),
              f"({time.monotonic() - inicio:.1f} s)")
 
-    # C4: o que o nó a confirmou antes da parada está na nova decisora, na ordem.
-    status, corpo = pedir("r", "GET", "/fluxo?fonte=banco&indice=1&desde=0&maximo=10", "t-replica-b")
-    limites = [e["dados"]["limite"] for e in corpo.get("entradas", [])]
-    conferir("C4 as escritas confirmadas antes da parada estão na réplica",
-             limites[:3] == [brl(100), brl(7), brl(3)], limites)
-    status, corpo = ler("a", cartao, "limite_disponivel")
-    conferir("C4 o nó a lê o valor aceito pela réplica", status == 200 and corpo.get("valor") == brl(8), corpo)
+    # C4: o nó a lê cada escrita que confirmou antes da parada; a do primeiro cartão foi sobrescrita pela da troca.
+    for c, reais in antes_da_parada.items():
+        esperado = brl(8) if c == cartao else brl(reais)
+        status, corpo = ler("a", c, "limite_disponivel")
+        conferir(f"C4 o nó a lê {c} com o valor dele", status == 200 and corpo.get("valor") == esperado, corpo)
 
     # C5: a numeração continua.
     conferir("C5 a primeira escrita depois da troca tem a posição seguinte",

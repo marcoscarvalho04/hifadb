@@ -40,8 +40,11 @@ perde. A spec 23 provou a troca num processo só; aqui ela acontece entre proces
   - `no-b` e `no-b-replica` montam o volume `arrendamento-b` em `/arrendamento`. A imagem cria `/arrendamento` para o
     usuário `porta`. O arrendamento dura 2 s.
   - O nó B exige uma réplica (`replicas_exigidas: 1`), para que nada que ele aceitou fique só nele (spec 23, C9).
-- **Prova.** Os critérios têm teste no mesmo processo (`porta/tests/replica_entre_nos.rs`), com os nós falando por
-  TCP. Os critérios C1 a C11 também são conferidos de fora, pelo cenário `implantacao/troca.py`, contra os containers.
+- **Prova.**
+  - Os critérios C1 a C10 têm teste no mesmo processo (`porta/tests/replica_entre_nos.rs`), com os nós A e B falando
+    por TCP.
+  - Os critérios C1 a C11 são conferidos de fora, pelo cenário `implantacao/troca.py`, contra os containers. Só lá
+    estão o nó C (C7) e os nomes que não resolvem (C11).
 
 ## Fora de escopo
 - O nó B voltar como réplica da nova decisora, sozinho. Para isso o operador precisa trocar a configuração dele.

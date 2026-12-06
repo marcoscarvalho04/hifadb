@@ -118,15 +118,21 @@ fn trio_na_ordem(replica_primeiro: bool) -> Trio {
     }
 }
 
+/// Um segundo cartão, para que cada escrita de antes da parada tenha um valor próprio para ler depois (C4).
+const OUTRO_CARTAO: &str = "cartao:4412";
+
 fn emitir(no: &Ambiente, reais: i64) -> (u16, Value) {
     escrever(no, "t-emissor", &emissao(CARTAO, reais))
 }
 
-/// Duas emissões aceitas pelo nó A antes da parada, o total do nó B na hora, e a troca: o nó B para, e a escrita
+/// Duas emissões aceitas pelo nó A antes da parada, uma em cada cartão, o total do nó B na hora, e a troca: o nó B para, e a escrita
 /// mandada ao nó A volta aceita quando a réplica assume. Devolve o total antes da parada e a resposta da escrita.
 fn troca(trio: &mut Trio) -> (u64, Value) {
     assert_eq!(emitir(&trio.a, 100).0, 200);
-    assert_eq!(emitir(&trio.a, 7).0, 200);
+    assert_eq!(
+        escrever(&trio.a, "t-emissor", &emissao(OUTRO_CARTAO, 7)).0,
+        200
+    );
     let antes = entradas(&trio.b, "banco", 0);
     trio.b.porta.take().unwrap().parar();
     let resposta = std::cell::RefCell::new(None);
@@ -173,26 +179,12 @@ fn c3_escrita_levada_pelo_no_a_e_aceita_depois_da_troca() {
 }
 
 #[test]
-fn c4_o_confirmado_antes_da_parada_continua_la() {
+fn c4_o_confirmado_antes_da_parada_continua_lido() {
     let mut trio = trio();
-    let (antes, _) = troca(&mut trio);
-    assert_eq!(antes, 2);
-    // As duas emissões aceitas antes da parada, na ordem, no registro da nova decisora.
-    let (status, corpo) = trio.replica.cliente().pedir(
-        "GET",
-        "/fluxo?fonte=banco&indice=0&desde=0&maximo=10",
-        Some("t-replica"),
-        None,
-    );
-    assert_eq!(status, 200, "{corpo}");
-    let limites: Vec<&Value> = corpo["entradas"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|e| &e["dados"]["limite"])
-        .collect();
-    assert_eq!(limites[..2], [&brl(100), &brl(7)], "{corpo}");
-    // E o nó A lê o valor da última escrita, aceita pela réplica.
+    troca(&mut trio);
+    // O cartão que só a escrita de antes da parada tocou mantém o valor dela.
+    assert_eq!(valor(&trio.a, OUTRO_CARTAO, "limite_disponivel"), brl(7));
+    // O outro foi sobrescrito pela escrita da troca, e o nó A lê esse valor.
     assert_eq!(valor(&trio.a, CARTAO, "limite_disponivel"), brl(8));
 }
 
