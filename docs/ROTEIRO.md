@@ -13,20 +13,22 @@ Fica fora do roteiro, como etapa posterior e mecânica (seção 14): pôr cada p
 
 ## Onde estamos
 
-Specs 01–24 fechadas, cada uma com veredito independente em `docs/specs/`. O ecossistema do diagrama roda em Rust numa
-máquina só:
+Specs 01–30 fechadas, cada uma com veredito independente em `docs/specs/`. O ecossistema do diagrama roda em Rust:
 
 - **Núcleo:** decisão, escrita em lote, segmentos, fotografias, índices e camadas.
 - **Leitores do fluxo:** vizinhança, avisos, encaminhador, cartório, inferência, colunar e esquecimento.
 - **Consulta e cotas:** consulta com orçamento e cotas.
 - **Porta e cofre:** a porta HTTP e o cofre por titular e finalidade.
 - **Réplica:** réplica com troca de decisor por arrendamento.
+- **Nós (segunda etapa):** as partições ficam em nós diferentes, um container por nó, com volume próprio. Cada nó
+  decide as suas partições e leva ao dono o resto, escritas, leituras e passos de acordo. Os leitores de cada nó
+  leem o fluxo de todos. A réplica de um nó roda em outro container e assume quando ele para.
 
-A réplica foi provada entre duas portas que falam por TCP. Elas rodam no mesmo processo de teste, e não em dois
-executáveis: é uma prova mais fraca que a prometida em "O objetivo".
+A prova mais fraca da primeira etapa está fechada: a troca de decisor agora acontece entre processos, em containers
+diferentes (spec 29).
 
-Os números estão na ARQUITETURA, seção 12, e o que eles pedem está na lista de lá. O passo seguinte é o que a seção 14
-deixa fora do roteiro: partições em máquinas reais e várias regiões.
+Os números estão na ARQUITETURA, seção 12, e o que eles pedem está na lista de lá. Nesta máquina os nós dividem o
+disco. O passo seguinte é medir em máquinas separadas e mover partições entre nós (decisão 1 da segunda etapa).
 
 ## A ordem
 
@@ -101,3 +103,10 @@ nó), e qualquer nó atende qualquer participante, levando o pedido ao nó dono.
    esperasse o de outro enquanto este o espera, os dois parariam.
 4. **O arrendamento fica num volume compartilhado** entre os containers de uma partição. Ele faz o papel do serviço de
    coordenação que máquinas reais usariam.
+5. **Cada nó guarda a vizinhança do ecossistema inteiro** (spec 28). O sentido de volta não fica só na partição da
+   entidade (ARQUITETURA 6), e a memória da vizinhança cresce com o ecossistema. Em troca, a travessia nunca salta
+   entre nós.
+6. **A réplica sucede um decisor e não o antecede** (spec 29). Ela só toma uma época se já existe alguma. Uma réplica
+   que sobe antes do decisor espera, em vez de tomar o lugar dele.
+7. **O nó que perdeu a época não volta sozinho** (spec 29). Para voltar, o operador o reconfigura como réplica da
+   nova decisora.
