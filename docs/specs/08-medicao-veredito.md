@@ -1,30 +1,30 @@
 # 08-medicao — veredito
 
-Base: `docs/specs/08-medicao.md` e `git diff def30a9..5c4895e -- .`. O programa não foi executado nesta verificação.
+Base: `docs/specs/08-medicao.md` e `git diff def30a9..39e125d -- nucleo/ docs/medicoes/ ARQUITETURA.md`. O programa não foi executado nesta verificação; o veredito se apoia no código de `nucleo/examples/medir.rs` e no relatório versionado `docs/medicoes/2026-12-06.md`.
 
 - **C1** — atendido
 - **C2** — atendido
 - **C3** — atendido
-- **C4** — não atendido
+- **C4** — atendido
 - **C5** — atendido
 - **C6** — atendido
 - **C7** — atendido
 - **C8** — atendido
 
-## Por quê
+## Porquê
 
-**C1.** `nucleo/examples/medir.rs` grava `docs/medicoes/{data}.md` (data AAAA-MM-DD em UTC) com `fs::write`, que é o último passo que pode falhar em `main`. Antes dele, todo erro é `unwrap`/`assert` e derruba o processo. O diff versiona `docs/medicoes/2026-12-06.md`, no formato exato que o programa gera. Por isso o relatório só existe se a execução terminou sem erro. A evidência é indireta: o comando não foi executado de novo nesta verificação.
+**C1.** `nucleo/examples/medir.rs` existe, e `main` grava `../docs/medicoes/{data}.md` (relativo a `CARGO_MANIFEST_DIR`), com `data` em `AAAA-MM-DD` (UTC). A gravação é o último passo de `main`, depois de todas as medições, e qualquer falha antes dela aborta por `unwrap`/`assert`. Então a existência de `docs/medicoes/2026-12-06.md`, num formato idêntico ao que o código gera (`{:.1} µs`, milhares com ponto, mesmas seções), mostra que uma execução chegou ao fim. Ressalva: nesta verificação não reexecutei `cargo run --release --example medir`.
 
-**C2.** A tabela "Vazão de escrita sincronizada" tem as linhas 1, 2, 4 e 8 e as colunas "Escritas/s (total)" e "Escritas/s (por partição)". Em `vazao(n)`, cada partição roda numa thread própria (`thread::scope` + `spawn`) e num diretório próprio (`t{i}/banco/p0`).
+**C2.** A seção "Vazão de escrita sincronizada" tem linhas para 1, 2, 4 e 8 partições, com colunas "Escritas/s (total)" e "Escritas/s (por partição)". Em `vazao(n)`, cada partição é criada dentro do seu próprio `escopo.spawn`, num diretório `t{i}/banco/p0`, e escreve por 3 s fixos via `Particao::escrever`. Que essa escrita sincroniza com o disco é afirmação do relatório e do contrato; o diff não mostra `escrever`.
 
-**C3.** A tabela "Latência de `ler`" tem mediana e p99 para 10.000, 100.000 e 1.000.000 entradas. Os números vêm de 100.000 leituras sorteadas por um gerador determinístico (xorshift com semente fixa).
+**C3.** A seção "Latência de `ler`" tem mediana e p99 para 10.000, 100.000 e 1.000.000 entradas, com 100.000 leituras sorteadas por `Sorteio`, um xorshift de semente fixa e, portanto, determinístico. `montar` cria registros com exatamente `n` entradas.
 
-**C4.** A tabela existe, com mediana e p99 para os três tamanhos. O instante consultado é sempre `n/2`. Pelo `montar`, com n = 10.000 e `LIMITE_DE_SEGMENTO` = 10.000, o registro tem um único segmento fechado com as posições 1 a 10.000, e o segmento aberto fica vazio. O instante 5.000 cai dentro do último segmento fechado, e não antes dele. Nesse tamanho, a medição não é feita "num instante anterior ao último segmento fechado", embora o texto do relatório afirme que é. Com 100 mil e 1 milhão de entradas a condição vale: o último segmento fechado começa em 90.001 e em 990.001, e o meio fica antes disso. Se o critério for lido como "num instante já arquivado em segmento fechado", o caso de 10 mil também passa. Pela letra do critério, não passa.
+**C4.** A seção "Latência de `ler_em`" tem mediana e p99 para os três tamanhos. O instante é `n/2`. Com `LIMITE_DE_SEGMENTO = 5.000`, todos os tamanhos são múltiplos de 5.000, então `montar` fecha todos os segmentos e deixa o aberto vazio. O último segmento fechado começa em `n − 4.999`, posição posterior a `n/2` nos três casos (5.001 > 5.000 no menor). O `assert!(valor.is_some())` garante que a leitura achou um valor. Ressalva: com 30 amostras, `percentil(…, 0.99)` devolve o índice 29, isto é, o máximo. A coluna "p99" é, na prática, o pior caso de 30.
 
-**C5.** A tabela "Abertura da partição (recuperação)" tem os três tamanhos, os tempos sem e com fotografia e uma coluna "Aplicadas" para cada caso. O valor vem de `particao.aplicadas_na_recuperacao`. A primeira abertura, que reconstrói os índices, fica fora das tabelas, e o relatório declara isso.
+**C5.** A seção "Abertura da partição (recuperação)" traz, para os três tamanhos, o tempo sem fotografia, as aplicadas sem fotografia, o tempo com fotografia e as aplicadas com fotografia. Essas aplicadas vêm de `particao.aplicadas_na_recuperacao`. A abertura "sem fotografia" é medida antes de `fotografar()`, num diretório novo. Ela vem depois de uma abertura de aquecimento, que reconstrói os índices, e essa exclusão está declarada no relatório.
 
-**C6.** A coluna "Aplicadas" da abertura com fotografia é 0 em 10.000, 100.000 e 1.000.000.
+**C6.** Na coluna "Aplicadas" com fotografia, o relatório mostra 0 para 10.000, 100.000 e 1.000.000.
 
-**C7.** A seção "Ambiente" registra o sistema operacional (windows, x86_64), os núcleos disponíveis (16), o perfil de compilação (release) e as entradas por segmento (10.000).
+**C7.** A seção "Ambiente" registra o sistema operacional (`windows (x86_64)`), os núcleos disponíveis (16), o perfil de compilação (`release`, derivado de `cfg!(debug_assertions)`) e as entradas por segmento (5.000).
 
-**C8.** A seção "O que não foi medido" lista quatro itens, cada um com o motivo: travessia em profundidade, escrita com várias partições no mesmo ecossistema, replicação e várias máquinas, e a primeira abertura de registros montados.
+**C8.** A seção "O que não foi medido" lista quatro itens, cada um com o motivo: travessia em profundidade, escrita com várias partições no mesmo `Ecossistema`, replicação e várias máquinas, e a primeira abertura de registros montados.
