@@ -286,3 +286,19 @@ fn c15_descer_de_novo_nao_move_nada() {
     assert_eq!(m.eco.descer(1).unwrap(), 3);
     assert_eq!(m.eco.descer(1).unwrap(), 0);
 }
+
+#[test]
+fn reabrir_com_o_frio_fora_do_ar_falha_em_vez_de_perder_entradas() {
+    let mut m = Mundo::novo(true);
+    frio_fora_do_ar(&mut m);
+    let dominio = Dominio::de_json(&dominio_da_compra().to_string()).unwrap();
+    let particoes = BTreeMap::from([("banco".to_string(), 1), ("marketplace".to_string(), 1)]);
+    let opcoes = Opcoes {
+        limite_de_segmento: LIMITE,
+        frio: Some(m.frio.clone()),
+        ..Opcoes::default()
+    };
+    let reaberto = Ecossistema::abrir(&m.morno, dominio, particoes, Box::new(|| 0), opcoes);
+    assert!(reaberto.is_err());
+    let _ = fs::remove_dir_all(m.frio.with_extension("fora"));
+}

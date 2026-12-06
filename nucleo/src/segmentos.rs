@@ -227,6 +227,16 @@ impl Segmentos {
             .chain(frios.iter().map(|n| (n.clone(), true)))
             .collect();
         nomes.sort();
+        // Desce sempre o começo do registro: se o primeiro segmento não começa em 1, uma parte dele não foi achada
+        // (o frio fora do ar, por exemplo). Abrir assim perderia entradas em silêncio.
+        if let Some((primeiro, _)) = nomes.first()
+            && primeiro.trim_end_matches(".jsonl").parse::<u64>().ok() != Some(1)
+        {
+            return Err(io::Error::other(format!(
+                "{}: faltam segmentos antes de {primeiro}; o armazenamento frio está acessível?",
+                base.display()
+            )));
+        }
         if !nomes.is_empty() {
             // O nome diz onde cada segmento começa; a quantidade sai da diferença para o seguinte. Só o índice do
             // último é lido, para a abertura não crescer com o número de segmentos (spec 04, intenção).
@@ -270,6 +280,16 @@ impl Segmentos {
         } else {
             Default::default()
         };
+        if let Some(primeira) = aberto.first()
+            && posicao_do_id(&primeira.id) != primeira_aberta
+        {
+            return Err(io::Error::other(format!(
+                "{}: o segmento aberto começa em {} e os fechados acabam em {}; o armazenamento frio está acessível?",
+                base.display(),
+                posicao_do_id(&primeira.id),
+                primeira_aberta - 1
+            )));
+        }
         let arquivo = OpenOptions::new()
             .create(true)
             .append(true)
@@ -390,6 +410,9 @@ impl Segmentos {
             }
             gravar_atomicamente(&destino, &bytes)?;
             if crc32fast::hash(&fs::read(&destino)?) != crc32fast::hash(&bytes) {
+                // A cópia ruim sai do frio: ao reabrir, ela não pode passar por uma descida interrompida.
+                fs::remove_file(&destino).or_else(ausente)?;
+                fs::remove_file(destino.with_extension("indice.json")).or_else(ausente)?;
                 return Err(io::Error::other(format!(
                     "a cópia fria de {} não confere",
                     morno.display()
