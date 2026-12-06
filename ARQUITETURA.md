@@ -313,17 +313,29 @@ ocupar o espaço caro.
 
 ## 12. Metas de desenho
 
-Metas de ordem de grandeza, a serem confirmadas pelo protótipo. **Não são medições.**
+Metas de ordem de grandeza. A coluna "medido" vem do núcleo em Rust numa máquina só, com disco local
+([docs/medicoes/2026-12-06.md](docs/medicoes/2026-12-06.md)); onde ela está vazia, ainda não há medição.
 
-| Operação | Meta |
-|---|---|
-| Leitura na superfície | Abaixo de 1 ms, da memória |
-| Escrita na superfície | Uma ida e volta de replicação na região: alguns ms |
-| Sentido de volta das ligações e avisos | Milissegundos depois da escrita |
-| Inferência por identificador e estrutural | Segundos |
-| Inferência semântica | Minutos, ou sob demanda |
-| Vazão de escrita | Linear no número de partições |
-| Escritas numa partição só | Mais de 90% |
+| Operação | Meta | Medido |
+|---|---|---|
+| Leitura na superfície | Abaixo de 1 ms, da memória | 0,5 µs de mediana e 1,1 µs de p99 com 1 milhão de entradas no registro |
+| Escrita na superfície | Uma ida e volta de replicação na região: alguns ms | Sem replicação: ~0,8 ms por escrita, dominado pela sincronização com o disco |
+| Sentido de volta das ligações e avisos | Milissegundos depois da escrita | |
+| Inferência por identificador e estrutural | Segundos | |
+| Inferência semântica | Minutos, ou sob demanda | |
+| Vazão de escrita | Linear no número de partições | **Não atingida num disco só:** 1.286/s com 1 partição, 4.549/s com 8 (3,5×) |
+| Escritas numa partição só | Mais de 90% | |
+| Leitura do histórico (`ler_em`) | — | **Lenta:** 0,77 s de mediana com 1 milhão de entradas; os índices dos segmentos são lidos do disco a cada chamada |
+| Recuperação | — | Com fotografia: 148 ms com 1 milhão de entradas; sem fotografia: 5,2 s |
+
+O que os números pedem, em ordem:
+
+1. **Agrupar escritas num único sync** (*group commit*): a vazão por partição é limitada pela sincronização com o
+   disco, não pela lógica de decisão. Várias escritas esperando podem ser sincronizadas juntas.
+2. **Índices de segmento em cache, com faixa de instantes:** `ler_em` não pode reler índices a cada chamada; um
+   segmento cuja faixa de instantes não alcança o instante pedido nem precisa ser aberto.
+3. **Partições em discos ou máquinas diferentes:** num disco só, as partições disputam o mesmo sync, e a vazão não
+   cresce em linha reta.
 
 ---
 
