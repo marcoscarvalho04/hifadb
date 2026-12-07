@@ -339,6 +339,7 @@ máquina; a latência de rede entre regiões não está nos números.
 | Escrita levada a outro nó | Uma ida e volta a mais | 1,17 ms de mediana e 2,75 ms de p99, contra 0,59 ms e 1,98 ms mandada ao dono: 0,6 ms a mais. A medição não separa as partes; a suspeita é a conexão HTTP nova aberta a cada pedido levado |
 | Nós em máquinas separadas | — | Três VMs `e2-standard-2` no GCP, uma partição por nó, medidas de uma quarta VM na mesma VPC: 12.067 escritas/s com 64 chamadores; escrita isolada mandada ao dono, 1,86 ms de mediana e 2,60 ms de p99; levada por outro nó, 4,96 ms e 8,88 ms |
 | Escrita levada entre máquinas, com conexões mantidas | Perto da mandada ao dono | Spec 32, mesma máquina e zona: levada por outro nó, 2,63 ms de mediana e 3,28 ms de p99, contra 2,08 ms e 2,89 ms mandada ao dono. O custo de levar caiu de 3,1 ms para 0,55 ms ([2026-12-06-nuvem-2.md](docs/medicoes/2026-12-06-nuvem-2.md)) |
+| Réplica e troca de decisor entre máquinas | Troca sem perder o confirmado | Spec 33, réplica de B em outra VM e arrendamento de 6 s num balde do GCS: a VM de B desligada, a primeira escrita aceita pela réplica chega 6,1 s depois de B parar de responder; nada do que foi aceito antes se perde, e a numeração continua. Com a cópia exigida na outra VM, a escrita mandada a B leva 13,7 ms de mediana e 18,1 ms de p99, e a vazão cai para 6.596 escritas/s ([2026-12-06-nuvem-3.md](docs/medicoes/2026-12-06-nuvem-3.md)) |
 
 O que os números pedem, em ordem:
 
@@ -346,6 +347,8 @@ O que os números pedem, em ordem:
 2. ~~**Índices de segmento em cache, com faixa de instantes**~~: feito na spec 10.
 3. **Fluxo com espera longa para a réplica:** a réplica pergunta de 10 em 10 ms. Um `/fluxo` que segure o pedido até
    haver entrada nova tira esse tempo da escrita com réplica exigida, e devolve a vazão com réplica para perto da sem.
+   Entre máquinas (spec 33), a escrita com a cópia exigida leva 13,7 ms, contra 2,1 ms sem réplica: a espera da
+   pergunta seguinte pesa mais que a rede.
 4. **Leitores da porta acordados pela escrita:** hoje andam a cada 50 ms, e o aviso espera a volta. Acordar os leitores
    quando o lote é sincronizado leva o aviso para a casa dos milissegundos.
 5. **Estado da inferência incremental:** a cada trecho, o inferidor regrava o estado inteiro (74 ms com 100.000

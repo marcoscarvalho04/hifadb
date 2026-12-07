@@ -13,7 +13,7 @@ Fica fora do roteiro, como etapa posterior e mecânica (seção 14): pôr cada p
 
 ## Onde estamos
 
-Specs 01–32 fechadas, cada uma com veredito independente em `docs/specs/`. O ecossistema do diagrama roda em Rust:
+Specs 01–33 fechadas, cada uma com veredito independente em `docs/specs/`. O ecossistema do diagrama roda em Rust:
 
 - **Núcleo:** decisão, escrita em lote, segmentos, fotografias, índices e camadas.
 - **Leitores do fluxo:** vizinhança, avisos, encaminhador, cartório, inferência, colunar e esquecimento.
@@ -28,8 +28,8 @@ A prova mais fraca da primeira etapa está fechada: a troca de decisor agora aco
 diferentes (spec 29).
 
 Os números estão na ARQUITETURA, seção 12, e o que eles pedem está na lista de lá. Os nós já foram medidos em máquinas
-separadas, no GCP (spec 31), e as conexões entre eles ficam mantidas (spec 32). Falta a réplica entre máquinas, que
-precisa de um arrendamento fora de volume local, e mover partições entre nós (decisão 1 da segunda etapa).
+separadas, no GCP (spec 31), as conexões entre eles ficam mantidas (spec 32), e a réplica de um nó assume de outra
+máquina, com o arrendamento num balde do GCS (spec 33). Falta mover partições entre nós (decisão 1 da segunda etapa).
 
 ## A ordem
 
