@@ -1,5 +1,5 @@
-"""Uma rodada na nuvem (spec 31): sobe os três nós e a testadora em VMs spot no GCP, espera os testes, grava o
-resultado e derruba tudo. Na nuvem só se mede; o funcionamento é conferido nos containers (specs 27 e 29).
+"""Uma rodada na nuvem (specs 31 e 33): sobe os três nós, a réplica do nó B e a testadora em VMs spot no GCP, espera
+a medição, desliga a VM do nó B quando a testadora pede, espera a troca de decisor, grava o resultado e derruba tudo.
 
     python nuvem/rodar.py [--sim] [--manter] [--projeto P] [--zona Z] [--maquina T]
 
@@ -20,6 +20,8 @@ from pathlib import Path
 AQUI = Path(__file__).resolve().parent
 RAIZ = AQUI.parent
 FIM = "=== novo-db: fim ==="
+DESLIGUE = "=== novo-db: desligue o no-b ==="
+NOS = ("no-a", "no-b", "no-b-replica", "no-c")
 PRAZO_DOS_TESTES = 30 * 60
 
 
@@ -50,7 +52,7 @@ def main() -> int:
     regiao = zona.rsplit("-", 1)[0]
     maquina = argumento("--maquina", "e2-standard-2")
     etiqueta = rodar("git", "rev-parse", "--short", "HEAD", capturar=True).strip()
-    print(f"Projeto {projeto}, zona {zona}: 4 VMs spot {maquina}, uma VPC, um repositório de imagens.")
+    print(f"Projeto {projeto}, zona {zona}: 5 VMs spot {maquina}, uma VPC, um repositório de imagens e um balde.")
     if "--sim" not in sys.argv and input("Criar? [s/N] ").strip().lower() != "s":
         return 1
 
@@ -72,11 +74,17 @@ def main() -> int:
 
         inicio = time.monotonic()
         serial = ""
+        desligado = False
         while FIM not in serial:
             if time.monotonic() - inicio > PRAZO_DOS_TESTES:
                 print("a testadora não terminou no prazo")
                 return 1
-            time.sleep(20)
+            if DESLIGUE in serial and not desligado:
+                # Pelo plano de controle: nenhuma entrada nas VMs é aberta para isso (spec 33).
+                rodar("gcloud", "compute", "instances", "stop", "no-b", "--async", f"--zone={zona}",
+                      f"--project={projeto}")
+                desligado = True
+            time.sleep(10)
             serial = rodar("gcloud", "compute", "instances", "get-serial-port-output", "testadora",
                            f"--zone={zona}", f"--project={projeto}", capturar=True).replace("\r", "")
             print(f"  esperando a testadora ({time.monotonic() - inicio:.0f} s)", flush=True)
@@ -88,7 +96,7 @@ def main() -> int:
             # Sem medição, o arquivo não é gravado; o que ajuda a entender a falha vem antes do destroy.
             erros, _ = trecho(serial, "=== novo-db: erros ===\n", FIM)
             print(f"a medição saiu com {saida_da_medicao}:\n{erros}")
-            for no in ("no-a", "no-b", "no-c"):
+            for no in NOS:
                 serial_do_no = rodar("gcloud", "compute", "instances", "get-serial-port-output", no,
                                      f"--zone={zona}", f"--project={projeto}", capturar=True)
                 print(f"--- fim da porta serial de {no} ---")
@@ -102,7 +110,7 @@ def main() -> int:
             destino = destino.with_name(f"{hoje}-nuvem-{rodada}.md")
             rodada += 1
         destino.write_text(
-            f"{medicao}\n\nGerado por `python nuvem/rodar.py` (spec 31), commit {etiqueta}, com 4 VMs spot "
+            f"{medicao}\n\nGerado por `python nuvem/rodar.py` (specs 31 e 33), commit {etiqueta}, com 5 VMs spot "
             f"`{maquina}` em `{zona}`, criadas para a rodada e derrubadas no fim.\n",
             encoding="utf-8", newline="\n")
         print(f"gravado em {destino}")

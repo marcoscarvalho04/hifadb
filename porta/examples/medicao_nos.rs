@@ -3,6 +3,10 @@
 //!
 //!     cargo run --release --example medicao_nos -p porta [-- --containers]
 //!     medicao_nos --contra a=no-a:7000,b=no-b:7000,c=no-c:7000 --mapa config/no-a.json [--rotulo T] [--saida -]
+//!                 [--troca b]
+//!
+//! Com `--troca b` (spec 33), depois da medição: escritas para `banco/p1` pelo nó a, a marca na saída de erro para
+//! quem roda desligar a máquina do nó b, a espera da réplica assumir, e as conferências.
 
 #[path = "../tests/comum.rs"]
 mod comum;
@@ -313,6 +317,28 @@ fn medir_nos_externos(contra: &str) {
     )
     .unwrap();
     escrever_externos(&mut s, &mut medido);
+    let mut conferido = true;
+    if let Some(parado) = argumento("--troca") {
+        let nome_de = |no: &str| {
+            contra
+                .split(',')
+                .find_map(|par| par.strip_prefix(&format!("{no}=")))
+                .unwrap_or_else(|| panic!("--troca {no}: o nó não está em --contra"))
+                .to_string()
+        };
+        let entrada = enderecos
+            .iter()
+            .map(|(no, _)| no.as_str())
+            .find(|no| *no != parado)
+            .unwrap();
+        conferido = troca(
+            &mut s,
+            &nome_de(entrada),
+            entrada,
+            &nome_de(&parado),
+            &parado,
+        );
+    }
     match argumento("--saida").as_deref() {
         None | Some("-") => print!("{s}"),
         Some(arquivo) => {
@@ -320,6 +346,149 @@ fn medir_nos_externos(contra: &str) {
             print!("{s}");
         }
     }
+    if !conferido {
+        std::process::exit(2);
+    }
+}
+
+/// A marca que pede a quem roda a medição para desligar a máquina do nó (spec 33).
+const DESLIGUE: &str = "=== novo-db: desligue o no-b ===";
+
+fn pedir_a(
+    cliente: &porta::http::Cliente,
+    endereco: &str,
+    metodo: &str,
+    alvo: &str,
+    token: &str,
+    corpo: Option<&Value>,
+) -> std::io::Result<(u16, Value)> {
+    let corpo = corpo.map(|c| c.to_string().into_bytes());
+    cliente.chamar(
+        endereco,
+        metodo,
+        alvo,
+        token,
+        corpo.as_deref(),
+        Duration::from_secs(5),
+    )
+}
+
+fn posicao(id: &Value) -> u64 {
+    id.as_str()
+        .and_then(|i| i.rsplit('/').next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0)
+}
+
+/// A troca de decisor entre máquinas: escritas para `banco/p1` mandadas a `entrada`, o desligamento da máquina de
+/// `parado` (pedido pela marca na saída de erro), a primeira escrita aceita depois, e as conferências. Escreve a seção
+/// do relatório e devolve se todas as conferências passaram.
+fn troca(
+    s: &mut String,
+    entrada: &str,
+    nome_da_entrada: &str,
+    parado: &str,
+    nome_do_parado: &str,
+) -> bool {
+    let cliente = porta::http::Cliente::novo();
+    // O primeiro cartão de banco/p1 é o da escrita isolada; a troca usa os seguintes.
+    let cartoes = cartoes(1, 5);
+    let antes: Vec<(String, i64, u64)> = cartoes[1..4]
+        .iter()
+        .zip(21..)
+        .map(|(cartao, reais)| {
+            let (status, corpo) = pedir_a(
+                &cliente,
+                entrada,
+                "POST",
+                "/escrever",
+                "t-emissor",
+                Some(&emissao(cartao, reais)),
+            )
+            .expect("escrita antes do desligamento");
+            assert_eq!(status, 200, "escrita antes do desligamento: {corpo}");
+            (cartao.clone(), reais, posicao(&corpo["id"]))
+        })
+        .collect();
+    let ultima = antes.iter().map(|(_, _, p)| *p).max().unwrap();
+
+    eprintln!("{DESLIGUE}");
+    let limite = Instant::now() + Duration::from_secs(600);
+    let parou = loop {
+        match pedir_a(&cliente, parado, "GET", "/saude", "t-leitor", None) {
+            Ok((200, _)) => {}
+            _ => break Instant::now(),
+        }
+        assert!(
+            Instant::now() < limite,
+            "o nó {nome_do_parado} não parou em 10 min"
+        );
+        thread::sleep(Duration::from_millis(100));
+    };
+    eprintln!("o nó {nome_do_parado} parou de responder");
+    let depois = &cartoes[4];
+    let limite = Instant::now() + Duration::from_secs(120);
+    let (aceita, id) = loop {
+        if let Ok((200, corpo)) = pedir_a(
+            &cliente,
+            entrada,
+            "POST",
+            "/escrever",
+            "t-emissor",
+            Some(&emissao(depois, 24)),
+        ) {
+            break (Instant::now(), corpo["id"].clone());
+        }
+        assert!(
+            Instant::now() < limite,
+            "nenhuma escrita aceita 2 min depois de o nó {nome_do_parado} parar"
+        );
+        thread::sleep(Duration::from_millis(50));
+    };
+    let lidos = antes
+        .iter()
+        .filter(|(cartao, reais, _)| {
+            let alvo =
+                format!("/ler?entidade={cartao}&relacao=limite_disponivel&proposito=atendimento");
+            matches!(
+                pedir_a(&cliente, entrada, "GET", &alvo, "t-leitor", None),
+                Ok((200, corpo)) if corpo["valor"] == brl(*reais)
+            )
+        })
+        .count();
+    let seguinte = posicao(&id) == ultima + 1;
+    let sim = |ok: bool| if ok { "sim" } else { "**não**" };
+
+    writeln!(s, "## Troca de decisor entre máquinas (spec 33)\n").unwrap();
+    writeln!(
+        s,
+        "O nó {nome_do_parado} e a réplica dele ficam em VMs diferentes, com o arrendamento num balde do GCS. Com \
+         {} escritas para `banco/p1` aceitas pelo nó {nome_da_entrada}, a VM do nó {nome_do_parado} é desligada; as \
+         escritas seguintes, mandadas ao nó {nome_da_entrada}, esperam a réplica assumir.\n",
+        antes.len()
+    )
+    .unwrap();
+    writeln!(s, "| Conferência | Resultado |\n|---|---|").unwrap();
+    writeln!(
+        s,
+        "| Do nó {nome_do_parado} parar de responder à primeira escrita aceita | **{:.1} s** |",
+        aceita.duration_since(parou).as_secs_f64()
+    )
+    .unwrap();
+    writeln!(
+        s,
+        "| Valores de antes do desligamento lidos pelo nó {nome_da_entrada} | {lidos} de {} |",
+        antes.len()
+    )
+    .unwrap();
+    writeln!(
+        s,
+        "| Posição da primeira escrita depois da troca | {} (a última antes: {ultima}; seguinte: {}) |\n",
+        posicao(&id),
+        sim(seguinte)
+    )
+    .unwrap();
+    lidos == antes.len() && seguinte
 }
 
 fn main() {

@@ -1,5 +1,6 @@
-# Os três nós da porta em VMs spot, uma por nó, e a testadora, na mesma VPC (spec 31). Sobe e desce com
-# nuvem/rodar.py; nada aqui fica no ar depois da rodada.
+# Os três nós da porta em VMs spot, uma por nó, a réplica do nó B em outra, e a testadora, na mesma VPC (specs 31 e
+# 33). O arrendamento de B e da réplica fica num balde do GCS. Sobe e desce com nuvem/rodar.py; nada aqui fica no ar
+# depois da rodada.
 
 terraform {
   required_version = ">= 1.6"
@@ -26,12 +27,28 @@ locals {
   porta    = "${local.imagens}/porta:${var.etiqueta}"
   testador = "${local.imagens}/testador:${var.etiqueta}"
   config   = "${path.module}/../implantacao/config"
-  nos      = toset(["a", "b", "c"])
+  # B e a réplica disputam o arrendamento no balde, e não num volume (spec 33).
+  arrendamento = {
+    gcs        = { balde = google_storage_bucket.arrendamento.name, prefixo = "no-b" }
+    duracao_ms = 2000
+  }
+  nos = {
+    "no-a" = file("${local.config}/no-a.json")
+    "no-b" = jsonencode(merge(jsondecode(file("${local.config}/no-b-com-replica.json")), {
+      arrendamento = merge(local.arrendamento, { dono = "no-b" })
+    }))
+    "no-b-replica" = jsonencode(merge(jsondecode(file("${local.config}/no-b-replica.json")), {
+      arrendamento = merge(local.arrendamento, { dono = "no-b-replica" })
+    }))
+    "no-c" = file("${local.config}/no-c.json")
+  }
 }
 
 # As APIs ficam ligadas no destroy: desligar uma API que o projeto já usava quebraria outra coisa.
 resource "google_project_service" "api" {
-  for_each           = toset(["compute.googleapis.com", "artifactregistry.googleapis.com", "iam.googleapis.com"])
+  for_each = toset([
+    "compute.googleapis.com", "artifactregistry.googleapis.com", "iam.googleapis.com", "storage.googleapis.com",
+  ])
   service            = each.value
   disable_on_destroy = false
 }
@@ -55,6 +72,23 @@ resource "google_artifact_registry_repository_iam_member" "leitura" {
   location   = var.regiao
   role       = "roles/artifactregistry.reader"
   member     = "serviceAccount:${google_service_account.vms.email}"
+}
+
+# O arrendamento do nó B e da réplica dele (spec 33). O destroy apaga o balde com o que estiver nele.
+resource "google_storage_bucket" "arrendamento" {
+  name                        = "${var.projeto}-novo-db-arrendamento"
+  location                    = var.regiao
+  force_destroy               = true
+  uniform_bucket_level_access = true
+  public_access_prevention    = "enforced"
+  depends_on                  = [google_project_service.api]
+}
+
+# A conta das VMs lê e grava objetos só neste balde: o papel é dado no balde, não no projeto.
+resource "google_storage_bucket_iam_member" "arrendamento" {
+  bucket = google_storage_bucket.arrendamento.name
+  role   = "roles/storage.objectAdmin"
+  member = "serviceAccount:${google_service_account.vms.email}"
 }
 
 resource "google_compute_network" "rede" {
@@ -86,7 +120,7 @@ resource "google_compute_firewall" "porta" {
 
 resource "google_compute_instance" "no" {
   for_each     = local.nos
-  name         = "no-${each.key}"
+  name         = each.key
   machine_type = var.tipo_de_maquina
   tags         = ["novo-db"]
 
@@ -118,12 +152,16 @@ resource "google_compute_instance" "no" {
     user-data = templatefile("${path.module}/no.yaml.tftpl", {
       registro = local.registro
       imagem   = local.porta
-      no       = filebase64("${local.config}/no-${each.key}.json")
+      no       = base64encode(each.value)
       dominio  = filebase64("${local.config}/dominio.json")
     })
   }
 
-  depends_on = [google_artifact_registry_repository_iam_member.leitura, google_compute_firewall.porta]
+  depends_on = [
+    google_artifact_registry_repository_iam_member.leitura,
+    google_storage_bucket_iam_member.arrendamento,
+    google_compute_firewall.porta,
+  ]
 }
 
 resource "google_compute_instance" "testadora" {
@@ -158,7 +196,7 @@ resource "google_compute_instance" "testadora" {
     user-data = templatefile("${path.module}/testadora.yaml.tftpl", {
       registro = local.registro
       imagem   = local.testador
-      rotulo   = "${var.tipo_de_maquina} em ${var.zona}, VMs spot com Container-Optimized OS e disco pd-balanced"
+      rotulo   = "${var.tipo_de_maquina} em ${var.zona}, VMs spot com Container-Optimized OS e disco pd-balanced; o nó B exige a cópia na réplica, em outra VM, e o arrendamento dos dois fica num balde do GCS"
     })
   }
 
