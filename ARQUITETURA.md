@@ -355,8 +355,11 @@ O que os números pedem, em ordem:
    réplica ficou igual: 13.202 escritas/s, contra 13.269, na mediana de cinco rodadas
    ([2026-12-07-final-2.md](docs/medicoes/2026-12-07-final-2.md)). A vizinhança continua a cada 50 ms: acordá-la a cada
    lote levava o disco das escritas.
-5. **Estado da inferência incremental:** a cada trecho, o inferidor regrava o estado inteiro (74 ms com 100.000
-   entidades). Gravar só o que mudou deixa o custo proporcional à mudança, e não ao tamanho.
+5. ~~**Estado da inferência incremental**~~: feito na spec 36. O inferidor anexa a um diário só o que cada trecho mudou, e
+   regrava o estado inteiro só quando o diário passa do tamanho dele. Com 100.000 entidades indexadas, uma entidade nova
+   vira entendimento em 3,1 ms de mediana, contra 77 ms ([2026-12-07-final-3.md](docs/medicoes/2026-12-07-final-3.md)).
+   A indexação inicial das 100.000, um trecho só, ficou cerca de 25% mais lenta: ela grava no diário e regrava o
+   estado.
 6. ~~**Partições em máquinas diferentes**~~: feito na segunda etapa (specs 25 a 30), com o mapa de partições por nó.
    Nesta máquina os nós ainda dividem o disco, e a vazão de três nós fica em 1,3 vez a de um. Medir em máquinas
    separadas é o que falta para saber se ela cresce em linha reta.
