@@ -164,6 +164,11 @@ impl Avisos {
         Ok(())
     }
 
+    /// Se alguém está inscrito: sem inscritos, nenhuma escrita produz aviso.
+    pub fn tem_inscritos(&self) -> bool {
+        !self.inscricoes.is_empty()
+    }
+
     fn gravar_inscricoes(&self) -> io::Result<()> {
         let conteudo = serde_json::to_vec(&self.inscricoes).map_err(io::Error::other)?;
         gravar_atomicamente(&self.diretorio.join("inscricoes.json"), &conteudo)

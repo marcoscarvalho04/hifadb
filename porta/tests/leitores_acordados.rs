@@ -1,0 +1,117 @@
+//! Spec 35-leitores-acordados, critérios C1 a C3: a escrita acorda os leitores da porta, e o aviso chega em
+//! milissegundos, sem esperar a volta de 50 ms.
+
+mod comum;
+
+use std::time::{Duration, Instant};
+
+use comum::*;
+use porta::{Configuracao, Origem, Participante};
+use serde_json::json;
+
+const ESCRITAS: usize = 20;
+
+fn mediana(mut amostras: Vec<Duration>) -> Duration {
+    amostras.sort();
+    amostras[amostras.len() / 2]
+}
+
+fn emitir(a: &Ambiente, reais: i64) {
+    let (status, corpo) = a.cliente().pedir(
+        "POST",
+        "/escrever",
+        Some("t-emissor"),
+        Some(&emissao(CARTAO, reais)),
+    );
+    assert_eq!(status, 200, "{corpo}");
+}
+
+fn inscrever(a: &Ambiente) {
+    let inscricao = json!({"relacao": "limite_disponivel", "proposito": "atendimento"});
+    let (status, corpo) =
+        a.cliente()
+            .pedir("POST", "/inscrever", Some("t-risco"), Some(&inscricao));
+    assert_eq!(status, 200, "{corpo}");
+}
+
+/// Para cada escrita em `escrita`, quanto leva da resposta dela até o aviso chegar a quem espera em `aviso`.
+fn latencias(escrita: &Ambiente, aviso: &Ambiente) -> Vec<Duration> {
+    let mut desde = 0;
+    let mut cliente = aviso.cliente();
+    (1..=ESCRITAS as i64)
+        .map(|reais| {
+            emitir(escrita, reais);
+            let inicio = Instant::now();
+            loop {
+                let alvo = format!("/avisos?desde={desde}&esperar=2000");
+                let (status, corpo) = cliente.pedir("GET", &alvo, Some("t-risco"), None);
+                assert_eq!(status, 200, "{corpo}");
+                let chegaram = corpo["avisos"].as_array().unwrap().len();
+                desde += chegaram;
+                if chegaram > 0 {
+                    return inicio.elapsed();
+                }
+                assert!(
+                    inicio.elapsed() < Duration::from_secs(5),
+                    "o aviso não chegou"
+                );
+            }
+        })
+        .collect()
+}
+
+fn com_replica_autorizada(c: &mut Configuracao) {
+    c.participantes.insert(
+        "t-replica".into(),
+        Participante {
+            nome: "sistema:replica".into(),
+            propositos: Default::default(),
+            replica: true,
+        },
+    );
+}
+
+#[test]
+fn c1_aviso_de_escrita_deste_no_em_menos_de_20_ms() {
+    let a = Ambiente::novo();
+    inscrever(&a);
+    let mediana = mediana(latencias(&a, &a));
+    assert!(mediana < Duration::from_millis(20), "mediana {mediana:?}");
+}
+
+#[test]
+fn c2_atraso_dos_avisos_zera_em_menos_de_20_ms() {
+    let a = Ambiente::novo();
+    inscrever(&a);
+    let amostras = (1..=ESCRITAS as i64)
+        .map(|reais| {
+            emitir(&a, reais);
+            let inicio = Instant::now();
+            loop {
+                let (_, saude) = a.cliente().pedir("GET", "/saude", Some("t-risco"), None);
+                if saude["atraso"]["avisos"] == json!(0) {
+                    return inicio.elapsed();
+                }
+                assert!(inicio.elapsed() < Duration::from_secs(5), "{saude}");
+            }
+        })
+        .collect();
+    let mediana = mediana(amostras);
+    assert!(mediana < Duration::from_millis(20), "mediana {mediana:?}");
+}
+
+#[test]
+fn c3_fluxo_aplicado_na_replica_acorda_os_leitores_dela() {
+    let decisor = Ambiente::com(com_replica_autorizada);
+    let endereco = decisor.endereco().to_string();
+    let replica = Ambiente::com(|c| {
+        com_replica_autorizada(c);
+        c.replica_de = Some(Origem {
+            endereco,
+            token: "t-replica".into(),
+        });
+    });
+    inscrever(&replica);
+    let mediana = mediana(latencias(&decisor, &replica));
+    assert!(mediana < Duration::from_millis(20), "mediana {mediana:?}");
+}

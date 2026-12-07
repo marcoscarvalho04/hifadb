@@ -1,8 +1,8 @@
 # 35-leitores-acordados
 
 ## Intenção
-Os leitores da porta (vizinhança e avisos) deixam de esperar a volta de 50 ms para ler uma escrita deste nó: o decisor
-os acorda quando o lote é sincronizado. Um inscrito passa a receber o aviso em milissegundos. É o item 4 da
+O leitor de avisos da porta deixa de esperar a volta de 50 ms para ler uma escrita deste nó: o decisor o acorda
+quando o lote é sincronizado. Um inscrito passa a receber o aviso em milissegundos. É o item 4 da
 ARQUITETURA (seção 12); hoje o aviso leva 66 ms de mediana (`docs/medicoes/2026-12-06-final.md`).
 
 ## Depende de
@@ -11,17 +11,24 @@ ARQUITETURA (seção 12); hoje o aviso leva 66 ms de mediana (`docs/medicoes/202
 ## Critérios
 - [ ] **C1** `[performance]` — Um inscrito que espera avisos neste nó recebe o aviso de uma escrita deste nó com mediana abaixo de 20 ms, contada da resposta da escrita, em 20 escritas.
 - [ ] **C2** `[performance]` — Logo depois de uma escrita deste nó, o atraso dos avisos em `/saude` chega a 0 em menos de 20 ms.
-- [ ] **C3** `[performance]` — Numa réplica, a entrada aplicada pelo fluxo também acorda os leitores: o inscrito na réplica recebe o aviso de uma escrita feita no decisor em menos de 100 ms de mediana.
+- [ ] **C3** `[performance]` — Numa réplica, a entrada aplicada pelo fluxo também acorda os leitores: o inscrito na réplica recebe o aviso de uma escrita feita no decisor com mediana abaixo de 20 ms, em 20 escritas.
 - [ ] **C4** `[confiabilidade]` — Sem escrita deste nó, os leitores continuam andando a cada 50 ms: os testes de `porta/tests/leitores_entre_nos.rs` passam.
 - [ ] **C5** `[performance]` — Na medição desta máquina (`medicao_final`), o aviso pela porta tem mediana abaixo de 10 ms.
+- [ ] **C6** `[performance]` — Em 5 rodadas de `medicao_final`, a mediana da vazão com uma réplica exigida fica acima de 11.000 escritas/s. Antes desta spec, as 5 rodadas do commit f4820c0 deram de 11.836 a 13.833.
 
 ## Contrato técnico
 - **O decisor** manda `Leitura::Acordar` à thread dos leitores uma vez por volta em que sincronizou escritas ou
   aplicou fluxo, e nunca espera por ela (canal sem limite, envio sem bloqueio).
-- **A thread dos leitores** anda assim que recebe o `Acordar`. Vários `Acordar` na mesma volta contam como um só, e o
-  intervalo de 50 ms continua valendo para as partições de outros nós.
+- **A thread dos leitores**, ao receber o `Acordar`, faz andar só o leitor de avisos, e só se há alguém inscrito.
+  Vários `Acordar` na mesma volta contam como um só. A volta inteira (avisos e vizinhança) continua a cada 50 ms, também
+  para as partições de outros nós.
+- **Por que só os avisos:** cada volta de um leitor grava no disco antes de confirmar, com 2 a 3 syncs. Acordar a
+  vizinhança e os avisos a cada lote, sem inscritos, derrubou a vazão com réplica de cerca de 13.000 para entre 1.500 e
+  10.700 escritas/s nesta máquina. O disco fica disputado, e a renovação do arrendamento atrasa junto.
 
 ## Fora de escopo
+- Acordar a vizinhança pela escrita. A travessia de volta continua com até 50 ms de atraso, porque o custo de cada volta
+  é o disco, e a meta da seção 12 que pede milissegundos é a do aviso.
 - Acordar os leitores de um nó com a escrita de outro nó: a malha continua lendo as partições de fora a cada 50 ms.
   Para isso, a malha teria de esperar pela rede sem travar a thread dos leitores.
 

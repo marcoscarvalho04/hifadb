@@ -21,7 +21,16 @@ pub enum Leitura {
     Avisos(String, u64, usize, Instant, Resposta<Vec<Aviso>>),
     /// O que a vizinhança e os avisos ainda não leram.
     Atrasos(Resposta<(u64, u64)>),
+    /// O decisor sincronizou escritas ou aplicou fluxo: os leitores andam já, sem esperar o intervalo (spec 35).
+    Acordar,
     Parar,
+}
+
+/// O que as leituras de uma volta pedem.
+#[derive(Default)]
+struct Pedidos {
+    acordar: bool,
+    parar: bool,
 }
 
 /// Um pedido de avisos com a conexão aberta: nome, desde, máximo, prazo.
@@ -61,11 +70,17 @@ impl Leitores {
                 Err(RecvTimeoutError::Disconnected) => break,
             }
             chegadas.extend(leituras.try_iter());
-            let parar = self.atender(chegadas);
+            let Pedidos { acordar, parar } = self.atender(chegadas);
+            // A volta inteira, a cada intervalo: também para as partições de outros nós, que nenhuma escrita daqui
+            // acorda.
             if parar || ultima_volta.is_none_or(|u| u.elapsed() >= INTERVALO_DOS_LEITORES) {
-                let _ = self.vizinhanca.processar_pendentes(&self.malha, 10_000);
                 let _ = self.avisos.processar_pendentes(&self.malha, 10_000);
+                let _ = self.vizinhanca.processar_pendentes(&self.malha, 10_000);
                 ultima_volta = Some(Instant::now());
+            } else if acordar && self.avisos.tem_inscritos() {
+                // A escrita acorda só os avisos, e só com alguém inscrito: cada volta de um leitor grava no disco
+                // antes de confirmar, e acordar todos a cada lote tira o disco das escritas (spec 35).
+                let _ = self.avisos.processar_pendentes(&self.malha, 10_000);
             }
             self.responder_esperas(parar);
             if parar {
@@ -74,9 +89,9 @@ impl Leitores {
         }
     }
 
-    /// Devolve se pediram para parar.
-    fn atender(&mut self, chegadas: Vec<Leitura>) -> bool {
-        let mut parar = false;
+    /// Vários `Acordar` na mesma volta contam como um.
+    fn atender(&mut self, chegadas: Vec<Leitura>) -> Pedidos {
+        let mut pedidos = Pedidos::default();
         for leitura in chegadas {
             match leitura {
                 Leitura::Atravessar(travessia, r) => {
@@ -99,10 +114,11 @@ impl Leitores {
                         self.avisos.atraso(&self.malha),
                     )));
                 }
-                Leitura::Parar => parar = true,
+                Leitura::Acordar => pedidos.acordar = true,
+                Leitura::Parar => pedidos.parar = true,
             }
         }
-        parar
+        pedidos
     }
 
     fn responder_esperas(&mut self, todas: bool) {

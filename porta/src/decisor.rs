@@ -14,6 +14,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nucleo::{Acontecimento, Decisao, Dominio, Ecossistema, Entrada, Opcoes, Valor};
 
+use crate::leitores::Leitura;
+
 /// De quanto em quanto tempo os leitores andam, mesmo com escritas chegando sem parar.
 pub const INTERVALO_DOS_LEITORES: Duration = Duration::from_millis(50);
 /// O mais que a resposta de uma escrita espera a réplica (spec 23).
@@ -106,6 +108,8 @@ pub struct Abertura {
     /// As partições que este nó decide; as outras são de outros nós (spec 25).
     pub locais: BTreeSet<(String, u32)>,
     pub papel: Papel,
+    /// A thread dos leitores, acordada a cada volta que muda o registro (spec 35).
+    pub leitores: Sender<Leitura>,
 }
 
 struct Decisor {
@@ -117,6 +121,7 @@ struct Decisor {
     leituras_esperando: Vec<LeituraEsperando>,
     /// Pedidos de fluxo sem entrada nova ainda, que esperam até o prazo deles (spec 34).
     fluxos_esperando: Vec<(PedidoDeFluxo, RespostaDeFluxo)>,
+    leitores: Sender<Leitura>,
 }
 
 fn texto(e: io::Error) -> String {
@@ -150,6 +155,7 @@ pub fn rodar(abertura: Abertura, ordens: Receiver<Ordem>, pronto: Sender<Result<
             escritas_esperando: Vec::new(),
             leituras_esperando: Vec::new(),
             fluxos_esperando: Vec::new(),
+            leitores: abertura.leitores,
         })
     })();
     let mut decisor = match decisor {
@@ -186,6 +192,8 @@ pub fn rodar(abertura: Abertura, ordens: Receiver<Ordem>, pronto: Sender<Result<
 impl Decisor {
     /// Escritas primeiro, todas num lote; depois o resto, na ordem de chegada. Devolve se pediram para parar.
     fn atender(&mut self, chegadas: Vec<Ordem>) -> bool {
+        // Escritas sincronizadas ou fluxo aplicado: os leitores leem já (spec 35).
+        let mut registro_mudou = false;
         let mut escritas: Vec<(Vec<Acontecimento>, Resposta<Vec<Decisao>>)> = Vec::new();
         let mut outras = Vec::new();
         for ordem in chegadas {
@@ -208,6 +216,7 @@ impl Decisor {
                 .collect();
             match self.eco.escrever_lote(&lote) {
                 Ok(decisoes) => {
+                    registro_mudou = true;
                     let mut decisoes = decisoes.into_iter();
                     for (l, resposta) in escritas {
                         let suas: Vec<Decisao> = decisoes.by_ref().take(l.len()).collect();
@@ -254,7 +263,9 @@ impl Decisor {
                     ));
                 }
                 Ordem::Replicar(entradas, r) => {
-                    let _ = r.send(self.eco.replicar(&entradas).map_err(texto));
+                    let aplicado = self.eco.replicar(&entradas).map_err(texto);
+                    registro_mudou |= aplicado.is_ok();
+                    let _ = r.send(aplicado);
                 }
                 Ordem::Totais(r) => {
                     let totais = self
@@ -279,6 +290,10 @@ impl Decisor {
                 },
                 Ordem::Parar => parar = true,
             }
+        }
+        if registro_mudou {
+            // O canal não tem limite: o decisor nunca espera os leitores.
+            let _ = self.leitores.send(Leitura::Acordar);
         }
         parar
     }
@@ -448,6 +463,7 @@ mod testes {
             particoes: BTreeMap::from([("banco".into(), 1), ("marketplace".into(), 1)]),
             locais: BTreeSet::from([("banco".into(), 0), ("marketplace".into(), 0)]),
             papel,
+            leitores: mpsc::channel().0,
         };
         let (ordens, recebidas) = mpsc::channel();
         let (pronto, aberto) = mpsc::channel();

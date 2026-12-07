@@ -201,7 +201,10 @@ impl Porta {
                     .spawn(move || renovar_enquanto(tomado, &pode, &parando))?,
             );
         }
+        // O canal dos leitores existe antes do decisor, que os acorda a cada escrita (spec 35).
+        let (leituras, para_os_leitores) = mpsc::channel();
         let abertura = Abertura {
+            leitores: leituras.clone(),
             diretorio: configuracao.diretorio.clone(),
             dominio: dominio.clone(),
             particoes: configuracao.particoes.clone(),
@@ -234,7 +237,6 @@ impl Porta {
                     })?,
             );
         }
-        let (leituras, para_os_leitores) = mpsc::channel();
         let contexto = Arc::new(Contexto {
             ordens: ordens.clone(),
             leituras: leituras.clone(),
