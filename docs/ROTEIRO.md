@@ -29,7 +29,7 @@ diferentes (spec 29).
 
 Os números estão na ARQUITETURA, seção 12, e o que eles pedem está na lista de lá. Os nós já foram medidos em máquinas
 separadas, no GCP (spec 31), as conexões entre eles ficam mantidas (spec 32), e a réplica de um nó assume de outra
-máquina, com o arrendamento num balde do GCS (spec 33). Falta mover partições entre nós (decisão 1 da segunda etapa).
+máquina, com o arrendamento num balde do GCS (spec 33). Uma partição já muda de nó sem parar nenhum (spec 38).
 
 ## A ordem
 
@@ -100,7 +100,8 @@ nó), e qualquer nó atende qualquer participante, levando o pedido ao nó dono.
 ### Decisões tomadas sem gate (segunda etapa)
 
 1. **Mapa fixo na configuração.** Cada nó recebe o mapa inteiro. Mover partição entre nós (rebalancear, ARQUITETURA 4)
-   fica para depois.
+   fica para depois. Feito na terceira volta (spec 38): o mapa da configuração é a versão 0, e cada mudança grava a
+   seguinte no diretório do nó.
 2. **Um token dos nós.** Os nós se identificam por um segredo comum. O nó de entrada confere autor (P15) e propósito
    (P18); o nó dono confia no nó de entrada e não confere de novo.
 3. **A thread do decisor nunca espera a rede.** Uma chamada a outro nó sai de outra thread. Se o decisor de um nó
@@ -128,4 +129,14 @@ fecha com veredito independente antes da seguinte.
 | 35-leitores-acordados | Leitores da porta acordados pela escrita, e não a cada 50 ms | 34 |
 | 36-inferencia-incremental | O inferidor grava só o que mudou | 35 |
 | 37-vazao-em-maquinas | Vazão com um, dois e três nós em VMs separadas | 36 |
-| 38 em diante | Mover partições entre nós, sem parar | 37 |
+| 38-mover-particao | Mover uma partição entre nós, sem parar nenhum | 37 |
+
+### Decisões tomadas sem gate (terceira volta)
+
+1. **A partição congelada responde 503, e não encaminha** (spec 38). Pelo tempo de o destino copiar o resto, as
+   escritas dela voltam com 503 e quem escreveu repete; a ARQUITETURA (seção 4) previa encaminhar à partição nova.
+   Encaminhar durante a cópia pediria decidir em dois lugares a mesma posição.
+2. **Não se move partição de nó com réplica, nem o cartório** (spec 38). O arrendamento e a réplica são por nó, e o
+   cartório tem leitor próprio no nó que o decide.
+3. **O nó com o mapa velho é corrigido no primeiro 421** (spec 38). O dono manda o mapa novo a todos ao mover; quem
+   estava fora do ar adota a versão maior quando um pedido seu volta com 421, e repete o pedido uma vez.

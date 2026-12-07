@@ -167,6 +167,9 @@ Isso vale para todo estado **somável**: estoques, limites, saldos de conta corp
   o registro a partir dela.
 - **Rebalancear** é mover um grupo de entidades copiando seus trechos de registro e sua fotografia para outra partição,
   sem parar o ecossistema. Durante a mudança, a partição antiga encaminha as escritas para a nova.
+  O que existe hoje é mover uma partição inteira de um nó para outro (spec 38): o destino copia o registro pelo fluxo,
+  a origem congela a partição pelo tempo de copiar o resto, e o mapa ganha uma versão nova. Durante o congelamento as
+  escritas da partição respondem 503, e quem escreveu repete; depois, o nó velho leva as escritas ao novo dono.
 - O registro antigo desce de camada de armazenamento (seção 10), mas nunca deixa de existir (P1).
 
 ### 4.1 Fotografia e recuperação
