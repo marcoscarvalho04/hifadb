@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use comum::*;
-use porta::arrendamento::{self, ConfiguracaoDeArrendamento};
+use porta::arrendamento::{Candidata, ConfiguracaoDeArrendamento};
 use porta::{Configuracao, Origem, Participante, Porta};
 use serde_json::{Value, json};
 
@@ -29,11 +29,7 @@ impl Pasta {
     }
 
     fn arrendamento(&self, dono: &str) -> ConfiguracaoDeArrendamento {
-        ConfiguracaoDeArrendamento {
-            diretorio: self.0.clone(),
-            duracao_ms: DURACAO_MS,
-            dono: dono.into(),
-        }
+        ConfiguracaoDeArrendamento::em_diretorio(&self.0, DURACAO_MS, dono)
     }
 }
 
@@ -213,7 +209,13 @@ fn c10_uma_epoca_um_dono() {
         .into_iter()
         .map(|dono| {
             let configuracao = pasta.arrendamento(dono);
-            std::thread::spawn(move || arrendamento::tomar(&configuracao, 1).unwrap().is_some())
+            std::thread::spawn(move || {
+                Candidata::nova(&configuracao)
+                    .unwrap()
+                    .tomar(1)
+                    .unwrap()
+                    .is_some()
+            })
         })
         .collect();
     let donos = candidatos
@@ -231,7 +233,9 @@ fn c11_decisor_superado_recusa() {
     assert_eq!(emitir(&decisor, 1).0, 200);
     let antes = total_do_banco(&decisor);
     assert!(
-        arrendamento::tomar(&pasta.arrendamento("x"), 2)
+        Candidata::nova(&pasta.arrendamento("x"))
+            .unwrap()
+            .tomar(2)
             .unwrap()
             .is_some()
     );
@@ -260,7 +264,9 @@ fn c12_replica_assume_depois_do_vencimento() {
     let pasta = Pasta::nova();
     let (nova, _) = troca(&pasta);
     assert_eq!(emitir(&nova, 50).0, 200);
-    let (epoca, dono) = arrendamento::mais_alta(&pasta.0)
+    let (epoca, dono) = Candidata::nova(&pasta.arrendamento("leitor"))
+        .unwrap()
+        .mais_alta()
         .unwrap()
         .map(|(n, e)| (n, e.dono))
         .unwrap();

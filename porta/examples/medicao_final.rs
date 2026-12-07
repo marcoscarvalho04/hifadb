@@ -97,11 +97,7 @@ fn com_replica_autorizada(c: &mut Configuracao) {
 }
 
 fn arrendamento(pasta: &Path, dono: &str) -> ConfiguracaoDeArrendamento {
-    ConfiguracaoDeArrendamento {
-        diretorio: pasta.to_path_buf(),
-        duracao_ms: ARRENDAMENTO_MS,
-        dono: dono.into(),
-    }
+    ConfiguracaoDeArrendamento::em_diretorio(pasta, ARRENDAMENTO_MS, dono)
 }
 
 /// Decisor com uma réplica exigida, e a réplica; com `pasta`, os dois disputam o arrendamento.

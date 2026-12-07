@@ -26,7 +26,7 @@ use nucleo::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use arrendamento::{Arrendamento, ConfiguracaoDeArrendamento};
+use arrendamento::{Arrendamento, Candidata, ConfiguracaoDeArrendamento};
 use decisor::{Abertura, INDISPONIVEL, INTERVALO_DOS_LEITORES, Ordem, Papel};
 use http::{Falha, Pedido};
 use leitores::{Leitores, Leitura};
@@ -172,9 +172,14 @@ impl Porta {
             replicas_exigidas: configuracao.replicas_exigidas,
         };
         // Um decisor com arrendamento só sobe se tomar a época: dois decisores nunca aceitam ao mesmo tempo.
+        let candidata = configuracao
+            .arrendamento
+            .as_ref()
+            .map(Candidata::nova)
+            .transpose()?;
         let mut arrendado = None;
-        if let (false, Some(arrendamento)) = (replica, &configuracao.arrendamento) {
-            let tomado = arrendamento::tomar_se_livre(arrendamento)?.ok_or_else(|| {
+        if let (false, Some(candidata)) = (replica, &candidata) {
+            let tomado = candidata.tomar_se_livre()?.ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::AddrInUse,
                     "outro decisor tem o arrendamento válido",
@@ -219,12 +224,12 @@ impl Porta {
         if let Some(origem) = configuracao.replica_de.clone() {
             let (ordens, papel, parando) = (ordens.clone(), papel.clone(), Arc::clone(&parando));
             let cliente = Arc::clone(&cliente);
-            let arrendamento = configuracao.arrendamento.clone();
+            let candidata = candidata.clone();
             auxiliares.push(
                 thread::Builder::new()
                     .name("replicador".into())
                     .spawn(move || {
-                        replicar(&cliente, origem, &ordens, papel, arrendamento, &parando)
+                        replicar(&cliente, origem, &ordens, papel, candidata, &parando)
                     })?,
             );
         }
@@ -423,10 +428,13 @@ fn renovar_enquanto(mut arrendado: Arrendamento, pode: &AtomicI64, parando: &Ato
         }
         match arrendado.renovar() {
             Ok(true) => pode.store(arrendado.valido_ate(), Ordering::SeqCst),
-            _ => {
+            Ok(false) => {
                 pode.store(0, Ordering::SeqCst);
                 return;
             }
+            // Uma falha passageira (o GCS fora por um instante) não depõe: a validade que já havia continua
+            // limitando quando se decide, e a volta seguinte tenta de novo (spec 33).
+            Err(_) => {}
         }
     }
 }
@@ -438,7 +446,7 @@ fn replicar(
     origem: Origem,
     ordens: &Sender<Ordem>,
     papel: Papel,
-    arrendamento: Option<ConfiguracaoDeArrendamento>,
+    candidata: Option<Arc<Candidata>>,
     parando: &AtomicBool,
 ) {
     const MAXIMO: usize = 1_000;
@@ -484,12 +492,9 @@ fn replicar(
         }
         // A réplica sucede um decisor: sem época nenhuma, ele ainda não subiu, e ela espera (spec 29). Assumir aqui
         // deixaria o decisor, que sobe depois, sem poder decidir.
-        if let Some(configuracao) = &arrendamento
-            && matches!(
-                arrendamento::mais_alta(&configuracao.diretorio),
-                Ok(Some(_))
-            )
-            && let Ok(Some(tomado)) = arrendamento::tomar_se_livre(configuracao)
+        if let Some(candidata) = &candidata
+            && matches!(candidata.mais_alta(), Ok(Some(_)))
+            && let Ok(Some(tomado)) = candidata.tomar_se_livre()
         {
             papel
                 .pode_decidir_ate

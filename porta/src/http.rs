@@ -137,6 +137,7 @@ fn razao(status: u16) -> &'static str {
         404 => "Not Found",
         405 => "Method Not Allowed",
         413 => "Payload Too Large",
+        412 => "Precondition Failed",
         421 => "Misdirected Request",
         422 => "Unprocessable Content",
         503 => "Service Unavailable",
@@ -176,7 +177,7 @@ pub fn alvo(pedido: &Pedido) -> String {
     alvo
 }
 
-fn codificar(texto: &str, caminho: bool) -> String {
+pub(crate) fn codificar(texto: &str, caminho: bool) -> String {
     let mut saida = String::with_capacity(texto.len());
     for b in texto.bytes() {
         if b.is_ascii_alphanumeric()

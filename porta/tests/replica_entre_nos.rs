@@ -36,11 +36,7 @@ impl Pasta {
     }
 
     fn arrendamento(&self, dono: &str) -> ConfiguracaoDeArrendamento {
-        ConfiguracaoDeArrendamento {
-            diretorio: self.0.clone(),
-            duracao_ms: DURACAO_MS,
-            dono: dono.into(),
-        }
+        ConfiguracaoDeArrendamento::em_diretorio(&self.0, DURACAO_MS, dono)
     }
 }
 
