@@ -13,7 +13,7 @@ Fica fora do roteiro, como etapa posterior e mecânica (seção 14): pôr cada p
 
 ## Onde estamos
 
-Specs 01–30 fechadas, cada uma com veredito independente em `docs/specs/`. O ecossistema do diagrama roda em Rust:
+Specs 01–32 fechadas, cada uma com veredito independente em `docs/specs/`. O ecossistema do diagrama roda em Rust:
 
 - **Núcleo:** decisão, escrita em lote, segmentos, fotografias, índices e camadas.
 - **Leitores do fluxo:** vizinhança, avisos, encaminhador, cartório, inferência, colunar e esquecimento.
@@ -27,8 +27,9 @@ Specs 01–30 fechadas, cada uma com veredito independente em `docs/specs/`. O e
 A prova mais fraca da primeira etapa está fechada: a troca de decisor agora acontece entre processos, em containers
 diferentes (spec 29).
 
-Os números estão na ARQUITETURA, seção 12, e o que eles pedem está na lista de lá. Nesta máquina os nós dividem o
-disco. O passo seguinte é medir em máquinas separadas e mover partições entre nós (decisão 1 da segunda etapa).
+Os números estão na ARQUITETURA, seção 12, e o que eles pedem está na lista de lá. Os nós já foram medidos em máquinas
+separadas, no GCP (spec 31), e as conexões entre eles ficam mantidas (spec 32). Falta a réplica entre máquinas, que
+precisa de um arrendamento fora de volume local, e mover partições entre nós (decisão 1 da segunda etapa).
 
 ## A ordem
 
@@ -92,6 +93,8 @@ nó), e qualquer nó atende qualquer participante, levando o pedido ao nó dono.
 | 28-leitores-entre-nos | Vizinhança, avisos e consulta leem o fluxo das partições dos outros nós | 27 |
 | 29-replica-em-container | Réplica e troca de decisor entre containers, fechando a prova mais fraca da spec 23 | 27 |
 | 30-medicao-em-nos | Vazão com um, dois e três nós; custo de uma escrita levada a outro nó | 29 |
+| 31-nos-na-nuvem | Os três nós em VMs spot do GCP, medidos de dentro da VPC; tudo derrubado no fim | 30 |
+| 32-conexoes-entre-nos | Conexões mantidas entre nós e endereço resolvido guardado; medição de antes e depois | 31 |
 
 ### Decisões tomadas sem gate (segunda etapa)
 

@@ -96,6 +96,11 @@ def main() -> int:
             return 1
         hoje = datetime.date.today().isoformat()
         destino = RAIZ / "docs" / "medicoes" / f"{hoje}-nuvem.md"
+        # Uma rodada não apaga a anterior do mesmo dia: ela é a referência de alguma comparação (spec 32).
+        rodada = 2
+        while destino.exists():
+            destino = destino.with_name(f"{hoje}-nuvem-{rodada}.md")
+            rodada += 1
         destino.write_text(
             f"{medicao}\n\nGerado por `python nuvem/rodar.py` (spec 31), commit {etiqueta}, com 4 VMs spot "
             f"`{maquina}` em `{zona}`, criadas para a rodada e derrubadas no fim.\n",
