@@ -361,8 +361,10 @@ O que os números pedem, em ordem:
    A indexação inicial das 100.000, um trecho só, ficou cerca de 25% mais lenta: ela grava no diário e regrava o
    estado.
 6. ~~**Partições em máquinas diferentes**~~: feito na segunda etapa (specs 25 a 30), com o mapa de partições por nó.
-   Nesta máquina os nós ainda dividem o disco, e a vazão de três nós fica em 1,3 vez a de um. Medir em máquinas
-   separadas é o que falta para saber se ela cresce em linha reta.
+   Nesta máquina os nós ainda dividem o disco, e a vazão de três nós fica em 1,3 vez a de um. Em VMs separadas
+   (spec 37), três nós dão 1,92 vez a vazão de um (10411 contra 5436 escritas/s), e dois, 1,51: cresce com os nós, um
+   pouco abaixo da linha reta. Uma testadora com o dobro de núcleos não aumentou a vazão, então o gargalo não é ela
+   ([medição](docs/medicoes/2026-12-07-nuvem-vazao.md)).
 7. ~~**Conexões mantidas entre nós**~~: feito na spec 32. Cada nó guarda as conexões com os outros e o endereço
    resolvido de cada nome. Entre VMs, o custo de levar uma escrita a outro nó caiu de 3,1 ms para 0,55 ms de mediana, e
    o p99 da levada, de 8,88 ms para 3,28 ms. A suspeita estava certa: o custo era a conexão nova e a resolução do nome.
