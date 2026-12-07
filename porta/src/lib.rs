@@ -31,7 +31,7 @@ use decisor::{Abertura, INDISPONIVEL, INTERVALO_DOS_LEITORES, Ordem, Papel, Pedi
 use http::{Falha, Pedido};
 use leitores::{Leitores, Leitura};
 use malha::Malha;
-use nos::{Mapa, Nos, ParticaoId};
+use nos::{Mapa, No, Nos, ParticaoId, Vigente};
 
 /// O mais que um pedido de avisos espera com a conexão aberta.
 const ESPERA_MAXIMA: Duration = Duration::from_secs(30);
@@ -89,7 +89,13 @@ struct Contexto {
     /// Para onde mandar quem escreve numa réplica.
     decisor: Option<String>,
     dominio: Dominio,
-    mapa: Mapa,
+    /// O mapa vigente: o da configuração, ou o último adotado (spec 38).
+    mapa: Vigente,
+    /// As partições que chegam de outro nó, cada uma com o sinal que para o puxador dela (spec 38).
+    recebidas: Mutex<BTreeMap<ParticaoId, Arc<AtomicBool>>>,
+    parando: Arc<AtomicBool>,
+    /// O próprio contexto, para as threads que uma rota começa (o puxador da partição que chega).
+    eu: std::sync::OnceLock<std::sync::Weak<Contexto>>,
     /// O que o encaminhador ainda não leu, contado pela thread dele a cada volta.
     atraso_do_encaminhador: AtomicU64,
     /// As conexões guardadas com os outros nós (spec 32).
@@ -142,6 +148,16 @@ enum Quem<'a> {
     No,
 }
 
+impl Contexto {
+    /// O contexto para uma thread que a rota começa e que vive além do pedido.
+    fn para_thread(&self) -> Arc<Contexto> {
+        self.eu
+            .get()
+            .and_then(std::sync::Weak::upgrade)
+            .expect("o contexto existe enquanto a porta atende")
+    }
+}
+
 impl Configuracao {
     pub fn de_arquivo(caminho: &std::path::Path) -> io::Result<Configuracao> {
         serde_json::from_slice(&std::fs::read(caminho)?).map_err(io::Error::other)
@@ -164,7 +180,10 @@ impl Porta {
         let texto = std::fs::read_to_string(&configuracao.dominio)?;
         let dominio =
             Dominio::de_json(&texto).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        let mapa = Mapa::novo(configuracao.nos.as_ref(), &configuracao.particoes)?;
+        let mapa = Vigente::abrir(
+            Mapa::novo(configuracao.nos.as_ref(), &configuracao.particoes)?,
+            &configuracao.diretorio,
+        )?;
         let replica = configuracao.replica_de.is_some();
         let papel = Papel {
             decidindo: Arc::new(AtomicBool::new(!replica)),
@@ -208,7 +227,7 @@ impl Porta {
             diretorio: configuracao.diretorio.clone(),
             dominio: dominio.clone(),
             particoes: configuracao.particoes.clone(),
-            locais: mapa.locais(),
+            locais: mapa.atual().locais(),
             papel: papel.clone(),
         };
         let (ordens, recebidas) = mpsc::channel();
@@ -245,14 +264,18 @@ impl Porta {
             decisor: configuracao.replica_de.map(|o| o.endereco),
             dominio,
             mapa,
+            recebidas: Mutex::new(BTreeMap::new()),
+            parando: Arc::clone(&parando),
+            eu: std::sync::OnceLock::new(),
             atraso_do_encaminhador: AtomicU64::new(0),
             cliente,
             atendidas: Arc::clone(&atendidas),
         });
+        let _ = contexto.eu.set(Arc::downgrade(&contexto));
         let todas = Malha::nova(
             Arc::clone(&contexto),
             configuracao.diretorio.clone(),
-            contexto.mapa.todas(),
+            contexto.mapa.atual().todas(),
         );
         let leitores = Leitores::abrir(todas)?;
         auxiliares.push(
@@ -364,7 +387,10 @@ struct Expedidor {
 
 impl Expedidor {
     fn abrir(contexto: &Arc<Contexto>, diretorio: &std::path::Path) -> io::Result<Expedidor> {
-        let mapa = &contexto.mapa;
+        let mapa = contexto.mapa.atual();
+        // O encaminhador lê as partições daqui pelo mapa da partida. Uma partição que sai daqui (spec 38) continua
+        // lida por ele, agora no nó novo; depois de reiniciar, quem a lê é o nó novo, do começo, e a chave de cada
+        // pedido faz a entrega repetida não ter segundo efeito.
         let locais = Malha::nova(
             Arc::clone(contexto),
             diretorio.to_path_buf(),
@@ -776,7 +802,7 @@ fn autenticar<'a>(pedido: &Pedido, contexto: &'a Contexto) -> Result<Quem<'a>, S
         .and_then(|v| v.strip_prefix("Bearer "))
         .map(str::trim)
         .ok_or((401, erro("participante não identificado")))?;
-    if contexto.mapa.e_token_dos_nos(token) {
+    if contexto.mapa.atual().e_token_dos_nos(token) {
         return Ok(Quem::No);
     }
     contexto
@@ -817,6 +843,7 @@ fn particao_da_leitura(
         .ok_or_else(|| (400, erro(&format!("relação desconhecida: {relacao}"))))?;
     let total = contexto
         .mapa
+        .atual()
         .totais()
         .get(&relacao.dona)
         .copied()
@@ -830,12 +857,15 @@ fn particao_da_leitura(
     Ok((relacao.dona.clone(), indice_da_particao(entidade, total)))
 }
 
-/// Outro nó trouxe um pedido a quem não é dono: o mapa dele difere deste. O pedido para aqui, sem andar em círculo.
+/// Outro nó trouxe um pedido a quem não é dono: o mapa dele difere deste. O pedido para aqui, sem andar em círculo; a
+/// versão do mapa daqui diz a quem chamou qual dos dois mapas é o mais novo (spec 38).
 fn nao_e_daqui(contexto: &Contexto, particao: &ParticaoId) -> Saida {
-    let dono = contexto.mapa.dono(particao);
+    let mapa = contexto.mapa.atual();
+    let dono = mapa.dono(particao);
     (
         421,
-        json!({"erro": format!("a partição {}/p{} é do nó {dono}", particao.0, particao.1), "no": dono}),
+        json!({"erro": format!("a partição {}/p{} é do nó {dono}", particao.0, particao.1), "no": dono,
+               "versao_do_mapa": mapa.versao()}),
     )
 }
 
@@ -850,12 +880,16 @@ fn chamar_no(
     corpo: Option<&[u8]>,
     tempo: Duration,
 ) -> io::Result<(u16, Value)> {
-    let token = contexto
-        .mapa
+    let mapa = contexto.mapa.atual();
+    let token = mapa
         .token()
         .expect("só há outro nó quando há token dos nós");
     let mut ultima = None;
-    for endereco in contexto.mapa.enderecos(no) {
+    let Some(no_do_mapa) = mapa.nos().get(no) else {
+        return Err(io::Error::other(format!("o nó {no} não está no mapa")));
+    };
+    let enderecos = std::iter::once(&no_do_mapa.endereco).chain(&no_do_mapa.replicas);
+    for endereco in enderecos {
         match contexto
             .cliente
             .chamar(endereco, metodo, alvo, token, corpo, tempo)
@@ -873,6 +907,15 @@ fn chamar_no(
 /// Leva o pedido ao nó `no` e devolve a resposta de lá. Sai da thread da conexão: a do decisor nunca espera a rede.
 fn levar(contexto: &Contexto, no: &str, metodo: &str, alvo: &str, corpo: Option<&[u8]>) -> Saida {
     match chamar_no(contexto, no, metodo, alvo, corpo, ESPERA_DE_OUTRO_NO) {
+        // O outro nó não é dono pelo mapa dele: um dos dois mapas é velho. Quem tem o mais velho adota o outro, e a
+        // resposta diz a quem chamou que pode repetir (spec 38).
+        Ok((421, mut resposta)) if resposta.get("versao_do_mapa").is_some() => {
+            let deles = resposta["versao_do_mapa"].as_u64().unwrap_or(0);
+            if reconciliar_mapa(contexto, no, deles) {
+                resposta["mapa_reconciliado"] = json!(true);
+            }
+            (421, resposta)
+        }
         // Só réplicas responderam: o nó está sem decisor agora (a troca ainda não terminou).
         Ok((421, _)) => (
             503,
@@ -893,20 +936,28 @@ fn em_outro_no(
     quem: &Quem,
     particao: &ParticaoId,
 ) -> Result<Option<Saida>, Saida> {
-    if contexto.mapa.local(particao) {
-        return Ok(None);
+    for tentativa in 0..2 {
+        let mapa = contexto.mapa.atual();
+        if mapa.local(particao) {
+            return Ok(None);
+        }
+        if matches!(quem, Quem::No) {
+            return Err(nao_e_daqui(contexto, particao));
+        }
+        let saida = levar(
+            contexto,
+            mapa.dono(particao),
+            &pedido.metodo,
+            &http::alvo(pedido),
+            None,
+        );
+        // Os mapas se acertaram: uma vez mais, pelo mapa de agora (spec 38).
+        if tentativa == 0 && saida.0 == 421 && saida.1["mapa_reconciliado"] == json!(true) {
+            continue;
+        }
+        return Ok(Some(saida));
     }
-    if matches!(quem, Quem::No) {
-        return Err(nao_e_daqui(contexto, particao));
-    }
-    let dono = contexto.mapa.dono(particao);
-    Ok(Some(levar(
-        contexto,
-        dono,
-        &pedido.metodo,
-        &http::alvo(pedido),
-        None,
-    )))
+    unreachable!("a segunda tentativa sempre volta")
 }
 
 fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
@@ -921,6 +972,9 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
         "/inscrever",
         "/avisos",
         "/saude",
+        "/mapa",
+        "/mover",
+        "/receber",
     ];
     if !rotas.contains(&pedido.caminho.as_str()) {
         return Err((404, erro("rota desconhecida")));
@@ -1042,13 +1096,44 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
             saude["atraso"]["avisos"] = json!(avisos);
             saude["atraso"]["encaminhador"] =
                 json!(contexto.atraso_do_encaminhador.load(Ordering::SeqCst));
-            if !contexto.mapa.este().is_empty() {
-                saude["no"] = json!(contexto.mapa.este());
+            let mapa = contexto.mapa.atual();
+            if !mapa.este().is_empty() {
+                saude["no"] = json!(mapa.este());
+                saude["versao_do_mapa"] = json!(mapa.versao());
             }
             Ok((200, saude))
         }
+        ("GET", "/mapa") => {
+            so_nos(&quem)?;
+            let mapa = contexto.mapa.atual();
+            Ok((200, json!({"versao": mapa.versao(), "mapa": mapa.nos()})))
+        }
+        ("POST", "/mapa") => {
+            so_nos(&quem)?;
+            let novo: MapaNovo = corpo(pedido)?;
+            match adotar_mapa(contexto, novo.versao, novo.mapa) {
+                Ok(true) => Ok((200, json!({"versao": novo.versao}))),
+                Ok(false) => Err((
+                    409,
+                    json!({"erro": "a versão do mapa não é maior que a deste nó",
+                           "versao_do_mapa": contexto.mapa.atual().versao()}),
+                )),
+                Err(e) => Err((400, erro(&e.to_string()))),
+            }
+        }
+        ("POST", "/mover") => {
+            so_nos(&quem)?;
+            let pedido_de_mudanca: Mudanca = corpo(pedido)?;
+            mover(contexto, &pedido_de_mudanca)
+        }
+        ("POST", "/receber") => {
+            so_nos(&quem)?;
+            let recebimento: Recebimento = corpo(pedido)?;
+            receber(contexto, recebimento)
+        }
         ("GET", "/fluxo") => {
-            // A réplica e os leitores de outros nós leem o fluxo; só o pedido da réplica conta como cópia.
+            // A réplica e os leitores de outros nós leem o fluxo; só o pedido da réplica conta como cópia, e o do nó
+            // para onde a partição vai, como a cópia dele (spec 38).
             let replica = match &quem {
                 Quem::No => false,
                 Quem::Participante(p) if p.replica => true,
@@ -1056,6 +1141,7 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
                     return Err((403, erro(&format!("{} não é réplica", p.nome))));
                 }
             };
+            let mudanca = matches!(quem, Quem::No) && numero(pedido, "mudanca", 0u8)? == 1;
             let esperar = numero(pedido, "esperar", 0u64)?.min(ESPERA_MAXIMA_DO_FLUXO_MS);
             let pedido_de_fluxo = PedidoDeFluxo {
                 fonte: parametro(pedido, "fonte")?.to_string(),
@@ -1063,6 +1149,7 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
                 desde: numero(pedido, "desde", 0u64)?,
                 maximo: numero(pedido, "maximo", 1_000usize)?.min(10_000),
                 replica,
+                mudanca,
                 ate: (esperar > 0).then(|| Instant::now() + Duration::from_millis(esperar)),
             };
             let (entradas, total) =
@@ -1072,6 +1159,322 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
         }
         _ => Err((405, erro("método não permitido nesta rota"))),
     }
+}
+
+// ---------- mover partições entre nós (spec 38) ----------
+
+/// O prazo de `POST /mover`: o destino precisa alcançar a origem dentro dele.
+const PRAZO_DA_MUDANCA: Duration = Duration::from_secs(30);
+
+#[derive(Deserialize)]
+struct MapaNovo {
+    versao: u64,
+    mapa: BTreeMap<String, No>,
+}
+
+#[derive(Deserialize)]
+struct Mudanca {
+    /// `"<fonte>/p<i>"`.
+    particao: String,
+    para: String,
+}
+
+#[derive(Deserialize)]
+struct Recebimento {
+    particao: String,
+    de: String,
+    #[serde(default)]
+    cancelar: bool,
+}
+
+fn so_nos(quem: &Quem) -> Result<(), Saida> {
+    match quem {
+        Quem::No => Ok(()),
+        Quem::Participante(_) => Err((403, erro("rota dos nós"))),
+    }
+}
+
+fn ler_particao_de(contexto: &Contexto, texto: &str) -> Result<ParticaoId, Saida> {
+    texto
+        .split_once("/p")
+        .and_then(|(fonte, indice)| Some((fonte.to_string(), indice.parse().ok()?)))
+        .filter(|(fonte, indice)| {
+            contexto
+                .mapa
+                .atual()
+                .totais()
+                .get(fonte)
+                .is_some_and(|t| indice < t)
+        })
+        .ok_or_else(|| (400, erro(&format!("partição desconhecida: {texto}"))))
+}
+
+/// Adota o mapa se a versão é maior: grava, troca, e o decisor passa a decidir ou deixa de decidir conforme ele.
+fn adotar_mapa(contexto: &Contexto, versao: u64, mapa: BTreeMap<String, No>) -> io::Result<bool> {
+    if contexto.mapa.adotar(versao, mapa)?.is_none() {
+        return Ok(false);
+    }
+    let locais = contexto.mapa.atual().locais();
+    pedir(&contexto.ordens, |r| Ordem::Adotar(locais, r))
+        .map_err(|(_, e)| io::Error::other(e.to_string()))?;
+    eprintln!("mapa: adotou a versão {versao}");
+    Ok(true)
+}
+
+/// O outro nó respondeu 421 com a versão `deles` do mapa. Quem tem o mais velho adota o do outro. Devolve se os dois
+/// ficaram com o mesmo mapa.
+fn reconciliar_mapa(contexto: &Contexto, no: &str, deles: u64) -> bool {
+    let nossa = contexto.mapa.atual().versao();
+    if deles > nossa {
+        let Ok((200, corpo)) = chamar_no(contexto, no, "GET", "/mapa", None, ESPERA_DE_OUTRO_NO)
+        else {
+            return false;
+        };
+        let Ok(novo) = serde_json::from_value::<MapaNovo>(corpo) else {
+            return false;
+        };
+        adotar_mapa(contexto, novo.versao, novo.mapa).is_ok()
+    } else if deles < nossa {
+        mandar_mapa(contexto, no)
+    } else {
+        false
+    }
+}
+
+/// Manda o mapa daqui ao nó `no`. Devolve se ele ficou com este mapa.
+fn mandar_mapa(contexto: &Contexto, no: &str) -> bool {
+    let mapa = contexto.mapa.atual();
+    let corpo = json!({"versao": mapa.versao(), "mapa": mapa.nos()}).to_string();
+    match chamar_no(
+        contexto,
+        no,
+        "POST",
+        "/mapa",
+        Some(corpo.as_bytes()),
+        ESPERA_DE_OUTRO_NO,
+    ) {
+        Ok((200, _)) => true,
+        // O outro já tinha esta versão.
+        Ok((409, resposta)) => resposta["versao_do_mapa"].as_u64() == Some(mapa.versao()),
+        _ => false,
+    }
+}
+
+/// `POST /mover`, no dono da partição: o destino copia, a partição congela, o destino alcança o total, e o mapa novo
+/// vale. Antes do mapa novo, uma falha devolve tudo como estava.
+fn mover(contexto: &Contexto, mudanca: &Mudanca) -> Result<Saida, Saida> {
+    let particao = ler_particao_de(contexto, &mudanca.particao)?;
+    let mapa = contexto.mapa.atual();
+    if particao.0 == FONTE_DO_CARTORIO {
+        return Err((400, erro("o cartório não muda de nó")));
+    }
+    let Some(destino) = mapa.nos().get(&mudanca.para) else {
+        return Err((
+            400,
+            erro(&format!("o nó {} não está no mapa", mudanca.para)),
+        ));
+    };
+    if mudanca.para == mapa.este() {
+        return Err((400, erro("a partição já é deste nó")));
+    }
+    if !mapa.local(&particao) {
+        return Err((
+            409,
+            erro(&format!(
+                "a partição {} é do nó {}",
+                mudanca.particao,
+                mapa.dono(&particao)
+            )),
+        ));
+    }
+    if !destino.replicas.is_empty() || !mapa.nos()[mapa.este()].replicas.is_empty() {
+        return Err((
+            400,
+            erro("um nó com réplica não recebe nem entrega partições"),
+        ));
+    }
+    let receber = |cancelar: bool| {
+        let corpo = json!({"particao": mudanca.particao, "de": mapa.este(), "cancelar": cancelar});
+        chamar_no(
+            contexto,
+            &mudanca.para,
+            "POST",
+            "/receber",
+            Some(corpo.to_string().as_bytes()),
+            ESPERA_DE_OUTRO_NO,
+        )
+    };
+    match receber(false) {
+        Ok((200, _)) => {}
+        Ok((status, corpo)) => {
+            return Err((
+                503,
+                json!({"erro": format!("o nó {} não recebeu a partição", mudanca.para), "status": status,
+                       "resposta": corpo}),
+            ));
+        }
+        Err(e) => {
+            return Err((
+                503,
+                erro(&format!("o nó {} não respondeu: {e}", mudanca.para)),
+            ));
+        }
+    }
+    let prazo = Instant::now() + PRAZO_DA_MUDANCA;
+    let alcancou = |congelar: Option<bool>| -> Result<(), Saida> {
+        let mut primeira = true;
+        loop {
+            let (total, copia) = match (congelar, primeira) {
+                (Some(c), true) => pedir(&contexto.ordens, |r| {
+                    Ordem::Congelar(particao.clone(), c, r)
+                })?,
+                _ => pedir(&contexto.ordens, |r| Ordem::Copia(particao.clone(), r))?,
+            };
+            primeira = false;
+            if copia >= total {
+                return Ok(());
+            }
+            if Instant::now() >= prazo {
+                return Err((
+                    503,
+                    erro(&format!(
+                        "o nó {} não alcançou a partição no prazo ({copia} de {total})",
+                        mudanca.para
+                    )),
+                ));
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+    };
+    // O destino alcança primeiro com as escritas correndo; depois, com a partição congelada, só o resto.
+    let copiado = alcancou(None).and_then(|()| alcancou(Some(true)));
+    if let Err(saida) = copiado {
+        let _ = pedir(&contexto.ordens, |r| {
+            Ordem::Congelar(particao.clone(), false, r)
+        });
+        let _ = receber(true);
+        return Err(saida);
+    }
+    let versao = mapa.versao() + 1;
+    let novo = mapa.movendo(&particao, &mudanca.para);
+    if let Err(e) = adotar_mapa(contexto, versao, novo) {
+        let _ = pedir(&contexto.ordens, |r| {
+            Ordem::Congelar(particao.clone(), false, r)
+        });
+        let _ = receber(true);
+        return Err((500, erro(&format!("o mapa novo não foi gravado: {e}"))));
+    }
+    // O mapa novo já vale aqui. O destino primeiro, depois os outros; quem não receber agora acerta o mapa no
+    // primeiro 421.
+    let destino_tem = mandar_mapa(contexto, &mudanca.para);
+    let outros: Vec<String> = mapa
+        .nos()
+        .keys()
+        .filter(|n| *n != mapa.este() && **n != mudanca.para)
+        .cloned()
+        .collect();
+    for outro in &outros {
+        mandar_mapa(contexto, outro);
+    }
+    Ok((
+        200,
+        json!({"particao": mudanca.particao, "para": mudanca.para, "versao": versao,
+               "destino_tem_o_mapa": destino_tem}),
+    ))
+}
+
+/// `POST /receber`, no destino: abre a partição sem decidi-la e puxa o fluxo dela da origem até o mapa dá-la a este
+/// nó. Com `cancelar`, para de puxar e fecha.
+fn receber(contexto: &Contexto, recebimento: Recebimento) -> Result<Saida, Saida> {
+    let particao = ler_particao_de(contexto, &recebimento.particao)?;
+    let mapa = contexto.mapa.atual();
+    if !mapa.nos().contains_key(&recebimento.de) {
+        return Err((
+            400,
+            erro(&format!("o nó {} não está no mapa", recebimento.de)),
+        ));
+    }
+    let mut recebidas = contexto
+        .recebidas
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if recebimento.cancelar {
+        if let Some(parar) = recebidas.remove(&particao) {
+            parar.store(true, Ordering::SeqCst);
+        }
+        pedir(&contexto.ordens, |r| Ordem::DesistirDeReceber(particao, r))?;
+        return Ok((200, json!({"cancelado": recebimento.particao})));
+    }
+    if mapa.local(&particao) {
+        return Err((409, erro("a partição já é deste nó")));
+    }
+    pedir(&contexto.ordens, |r| Ordem::Receber(particao.clone(), r))?;
+    if !recebidas.contains_key(&particao) {
+        let parar = Arc::new(AtomicBool::new(false));
+        recebidas.insert(particao.clone(), Arc::clone(&parar));
+        let contexto = contexto.para_thread();
+        let (particao, de) = (particao.clone(), recebimento.de.clone());
+        thread::Builder::new()
+            .name("recebedor".into())
+            .spawn(move || puxar_particao(&contexto, &particao, &de, &parar))
+            .map_err(|e| (500, erro(&e.to_string())))?;
+    }
+    Ok((200, json!({"recebendo": recebimento.particao})))
+}
+
+/// Puxa a partição que chega, do nó `de`, até ela ser deste nó pelo mapa, até cancelarem, ou ao parar. Cada pedido
+/// conta lá como a cópia que este nó tem.
+fn puxar_particao(contexto: &Contexto, particao: &ParticaoId, de: &str, parar: &AtomicBool) {
+    let (fonte, indice) = particao;
+    loop {
+        if parar.load(Ordering::SeqCst)
+            || contexto.parando.load(Ordering::SeqCst)
+            || contexto.mapa.atual().local(particao)
+        {
+            break;
+        }
+        let Ok(totais) = pedir(&contexto.ordens, Ordem::Totais) else {
+            break;
+        };
+        let Some(total) = totais
+            .into_iter()
+            .find(|(f, i, _)| f == fonte && i == indice)
+            .map(|(_, _, t)| t)
+        else {
+            break;
+        };
+        let alvo = format!(
+            "/fluxo?fonte={fonte}&indice={indice}&desde={total}&maximo=1000&esperar={}&mudanca=1",
+            ESPERA_DO_PUXADOR.as_millis()
+        );
+        match chamar_no(
+            contexto,
+            de,
+            "GET",
+            &alvo,
+            None,
+            ESPERA_DO_PUXADOR + Duration::from_secs(2),
+        ) {
+            Ok((200, corpo)) => {
+                let entradas: Vec<Entrada> =
+                    serde_json::from_value(corpo["entradas"].clone()).unwrap_or_default();
+                if !entradas.is_empty() {
+                    let _ = pedir(&contexto.ordens, |r| Ordem::Replicar(entradas, r));
+                }
+            }
+            // A origem não tem mais a partição, ou não responde: o mapa novo, ou o cancelamento, decide.
+            _ => {
+                if dormir(Duration::from_millis(50), parar) {
+                    break;
+                }
+            }
+        }
+    }
+    contexto
+        .recebidas
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(particao);
 }
 
 /// Ninguém escreve em nome de outro (P15): o autor de cada acontecimento é o participante autenticado. Outro nó traz
@@ -1103,23 +1506,32 @@ fn decidir_nos_donos(
     lote: &[Acontecimento],
     de_outro_no: bool,
 ) -> Result<Vec<Decisao>, Saida> {
+    decidir_nos_donos_com(contexto, lote, de_outro_no, true)
+}
+
+/// Com `pode_repetir`, a parte que outro nó recusou com 421 é decidida de novo uma vez, se os mapas se acertaram:
+/// ela não foi decidida lá (spec 38).
+fn decidir_nos_donos_com(
+    contexto: &Contexto,
+    lote: &[Acontecimento],
+    de_outro_no: bool,
+    pode_repetir: bool,
+) -> Result<Vec<Decisao>, Saida> {
+    let mapa = contexto.mapa.atual();
     let mut decisoes: Vec<Option<Decisao>> = vec![None; lote.len()];
     let mut por_no: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (i, acontecimento) in lote.iter().enumerate() {
-        match particao_do_acontecimento(&contexto.dominio, contexto.mapa.totais(), acontecimento) {
+        match particao_do_acontecimento(&contexto.dominio, mapa.totais(), acontecimento) {
             Err(recusa) => decisoes[i] = Some(*recusa),
             Ok(particao) => {
-                if de_outro_no && !contexto.mapa.local(&particao) {
+                if de_outro_no && !mapa.local(&particao) {
                     return Err(nao_e_daqui(contexto, &particao));
                 }
-                por_no
-                    .entry(contexto.mapa.dono(&particao))
-                    .or_default()
-                    .push(i);
+                por_no.entry(mapa.dono(&particao)).or_default().push(i);
             }
         }
     }
-    let este = contexto.mapa.este();
+    let este = mapa.este();
     let resultados = thread::scope(|escopo| {
         let remotos: Vec<_> = por_no
             .iter()
@@ -1128,7 +1540,15 @@ fn decidir_nos_donos(
                 let parte: Vec<&Acontecimento> = indices.iter().map(|&i| &lote[i]).collect();
                 let corpo = serde_json::to_vec(&parte).expect("acontecimento vira JSON");
                 let esperadas = indices.len();
-                let fio = escopo.spawn(move || levar_lote(contexto, no, &corpo, esperadas));
+                let fio = escopo.spawn(move || match levar_lote(contexto, no, &corpo, esperadas) {
+                    Err((421, resposta))
+                        if pode_repetir && resposta["mapa_reconciliado"] == json!(true) =>
+                    {
+                        let parte: Vec<Acontecimento> = parte.into_iter().cloned().collect();
+                        decidir_nos_donos_com(contexto, &parte, de_outro_no, false)
+                    }
+                    resultado => resultado,
+                });
                 (indices, fio)
             })
             .collect();

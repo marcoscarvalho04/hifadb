@@ -36,6 +36,7 @@ pub use encaminhador::Encaminhador;
 pub use fluxo::{Leitor, Marca};
 pub use inferencia::{Entendimento, Inferidor};
 pub use particao::{Memoria, Particao};
+pub use segmentos::gravar_atomicamente;
 pub use valor::{TipoDeValor, Valor};
 pub use vista::Vista;
 pub use vizinhanca::{Filtro, Ligacao, Vizinhanca};

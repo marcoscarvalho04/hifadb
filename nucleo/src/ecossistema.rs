@@ -101,6 +101,7 @@ pub struct Ecossistema {
     /// Em ordem de (fonte, índice): a ordem em que os prazos são processados.
     particoes: BTreeMap<(String, u32), Particao>,
     relogio: Relogio,
+    opcoes: Opcoes,
 }
 
 impl Ecossistema {
@@ -154,7 +155,44 @@ impl Ecossistema {
             total: particoes_por_fonte,
             particoes,
             relogio,
+            opcoes,
         })
+    }
+
+    /// Abre uma partição com o ecossistema aberto, do que estiver no disco: a que chega de outro nó (spec 38). Já
+    /// aberta, nada muda.
+    pub fn abrir_particao(&mut self, fonte: &str, indice: u32) -> io::Result<()> {
+        let chave = (fonte.to_string(), indice);
+        if self.particoes.contains_key(&chave) {
+            return Ok(());
+        }
+        let total = self
+            .total
+            .get(fonte)
+            .copied()
+            .filter(|t| indice < *t)
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("partição desconhecida: {fonte}/p{indice}"),
+                )
+            })?;
+        let base = self.diretorio.join(fonte).join(format!("p{indice}"));
+        let particao = Particao::abrir(
+            &self.dominio,
+            fonte,
+            indice,
+            total,
+            base,
+            self.opcoes.clone(),
+        )?;
+        self.particoes.insert(chave, particao);
+        Ok(())
+    }
+
+    /// Fecha uma partição que passou a outro nó (spec 38). Os arquivos ficam no disco.
+    pub fn fechar_particao(&mut self, fonte: &str, indice: u32) {
+        self.particoes.remove(&(fonte.to_string(), indice));
     }
 
     pub fn diretorio(&self) -> &Path {
@@ -284,9 +322,21 @@ impl Ecossistema {
 
     /// Dispara os prazos vencidos de todas as partições. O relógio é lido uma vez por chamada.
     pub fn processar_prazos(&mut self) -> io::Result<Vec<Decisao>> {
+        self.processar_prazos_exceto(&BTreeSet::new())
+    }
+
+    /// Como `processar_prazos`, sem as partições `fora`: as que este nó tem e não decide, como a que chega de outro
+    /// nó (spec 38).
+    pub fn processar_prazos_exceto(
+        &mut self,
+        fora: &BTreeSet<(String, u32)>,
+    ) -> io::Result<Vec<Decisao>> {
         let agora = (self.relogio)();
         let mut decisoes = Vec::new();
-        for particao in self.particoes.values_mut() {
+        for (chave, particao) in self.particoes.iter_mut() {
+            if fora.contains(chave) {
+                continue;
+            }
             decisoes.extend(particao.processar_prazos(&self.dominio, agora, &mut self.relogio)?);
         }
         Ok(decisoes)

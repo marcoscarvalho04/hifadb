@@ -185,7 +185,7 @@ fn ler_com_deslocamentos(caminho: &Path) -> io::Result<(Vec<Entrada>, Vec<u64>, 
 }
 
 /// Grava num temporário, sincroniza e troca de nome: ou o arquivo inteiro passa a valer, ou nada muda.
-pub(crate) fn gravar_atomicamente(caminho: &Path, conteudo: &[u8]) -> io::Result<()> {
+pub fn gravar_atomicamente(caminho: &Path, conteudo: &[u8]) -> io::Result<()> {
     let temporario = caminho.with_extension("tmp");
     {
         let mut arquivo = File::create(&temporario)?;

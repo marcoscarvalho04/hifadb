@@ -3,17 +3,20 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
 
-use serde::Deserialize;
+use nucleo::gravar_atomicamente;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct No {
     pub endereco: String,
     /// `"<fonte>/p<i>"`.
     pub particoes: Vec<String>,
     /// Endereços das réplicas do nó, tentados depois de `endereco`: depois de uma troca de decisor, é numa delas que
     /// o nó decide (spec 29).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub replicas: Vec<String>,
 }
 
@@ -30,6 +33,10 @@ pub type ParticaoId = (String, u32);
 
 /// O mapa validado: o dono de cada partição e o endereço de cada nó.
 pub struct Mapa {
+    /// 0 é o da configuração; cada partição movida soma um (spec 38).
+    versao: u64,
+    /// O mapa como veio, para gravar e mandar a outros nós.
+    nos: BTreeMap<String, No>,
     este: String,
     token: Option<String>,
     totais: BTreeMap<String, u32>,
@@ -54,6 +61,8 @@ impl Mapa {
             .flat_map(|(fonte, &total)| (0..total).map(move |i| (fonte.clone(), i)));
         let Some(nos) = nos else {
             return Ok(Mapa {
+                versao: 0,
+                nos: BTreeMap::new(),
                 este: String::new(),
                 token: None,
                 totais: totais.clone(),
@@ -86,6 +95,8 @@ impl Mapa {
             )));
         }
         Ok(Mapa {
+            versao: 0,
+            nos: nos.mapa.clone(),
             este: nos.este.clone(),
             token: Some(nos.token.clone()),
             totais: totais.clone(),
@@ -99,6 +110,41 @@ impl Mapa {
                 })
                 .collect(),
         })
+    }
+
+    /// O mesmo nó, com outro mapa e outra versão (spec 38). O mapa passa pelas mesmas conferências da configuração.
+    pub fn com(&self, versao: u64, mapa: BTreeMap<String, No>) -> io::Result<Mapa> {
+        let nos = Nos {
+            este: self.este.clone(),
+            token: self.token.clone().unwrap_or_default(),
+            mapa,
+        };
+        let mut novo = Mapa::novo(Some(&nos), &self.totais)?;
+        novo.versao = versao;
+        Ok(novo)
+    }
+
+    pub fn versao(&self) -> u64 {
+        self.versao
+    }
+
+    /// O mapa como foi dado: nome do nó -> endereço, partições e réplicas.
+    pub fn nos(&self) -> &BTreeMap<String, No> {
+        &self.nos
+    }
+
+    /// O mapa com a partição no nó `para`, fora do dono de agora.
+    pub fn movendo(&self, particao: &ParticaoId, para: &str) -> BTreeMap<String, No> {
+        let texto = format!("{}/p{}", particao.0, particao.1);
+        let mut nos = self.nos.clone();
+        for no in nos.values_mut() {
+            no.particoes.retain(|p| *p != texto);
+        }
+        if let Some(destino) = nos.get_mut(para) {
+            destino.particoes.push(texto);
+            destino.particoes.sort();
+        }
+        nos
     }
 
     /// O nome deste nó; vazio sem `nos`.
@@ -144,5 +190,63 @@ impl Mapa {
     /// O endereço do nó e os das réplicas dele, na ordem em que se tentam.
     pub fn enderecos(&self, no: &str) -> &[String] {
         &self.enderecos[no]
+    }
+}
+
+/// O que está gravado em `<diretorio>/mapa.json` (spec 38).
+#[derive(Serialize, Deserialize)]
+struct Gravado {
+    versao: u64,
+    mapa: BTreeMap<String, No>,
+}
+
+/// O mapa vigente do nó: o da configuração, ou o último adotado, que fica gravado no diretório (spec 38).
+pub struct Vigente {
+    atual: RwLock<Arc<Mapa>>,
+    arquivo: PathBuf,
+}
+
+impl Vigente {
+    /// O mapa da configuração, trocado pelo gravado no diretório quando este é de versão maior.
+    pub fn abrir(da_configuracao: Mapa, diretorio: &Path) -> io::Result<Vigente> {
+        let arquivo = diretorio.join("mapa.json");
+        let mut atual = da_configuracao;
+        if atual.token.is_some() && arquivo.exists() {
+            let gravado: Gravado = serde_json::from_slice(&std::fs::read(&arquivo)?)
+                .map_err(|e| invalido(format!("{}: {e}", arquivo.display())))?;
+            if gravado.versao > atual.versao {
+                atual = atual.com(gravado.versao, gravado.mapa)?;
+            }
+        }
+        Ok(Vigente {
+            atual: RwLock::new(Arc::new(atual)),
+            arquivo,
+        })
+    }
+
+    pub fn atual(&self) -> Arc<Mapa> {
+        Arc::clone(&self.atual.read().expect("o mapa não fica envenenado"))
+    }
+
+    /// Adota o mapa se a versão é maior que a vigente: grava e troca. Devolve o mapa de antes, ou `None` se a versão
+    /// não é maior e nada mudou.
+    pub fn adotar(&self, versao: u64, mapa: BTreeMap<String, No>) -> io::Result<Option<Arc<Mapa>>> {
+        let mut atual = self.atual.write().expect("o mapa não fica envenenado");
+        if versao <= atual.versao {
+            return Ok(None);
+        }
+        let novo = atual.com(versao, mapa)?;
+        if let Some(pai) = self.arquivo.parent() {
+            std::fs::create_dir_all(pai)?;
+        }
+        let gravado = Gravado {
+            versao,
+            mapa: novo.nos.clone(),
+        };
+        gravar_atomicamente(
+            &self.arquivo,
+            &serde_json::to_vec_pretty(&gravado).map_err(io::Error::other)?,
+        )?;
+        Ok(Some(std::mem::replace(&mut *atual, Arc::new(novo))))
     }
 }

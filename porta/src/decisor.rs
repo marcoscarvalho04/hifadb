@@ -12,7 +12,10 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use nucleo::{Acontecimento, Decisao, Dominio, Ecossistema, Entrada, Opcoes, Valor};
+use nucleo::{
+    Acontecimento, Decisao, Dominio, Ecossistema, Entrada, Opcoes, Valor, indice_da_particao,
+    particao_do_acontecimento,
+};
 
 use crate::leitores::Leitura;
 
@@ -39,6 +42,16 @@ pub enum Ordem {
     Replicar(Vec<Entrada>, Resposta<u64>),
     /// (fonte, índice, total) de cada partição.
     Totais(Resposta<Vec<(String, u32, u64)>>),
+    /// Abre a partição que chega de outro nó, sem decidi-la ainda (spec 38).
+    Receber(ParticaoId, Resposta<()>),
+    /// Desiste da partição que chegava: fecha-a.
+    DesistirDeReceber(ParticaoId, Resposta<()>),
+    /// Congela (ou descongela) as escritas da partição que sai daqui; devolve o total e a cópia do destino.
+    Congelar(ParticaoId, bool, Resposta<(u64, u64)>),
+    /// O total da partição e até onde o destino dela já copiou.
+    Copia(ParticaoId, Resposta<(u64, u64)>),
+    /// O mapa mudou: passa a decidir as partições recebidas que são daqui e fecha as que saíram (spec 38).
+    Adotar(BTreeSet<ParticaoId>, Resposta<()>),
     /// Entidade, relação, id, prazo: lê quando a partição tiver aquela posição; no prazo, devolve a posição atual.
     LerAte(
         String,
@@ -50,12 +63,19 @@ pub enum Ordem {
     Parar,
 }
 
+pub type ParticaoId = (String, u32);
+
+/// A partição foi para outro nó entre a conferência do mapa e o decisor (spec 38).
+const SAIU: &str = "a partição não é mais deste nó; repita";
+
 pub struct PedidoDeFluxo {
     pub fonte: String,
     pub indice: u32,
     pub desde: u64,
     pub maximo: usize,
     pub replica: bool,
+    /// O pedido é do nó para onde a partição vai: `desde` conta como a cópia dele (spec 38).
+    pub mudanca: bool,
     /// Sem entrada depois de `desde`, o pedido espera até este instante (spec 34).
     pub ate: Option<Instant>,
 }
@@ -122,6 +142,14 @@ struct Decisor {
     /// Pedidos de fluxo sem entrada nova ainda, que esperam até o prazo deles (spec 34).
     fluxos_esperando: Vec<(PedidoDeFluxo, RespostaDeFluxo)>,
     leitores: Sender<Leitura>,
+    /// O total de partições de cada fonte, para saber a partição de cada escrita.
+    totais: BTreeMap<String, u32>,
+    /// As partições abertas aqui que chegam de outro nó e este ainda não decide (spec 38).
+    recebendo: BTreeSet<ParticaoId>,
+    /// As partições que estão saindo daqui: as escritas delas esperam o destino (spec 38).
+    congeladas: BTreeSet<ParticaoId>,
+    /// Até onde o destino de cada partição que sai já tem: o `desde` do último pedido de fluxo dele.
+    copias: BTreeMap<ParticaoId, u64>,
 }
 
 fn texto(e: io::Error) -> String {
@@ -140,6 +168,7 @@ fn relogio() -> Box<dyn FnMut() -> i64> {
 pub fn rodar(abertura: Abertura, ordens: Receiver<Ordem>, pronto: Sender<Result<(), String>>) {
     let decisor = (|| -> io::Result<Decisor> {
         let papel = abertura.papel.clone();
+        let totais = abertura.particoes.clone();
         let eco = Ecossistema::abrir_parte(
             &abertura.diretorio,
             abertura.dominio,
@@ -156,6 +185,10 @@ pub fn rodar(abertura: Abertura, ordens: Receiver<Ordem>, pronto: Sender<Result<
             leituras_esperando: Vec::new(),
             fluxos_esperando: Vec::new(),
             leitores: abertura.leitores,
+            totais,
+            recebendo: BTreeSet::new(),
+            congeladas: BTreeSet::new(),
+            copias: BTreeMap::new(),
         })
     })();
     let mut decisor = match decisor {
@@ -209,6 +242,15 @@ impl Decisor {
                 )));
             }
         }
+        // Uma escrita de partição que muda de nó, ou que já saiu daqui, espera: quem escreveu repete, e na repetição
+        // ela vai ao dono novo (spec 38). Ela não entra no lote, que as outras escritas seguem sem ela.
+        escritas.retain(|(lote, resposta)| match self.mudando(lote) {
+            Some(motivo) => {
+                let _ = resposta.send(Err(format!("{INDISPONIVEL}{motivo}")));
+                false
+            }
+            None => true,
+        });
         if !escritas.is_empty() {
             let lote: Vec<Acontecimento> = escritas
                 .iter()
@@ -235,11 +277,18 @@ impl Decisor {
         for ordem in outras {
             match ordem {
                 Ordem::Escrever(..) => unreachable!(),
+                // A leitura conferiu o mapa antes de chegar aqui; a partição pode ter saído no meio (spec 38).
                 Ordem::Ler(entidade, relacao, r) => {
-                    let _ = r.send(Ok(self.eco.ler(&entidade, &relacao)));
+                    let _ = r.send(match self.aberta(&entidade, &relacao) {
+                        true => Ok(self.eco.ler(&entidade, &relacao)),
+                        false => Err(format!("{INDISPONIVEL}{SAIU}")),
+                    });
                 }
                 Ordem::PorQue(entidade, relacao, r) => {
-                    let _ = r.send(self.eco.por_que(&entidade, &relacao).map_err(texto));
+                    let _ = r.send(match self.aberta(&entidade, &relacao) {
+                        true => self.eco.por_que(&entidade, &relacao).map_err(texto),
+                        false => Err(format!("{INDISPONIVEL}{SAIU}")),
+                    });
                 }
                 Ordem::Saude(r) => {
                     let _ = r.send(Ok(self.saude()));
@@ -255,9 +304,15 @@ impl Decisor {
                         let _ = r.send(resultado);
                     }
                 },
-                // Quem decide não aplica o fluxo de outro decisor: uma entrada que um puxador ainda traga depois da
-                // troca tomaria uma posição que agora é deste processo (spec 34).
-                Ordem::Replicar(_, r) if self.papel.decidindo.load(Ordering::SeqCst) => {
+                // Quem decide não aplica o fluxo de outro decisor numa partição que decide: uma entrada que um
+                // puxador ainda traga depois da troca tomaria uma posição que agora é deste processo (spec 34). A
+                // partição que chega de outro nó (spec 38) é a exceção: aqui ela ainda não é decidida.
+                Ordem::Replicar(entradas, r)
+                    if self.papel.decidindo.load(Ordering::SeqCst)
+                        && !entradas.iter().all(|e| {
+                            posicao(&e.id).is_some_and(|(f, i, _)| self.recebendo.contains(&(f, i)))
+                        }) =>
+                {
                     let _ = r.send(Err(
                         "este processo decide agora: não aplica o fluxo de outro decisor".into(),
                     ));
@@ -282,12 +337,45 @@ impl Decisor {
                     }
                     // A escrita é de uma partição de outro nó: ela não mudou o estado desta entidade, que é daqui.
                     Some(alvo) if alvo.1 < self.eco.particoes_da_fonte(&alvo.0) => {
-                        let _ = r.send(Ok(Ok(self.eco.ler(&entidade, &relacao))));
+                        let _ = r.send(match self.aberta(&entidade, &relacao) {
+                            true => Ok(Ok(self.eco.ler(&entidade, &relacao))),
+                            false => Err(format!("{INDISPONIVEL}{SAIU}")),
+                        });
                     }
                     _ => {
                         let _ = r.send(Err(format!("id sem partição conhecida: {id}")));
                     }
                 },
+                Ordem::Receber(particao, r) => {
+                    // Uma partição já aberta aqui é decidida aqui: ela não passa a chegar de outro nó.
+                    let ja_aberta = self.eco.tem_particao(&particao.0, particao.1);
+                    let aberta = self.eco.abrir_particao(&particao.0, particao.1);
+                    if aberta.is_ok() && !ja_aberta {
+                        self.recebendo.insert(particao);
+                    }
+                    let _ = r.send(aberta.map_err(texto));
+                }
+                Ordem::DesistirDeReceber(particao, r) => {
+                    if self.recebendo.remove(&particao) {
+                        self.eco.fechar_particao(&particao.0, particao.1);
+                    }
+                    let _ = r.send(Ok(()));
+                }
+                Ordem::Congelar(particao, congelar, r) => {
+                    if congelar {
+                        self.congeladas.insert(particao.clone());
+                    } else {
+                        self.congeladas.remove(&particao);
+                    }
+                    let _ = r.send(self.copia(&particao));
+                }
+                Ordem::Copia(particao, r) => {
+                    let _ = r.send(self.copia(&particao));
+                }
+                Ordem::Adotar(locais, r) => {
+                    self.adotar(&locais);
+                    let _ = r.send(Ok(()));
+                }
                 Ordem::Parar => parar = true,
             }
         }
@@ -302,7 +390,66 @@ impl Decisor {
     /// porta: o prazo vence de novo na volta seguinte.
     fn andar_prazos(&mut self) {
         if self.pode_decidir() {
-            let _ = self.eco.processar_prazos();
+            // Os prazos de uma partição andam só onde ela é decidida: nem na que chega, nem na que sai (spec 38).
+            let fora: BTreeSet<ParticaoId> =
+                self.recebendo.union(&self.congeladas).cloned().collect();
+            let _ = self.eco.processar_prazos_exceto(&fora);
+        }
+    }
+
+    /// Por que o lote espera: uma partição dele está mudando de nó.
+    fn mudando(&self, lote: &[Acontecimento]) -> Option<&'static str> {
+        lote.iter().find_map(|a| {
+            let particao = particao_do_acontecimento(&self.eco.dominio, &self.totais, a).ok()?;
+            if !self.eco.tem_particao(&particao.0, particao.1) {
+                Some(SAIU)
+            } else if self.congeladas.contains(&particao) {
+                Some("a partição está mudando de nó; repita")
+            } else if self.recebendo.contains(&particao) {
+                Some("a partição ainda chega de outro nó; repita")
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Se a partição da entidade, na fonte dona da relação, está aberta aqui.
+    fn aberta(&self, entidade: &str, relacao: &str) -> bool {
+        let Some(dona) = self.eco.dominio.relacoes.get(relacao).map(|r| &r.dona) else {
+            return false;
+        };
+        let total = self.eco.particoes_da_fonte(dona);
+        total > 0
+            && self
+                .eco
+                .tem_particao(dona, indice_da_particao(entidade, total))
+    }
+
+    /// O total da partição e a cópia do destino dela.
+    fn copia(&self, particao: &ParticaoId) -> Result<(u64, u64), String> {
+        if !self.eco.tem_particao(&particao.0, particao.1) {
+            return Err(format!(
+                "partição desconhecida neste nó: {}/p{}",
+                particao.0, particao.1
+            ));
+        }
+        let total = self.eco.particao(&particao.0, particao.1).total();
+        Ok((total, self.copias.get(particao).copied().unwrap_or(0)))
+    }
+
+    /// As recebidas que o mapa dá a este nó passam a ser decididas; as abertas que ele não dá mais são fechadas.
+    fn adotar(&mut self, locais: &BTreeSet<ParticaoId>) {
+        self.recebendo.retain(|p| !locais.contains(p));
+        let saem: Vec<ParticaoId> = self
+            .eco
+            .particoes()
+            .map(|p| (p.fonte.clone(), p.indice))
+            .filter(|p| !locais.contains(p) && !self.recebendo.contains(p))
+            .collect();
+        for particao in saem {
+            self.eco.fechar_particao(&particao.0, particao.1);
+            self.congeladas.remove(&particao);
+            self.copias.remove(&particao);
         }
     }
 
@@ -348,10 +495,15 @@ impl Decisor {
             desde,
             maximo,
             replica,
+            mudanca,
             ..
         } = pedido;
         if !self.eco.tem_particao(fonte, *indice) {
             return Err(format!("partição desconhecida neste nó: {fonte}/p{indice}"));
+        }
+        if *mudanca {
+            let copia = self.copias.entry((fonte.clone(), *indice)).or_insert(0);
+            *copia = (*copia).max(*desde);
         }
         if *replica {
             let marca = self.replicado.entry((fonte.clone(), *indice)).or_insert(0);
@@ -366,6 +518,11 @@ impl Decisor {
         let agora = Instant::now();
         // Os pedidos de fluxo voltam assim que a partição passa de `desde`, no prazo deles, ou ao parar.
         for (pedido, r) in std::mem::take(&mut self.fluxos_esperando) {
+            // A partição saiu deste nó enquanto o pedido esperava: ele volta com o erro dela (spec 38).
+            if !self.eco.tem_particao(&pedido.fonte, pedido.indice) {
+                let _ = r.send(self.fluxo(&pedido));
+                continue;
+            }
             let total = self.eco.particao(&pedido.fonte, pedido.indice).total();
             let vencido = pedido.ate.is_none_or(|ate| agora >= ate);
             if total > pedido.desde || vencido || todas {
@@ -397,6 +554,10 @@ impl Decisor {
         let eco = &self.eco;
         self.leituras_esperando
             .retain(|(entidade, relacao, (fonte, indice, pos), prazo, r)| {
+                if !eco.tem_particao(fonte, *indice) {
+                    let _ = r.send(Err(format!("{INDISPONIVEL}{SAIU}")));
+                    return false;
+                }
                 let total = eco.particao(fonte, *indice).total();
                 if total >= *pos {
                     let _ = r.send(Ok(Ok(eco.ler(entidade, relacao))));
@@ -483,6 +644,7 @@ mod testes {
             desde: 0,
             maximo: 10,
             replica: false,
+            mudanca: false,
             ate: None,
         };
         let (entradas, _) = pedir(&ordens, |r| Ordem::Fluxo(pedido, r)).unwrap();
@@ -493,5 +655,181 @@ mod testes {
         let _ = ordens.send(Ordem::Parar);
         fio.join().unwrap();
         let _ = std::fs::remove_dir_all(&diretorio);
+    }
+
+    /// Um decisor de banco/p0 e marketplace/p0 que decide só as partições `locais`.
+    fn abrir_decisor(
+        nome: &str,
+        locais: &[(&str, u32)],
+    ) -> (
+        Sender<Ordem>,
+        std::thread::JoinHandle<()>,
+        std::path::PathBuf,
+    ) {
+        let diretorio =
+            std::env::temp_dir().join(format!("porta-decisor-{nome}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&diretorio);
+        let texto = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../conformidade/dominios/compra.json"),
+        )
+        .unwrap();
+        let abertura = Abertura {
+            diretorio: diretorio.clone(),
+            dominio: Dominio::de_json(&texto).unwrap(),
+            particoes: BTreeMap::from([("banco".into(), 1), ("marketplace".into(), 1)]),
+            locais: locais.iter().map(|(f, i)| (f.to_string(), *i)).collect(),
+            papel: Papel {
+                decidindo: Arc::new(AtomicBool::new(true)),
+                pode_decidir_ate: Arc::new(AtomicI64::new(i64::MAX)),
+                replicas_exigidas: 0,
+            },
+            leitores: mpsc::channel().0,
+        };
+        let (ordens, recebidas) = mpsc::channel();
+        let (pronto, aberto) = mpsc::channel();
+        let fio = std::thread::spawn(move || rodar(abertura, recebidas, pronto));
+        aberto.recv().unwrap().unwrap();
+        (ordens, fio, diretorio)
+    }
+
+    fn fechar(
+        ordens: Sender<Ordem>,
+        fio: std::thread::JoinHandle<()>,
+        diretorio: std::path::PathBuf,
+    ) {
+        let _ = ordens.send(Ordem::Parar);
+        fio.join().unwrap();
+        let _ = std::fs::remove_dir_all(&diretorio);
+    }
+
+    fn acontecimento(valor: serde_json::Value) -> Acontecimento {
+        serde_json::from_value(valor).unwrap()
+    }
+
+    /// A emissão do cartão e uma reserva nele que vence em `prazo_ms`.
+    fn cartao_com_reserva(prazo_ms: i64) -> Vec<Acontecimento> {
+        let brl = |q: i64| serde_json::json!({"t": "quantia", "q": q, "u": "BRL"});
+        vec![
+            acontecimento(serde_json::json!({
+                "tipo": "emissao", "papeis": {"cartao": "cartao:1"}, "dados": {"limite": brl(10_000)},
+                "autor": "sistema:emissor", "proposito": "emitir_cartao"
+            })),
+            acontecimento(serde_json::json!({
+                "tipo": "reserva",
+                "papeis": {"cartao": "cartao:1", "reserva": "reserva:1@cartao:1", "a_favor_de": "fonte:marketplace"},
+                "dados": {"valor": brl(100), "prazo": {"t": "quantia", "q": prazo_ms, "u": "ms"}},
+                "autor": "sistema:autorizador", "proposito": "autorizar_pagamento"
+            })),
+        ]
+    }
+
+    fn todo_o_fluxo(ordens: &Sender<Ordem>, fonte: &str) -> Vec<Entrada> {
+        let pedido = PedidoDeFluxo {
+            fonte: fonte.into(),
+            indice: 0,
+            desde: 0,
+            maximo: 1_000,
+            replica: false,
+            mudanca: false,
+            ate: None,
+        };
+        pedir(ordens, |r| Ordem::Fluxo(pedido, r)).unwrap().0
+    }
+
+    fn total(ordens: &Sender<Ordem>, fonte: &str) -> u64 {
+        pedir(ordens, |r| Ordem::Copia((fonte.into(), 0), r))
+            .unwrap()
+            .0
+    }
+
+    /// Spec 38, C12: quem decide recusa o fluxo de uma partição que decide e aplica o de uma que está recebendo.
+    #[test]
+    fn spec38_c12_aplica_so_o_fluxo_da_particao_que_recebe() {
+        let (origem, fio_o, dir_o) =
+            abrir_decisor("c12-origem", &[("banco", 0), ("marketplace", 0)]);
+        let (destino, fio_d, dir_d) = abrir_decisor("c12-destino", &[("marketplace", 0)]);
+        let decisoes = pedir(&origem, |r| {
+            Ordem::Escrever(cartao_com_reserva(604_800_000), r)
+        })
+        .unwrap();
+        assert!(decisoes.iter().all(|d| matches!(d, Decisao::Aceita { .. })));
+        let do_banco = todo_o_fluxo(&origem, "banco");
+        assert_eq!(do_banco.len(), 2);
+
+        pedir(&destino, |r| Ordem::Receber(("banco".into(), 0), r)).unwrap();
+        assert_eq!(
+            pedir(&destino, |r| Ordem::Replicar(do_banco.clone(), r)).unwrap(),
+            2
+        );
+        assert_eq!(todo_o_fluxo(&destino, "banco"), do_banco);
+
+        // Adotada, banco/p0 é decidida pelo destino: o mesmo fluxo, vindo de outro nó, é recusado.
+        pedir(&destino, |r| {
+            Ordem::Adotar(
+                BTreeSet::from([("banco".into(), 0), ("marketplace".into(), 0)]),
+                r,
+            )
+        })
+        .unwrap();
+        let recusa = pedir(&destino, |r| Ordem::Replicar(do_banco, r)).unwrap_err();
+        assert!(recusa.contains("decide agora"), "{recusa}");
+
+        fechar(origem, fio_o, dir_o);
+        fechar(destino, fio_d, dir_d);
+    }
+
+    /// Spec 38, C13: o prazo vencido não anda na partição que chega, nem na congelada, nem na que saiu; anda no nó
+    /// que passa a decidi-la.
+    #[test]
+    fn spec38_c13_prazos_so_onde_a_particao_e_decidida() {
+        let (origem, fio_o, dir_o) =
+            abrir_decisor("c13-origem", &[("banco", 0), ("marketplace", 0)]);
+        let (destino, fio_d, dir_d) = abrir_decisor("c13-destino", &[("marketplace", 0)]);
+        // A reserva vence em 300 ms; a partição congela antes.
+        let decisoes = pedir(&origem, |r| Ordem::Escrever(cartao_com_reserva(300), r)).unwrap();
+        assert!(decisoes.iter().all(|d| matches!(d, Decisao::Aceita { .. })));
+        pedir(&origem, |r| Ordem::Congelar(("banco".into(), 0), true, r)).unwrap();
+        pedir(&destino, |r| Ordem::Receber(("banco".into(), 0), r)).unwrap();
+        pedir(&destino, |r| {
+            Ordem::Replicar(todo_o_fluxo(&origem, "banco"), r)
+        })
+        .unwrap();
+
+        std::thread::sleep(Duration::from_millis(700));
+        assert_eq!(
+            total(&origem, "banco"),
+            2,
+            "a origem congelada expirou a reserva"
+        );
+        assert_eq!(
+            total(&destino, "banco"),
+            2,
+            "o destino expirou a reserva que ainda chegava"
+        );
+
+        // O mapa novo: a origem fecha a partição, o destino passa a decidi-la e expira a reserva.
+        pedir(&origem, |r| {
+            Ordem::Adotar(BTreeSet::from([("marketplace".into(), 0)]), r)
+        })
+        .unwrap();
+        pedir(&destino, |r| {
+            Ordem::Adotar(
+                BTreeSet::from([("banco".into(), 0), ("marketplace".into(), 0)]),
+                r,
+            )
+        })
+        .unwrap();
+        let fim = Instant::now() + Duration::from_secs(5);
+        while total(&destino, "banco") < 3 {
+            assert!(Instant::now() < fim, "o destino não expirou a reserva");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(total(&destino, "banco"), 3, "uma expiração só");
+        // A origem fechou a partição: os prazos dela não andam mais lá.
+        assert!(pedir(&origem, |r| Ordem::Copia(("banco".into(), 0), r)).is_err());
+        fechar(origem, fio_o, dir_o);
+        fechar(destino, fio_d, dir_d);
     }
 }

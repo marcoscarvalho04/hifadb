@@ -60,7 +60,7 @@ impl Malha {
         maximo: usize,
     ) -> io::Result<(Vec<Entrada>, u64)> {
         let particao = (fonte.to_string(), indice);
-        let mapa = &self.contexto.mapa;
+        let mapa = self.contexto.mapa.atual();
         if mapa.local(&particao) {
             let pedido = PedidoDeFluxo {
                 fonte: particao.0,
@@ -68,6 +68,7 @@ impl Malha {
                 desde,
                 maximo,
                 replica: false,
+                mudanca: false,
                 ate: None,
             };
             return pedir(&self.contexto.ordens, |resposta| {
