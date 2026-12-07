@@ -19,6 +19,8 @@ use porta::{Configuracao, Origem, Participante, Porta};
 use serde_json::{Value, json};
 
 const BALDE: &str = "balde-de-teste";
+/// A mínima no GCS: renova a cada 1 s, e cada renovação vale 3,2 s.
+const DURACAO: u64 = porta::arrendamento::DURACAO_MINIMA_NO_GCS_MS;
 
 #[derive(Default)]
 struct Estado {
@@ -77,7 +79,7 @@ impl GcsFalso {
     }
 
     fn candidata(&self, dono: &str) -> Arc<Candidata> {
-        Candidata::nova(&self.configuracao(dono, 2_000)).unwrap()
+        Candidata::nova(&self.configuracao(dono, DURACAO)).unwrap()
     }
 
     fn fora_do_ar(&self, fora: bool) {
@@ -194,9 +196,9 @@ fn com_replica_autorizada(c: &mut Configuracao) {
 #[test]
 fn c1_diretorio_e_gcs_juntos_ou_nenhum_sao_recusados() {
     let gcs = GcsFalso::novo();
-    let mut os_dois = gcs.configuracao("a", 2_000);
+    let mut os_dois = gcs.configuracao("a", DURACAO);
     os_dois.diretorio = Some(std::env::temp_dir());
-    let mut nenhum = gcs.configuracao("a", 2_000);
+    let mut nenhum = gcs.configuracao("a", DURACAO);
     nenhum.gcs = None;
     let ambiente = Ambiente::novo();
     for arrendamento in [os_dois, nenhum] {
@@ -207,8 +209,9 @@ fn c1_diretorio_e_gcs_juntos_ou_nenhum_sao_recusados() {
         let recusa = Porta::iniciar(configuracao).err().expect("a porta subiu");
         assert_eq!(recusa.kind(), std::io::ErrorKind::InvalidInput, "{recusa}");
     }
-    // Só o GCS, aceito.
-    assert!(Candidata::nova(&gcs.configuracao("a", 2_000)).is_ok());
+    // Só o GCS, aceito; mas não com uma duração que renove mais de uma vez por segundo.
+    assert!(Candidata::nova(&gcs.configuracao("a", DURACAO)).is_ok());
+    assert!(Candidata::nova(&gcs.configuracao("a", DURACAO - 1)).is_err());
 }
 
 #[test]
@@ -250,12 +253,11 @@ fn c4_geracao_mudada_depoe_quem_renova() {
 #[test]
 fn c5_falha_passageira_ao_renovar_nao_depoe() {
     let gcs = GcsFalso::novo();
-    // Renova a cada 500 ms; cada renovação vale 1,6 s.
-    let decisor = Ambiente::com(|c| c.arrendamento = Some(gcs.configuracao("a", 2_000)));
+    let decisor = Ambiente::com(|c| c.arrendamento = Some(gcs.configuracao("a", DURACAO)));
     assert_eq!(emitir(&decisor, 1).0, 200);
     gcs.fora_do_ar(true);
     // Mais que uma volta de renovação sem o GCS, e menos que a validade.
-    thread::sleep(Duration::from_millis(700));
+    thread::sleep(Duration::from_millis(1_500));
     let (status, corpo) = emitir(&decisor, 2);
     assert_eq!(
         status, 200,
@@ -263,7 +265,7 @@ fn c5_falha_passageira_ao_renovar_nao_depoe() {
     );
     gcs.fora_do_ar(false);
     // Passada a validade de antes da falha, só decide quem renovou depois dela.
-    thread::sleep(Duration::from_millis(2_000));
+    thread::sleep(Duration::from_millis(4_000));
     let (status, corpo) = emitir(&decisor, 3);
     assert_eq!(status, 200, "{corpo}");
 }
@@ -273,7 +275,7 @@ fn c6_sem_o_gcs_a_replica_nao_assume() {
     let gcs = GcsFalso::novo();
     let mut decisor = Ambiente::com(|c| {
         com_replica_autorizada(c);
-        c.arrendamento = Some(gcs.configuracao("a", 600));
+        c.arrendamento = Some(gcs.configuracao("a", DURACAO));
     });
     let endereco = decisor.endereco().to_string();
     let replica = Ambiente::com(|c| {
@@ -282,12 +284,12 @@ fn c6_sem_o_gcs_a_replica_nao_assume() {
             endereco,
             token: "t-replica".into(),
         });
-        c.arrendamento = Some(gcs.configuracao("b", 600));
+        c.arrendamento = Some(gcs.configuracao("b", DURACAO));
     });
     gcs.fora_do_ar(true);
     decisor.porta.take().unwrap().parar();
-    // Três arrendamentos inteiros vencidos, e o GCS sem responder.
-    thread::sleep(Duration::from_millis(1_800));
+    // Um arrendamento e meio vencido, e o GCS sem responder.
+    thread::sleep(Duration::from_millis(DURACAO * 3 / 2));
     assert!(!decidindo(&replica));
     gcs.fora_do_ar(false);
     let fim = Instant::now() + Duration::from_secs(10);

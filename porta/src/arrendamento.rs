@@ -171,6 +171,10 @@ struct Gcs {
     token: Mutex<Option<(String, Instant)>>,
 }
 
+/// O GCS aceita uma gravação por segundo no mesmo objeto, e responde 429 acima disso. A renovação regrava a época a
+/// cada quarto da duração; com 4 s, uma vez por segundo.
+pub const DURACAO_MINIMA_NO_GCS_MS: u64 = 4_000;
+
 /// O token é trocado 60 s antes de vencer.
 const FOLGA_DO_TOKEN: Duration = Duration::from_secs(60);
 
@@ -337,6 +341,15 @@ impl Candidata {
     pub fn nova(configuracao: &ConfiguracaoDeArrendamento) -> io::Result<Arc<Candidata>> {
         let epocas: Box<dyn Epocas> = match (&configuracao.diretorio, &configuracao.gcs) {
             (Some(diretorio), None) => Box::new(Diretorio(diretorio.clone())),
+            (None, Some(_)) if configuracao.duracao_ms < DURACAO_MINIMA_NO_GCS_MS => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "o GCS aceita uma gravação por segundo no mesmo objeto, e a renovação regrava a época a \
+                         cada quarto da duração: no GCS, a duração mínima é de {DURACAO_MINIMA_NO_GCS_MS} ms"
+                    ),
+                ));
+            }
             (None, Some(gcs)) => Box::new(Gcs::novo(gcs.clone())),
             _ => {
                 return Err(io::Error::new(
@@ -355,6 +368,11 @@ impl Candidata {
     /// A época mais alta e o que está nela.
     pub fn mais_alta(&self) -> io::Result<Option<(u64, Epoca)>> {
         self.epocas.mais_alta()
+    }
+
+    /// De quanto em quanto tempo a dona renova, e a réplica olha se a época venceu: um quarto da duração.
+    pub fn intervalo_ms(&self) -> u64 {
+        (self.duracao_ms / 4).max(1)
     }
 
     /// Cria a época `n`. Se outra candidata já a criou, devolve `None`: a criação exclusiva decide a corrida.
@@ -437,6 +455,6 @@ impl Arrendamento {
     }
 
     pub fn intervalo_de_renovacao_ms(&self) -> u64 {
-        (self.candidata.duracao_ms / 4).max(1)
+        self.candidata.intervalo_ms()
     }
 }

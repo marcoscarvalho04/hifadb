@@ -29,8 +29,10 @@ locals {
   config   = "${path.module}/../implantacao/config"
   # B e a réplica disputam o arrendamento no balde, e não num volume (spec 33).
   arrendamento = {
-    gcs        = { balde = google_storage_bucket.arrendamento.name, prefixo = "no-b" }
-    duracao_ms = 2000
+    gcs = { balde = google_storage_bucket.arrendamento.name, prefixo = "no-b" }
+    # O GCS aceita uma gravação por segundo no mesmo objeto: com 6 s, a renovação regrava a cada 1,5 s, e duas
+    # renovações perdidas ainda cabem na validade.
+    duracao_ms = 6000
   }
   nos = {
     "no-a" = file("${local.config}/no-a.json")

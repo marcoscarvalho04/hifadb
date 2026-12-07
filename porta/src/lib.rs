@@ -472,6 +472,9 @@ fn replicar(
     parando: &AtomicBool,
 ) {
     const MAXIMO: usize = 1_000;
+    // A réplica olha o arrendamento a cada intervalo de renovação, e não a cada volta: no GCS, cada olhada é uma
+    // listagem paga e limitada (spec 33).
+    let mut proxima_olhada = Instant::now();
     loop {
         if parando.load(Ordering::SeqCst) {
             return;
@@ -514,7 +517,13 @@ fn replicar(
         }
         // A réplica sucede um decisor: sem época nenhuma, ele ainda não subiu, e ela espera (spec 29). Assumir aqui
         // deixaria o decisor, que sobe depois, sem poder decidir.
-        if let Some(candidata) = &candidata
+        let olhar = candidata
+            .as_ref()
+            .filter(|_| Instant::now() >= proxima_olhada);
+        if let Some(candidata) = olhar {
+            proxima_olhada = Instant::now() + Duration::from_millis(candidata.intervalo_ms());
+        }
+        if let Some(candidata) = olhar
             && matches!(candidata.mais_alta(), Ok(Some(_)))
             && let Ok(Some(tomado)) = candidata.tomar_se_livre()
         {

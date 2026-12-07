@@ -35,10 +35,13 @@ réplica, em outra VM, assume.
   - criar é enviar com `ifGenerationMatch=0`, e a resposta 412 quer dizer que outro já criou;
   - renovar é enviar com `ifGenerationMatch=<geração da última gravação do dono>`, e 412 quer dizer deposto;
   - a época mais alta sai da listagem com o prefixo. A leitura e a listagem do GCS são fortemente consistentes.
+  - o GCS aceita uma gravação por segundo no mesmo objeto, e responde 429 acima disso. A renovação regrava a época a
+    cada quarto da duração, então a duração mínima no GCS é de 4 s. A réplica olha a época a cada quarto da duração,
+    e não a cada volta.
 - **HTTPS** com `ureq` (só TLS, com rustls), aprovado pelo humano. A API e os metadados têm endereço configurável
   (`api`, `metadados`) só para os testes, que falam com um GCS falso no mesmo processo.
 - **Relógios.** O vencimento gravado é o relógio de quem grava, comparado com o relógio de quem lê. A diferença entre
-  as máquinas tem de ficar abaixo da margem (400 ms com a duração de 2 s). Nas VMs do GCP, o NTP do servidor de
+  as máquinas tem de ficar abaixo da margem (1,2 s com a duração de 6 s usada na nuvem). Nas VMs do GCP, o NTP do servidor de
   metadados a mantém em milissegundos.
 - **Nuvem:**
   - o balde se chama `<projeto>-novo-db-arrendamento`, com `force_destroy`;
