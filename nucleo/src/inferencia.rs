@@ -6,8 +6,9 @@
 //! muda o estado de ninguém. Vira estado só por promoção, que tem autor e pode ser compensada.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::io;
-use std::path::PathBuf;
+use std::fs::{File, OpenOptions};
+use std::io::{self, BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -64,9 +65,102 @@ struct Estado {
     esquecidos: BTreeSet<String>,
 }
 
+/// O que um trecho mudou, com o valor final de cada coisa: uma linha do diário (spec 36). Aplicar a mesma linha duas
+/// vezes dá o mesmo estado.
+#[derive(Default, Serialize, Deserialize)]
+struct Mudanca {
+    /// entidade -> os fatos dela; `None` quando ela saiu (esquecida).
+    fatos: BTreeMap<String, Option<BTreeMap<String, Fato>>>,
+    entendimentos: BTreeMap<String, Entendimento>,
+    esquecidos: BTreeSet<String>,
+}
+
+/// O que mudou no trecho em curso, por nome.
+#[derive(Default)]
+struct Sujos {
+    fatos: BTreeSet<String>,
+    entendimentos: BTreeSet<String>,
+    esquecidos: BTreeSet<String>,
+}
+
+impl Sujos {
+    fn vazio(&self) -> bool {
+        self.fatos.is_empty() && self.entendimentos.is_empty() && self.esquecidos.is_empty()
+    }
+}
+
+/// O diário passa a ser regravado no estado quando cresce além do estado e deste tamanho.
+const DIARIO_MINIMO_PARA_REGRAVAR: u64 = 1 << 20;
+
+impl Estado {
+    fn aplicar(&mut self, mudanca: Mudanca) {
+        for (entidade, fatos) in mudanca.fatos {
+            match fatos {
+                Some(fatos) => self.fatos.insert(entidade, fatos),
+                None => self.fatos.remove(&entidade),
+            };
+        }
+        self.entendimentos.extend(mudanca.entendimentos);
+        self.esquecidos.extend(mudanca.esquecidos);
+    }
+
+    fn mudanca(&self, sujos: &Sujos) -> Mudanca {
+        Mudanca {
+            fatos: sujos
+                .fatos
+                .iter()
+                .map(|e| (e.clone(), self.fatos.get(e).cloned()))
+                .collect(),
+            entendimentos: sujos
+                .entendimentos
+                .iter()
+                .filter_map(|par| Some((par.clone(), self.entendimentos.get(par)?.clone())))
+                .collect(),
+            esquecidos: sujos.esquecidos.clone(),
+        }
+    }
+}
+
+/// Aplica as linhas do diário ao estado. Uma última linha incompleta (a gravação cortada no meio) é tirada do
+/// arquivo: o trecho dela não foi confirmado e será entregue de novo.
+fn aplicar_diario(caminho: &Path, estado: &mut Estado) -> io::Result<u64> {
+    let Ok(arquivo) = File::open(caminho) else {
+        return Ok(0);
+    };
+    let mut leitor = BufReader::new(arquivo);
+    let mut inteiro = 0u64;
+    let mut linha = Vec::new();
+    loop {
+        linha.clear();
+        let lidos = leitor.read_until(b'\n', &mut linha)?;
+        if lidos == 0 {
+            break;
+        }
+        let completa = linha.ends_with(b"\n");
+        match serde_json::from_slice::<Mudanca>(&linha) {
+            Ok(mudanca) if completa => {
+                estado.aplicar(mudanca);
+                inteiro += lidos as u64;
+            }
+            _ => break,
+        }
+    }
+    let tamanho = std::fs::metadata(caminho)?.len();
+    if tamanho > inteiro {
+        let arquivo = OpenOptions::new().write(true).open(caminho)?;
+        arquivo.set_len(inteiro)?;
+        arquivo.sync_all()?;
+    }
+    Ok(inteiro)
+}
+
 pub struct Inferidor {
     leitor: Leitor,
     caminho: PathBuf,
+    /// O diário: uma linha por trecho, com o que ele mudou (spec 36).
+    diario: PathBuf,
+    tamanho_do_diario: u64,
+    sujos: Sujos,
     declaracao: DeclaracaoDeInferencia,
     estado: Estado,
     /// (chave, valor) -> entidades com esse valor: o índice de candidatos.
@@ -137,11 +231,13 @@ impl Inferidor {
         let diretorio = eco.diretorio().join("inferencia");
         std::fs::create_dir_all(&diretorio)?;
         let caminho = diretorio.join("estado.json");
-        let estado = if caminho.exists() {
+        let diario = diretorio.join("diario.jsonl");
+        let mut estado = if caminho.exists() {
             serde_json::from_slice(&std::fs::read(&caminho)?).map_err(io::Error::other)?
         } else {
             Estado::default()
         };
+        let tamanho_do_diario = aplicar_diario(&diario, &mut estado)?;
         let relacoes_de_chave = declaracao
             .chaves
             .iter()
@@ -150,6 +246,9 @@ impl Inferidor {
         let mut inferidor = Inferidor {
             leitor: Leitor::abrir(eco, "inferencia")?,
             caminho,
+            diario,
+            tamanho_do_diario,
+            sujos: Sujos::default(),
             declaracao,
             estado,
             indice: HashMap::new(),
@@ -246,8 +345,7 @@ impl Inferidor {
                 self.inferir(&entidade, &mut escritas);
             }
             eco.escrever_lote(&escritas)?;
-            let conteudo = serde_json::to_vec(&self.estado).map_err(io::Error::other)?;
-            gravar_atomicamente(&self.caminho, &conteudo)?;
+            self.gravar()?;
             Ok(lidas)
         });
         match resultado {
@@ -265,6 +363,44 @@ impl Inferidor {
                 Err(e)
             }
         }
+    }
+
+    /// Anexa ao diário o que o trecho mudou, e regrava o estado inteiro quando o diário cresce demais (spec 36).
+    fn gravar(&mut self) -> io::Result<()> {
+        let sujos = std::mem::take(&mut self.sujos);
+        if sujos.vazio() {
+            return Ok(());
+        }
+        let mut linha =
+            serde_json::to_vec(&self.estado.mudanca(&sujos)).map_err(io::Error::other)?;
+        linha.push(b'\n');
+        let mut arquivo = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.diario)?;
+        arquivo.write_all(&linha)?;
+        arquivo.sync_data()?;
+        self.tamanho_do_diario += linha.len() as u64;
+        let tamanho_do_estado = std::fs::metadata(&self.caminho).map_or(0, |m| m.len());
+        if self.tamanho_do_diario > tamanho_do_estado.max(DIARIO_MINIMO_PARA_REGRAVAR) {
+            self.regravar_estado()?;
+        }
+        Ok(())
+    }
+
+    /// Regrava o estado inteiro e depois esvazia o diário. Parar entre os dois deixa no diário linhas que já estão no
+    /// estado; aplicá-las de novo ao abrir não muda nada, porque cada linha traz o valor final do que mudou.
+    pub fn regravar_estado(&mut self) -> io::Result<()> {
+        let conteudo = serde_json::to_vec(&self.estado).map_err(io::Error::other)?;
+        gravar_atomicamente(&self.caminho, &conteudo)?;
+        let diario = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&self.diario)?;
+        diario.sync_all()?;
+        self.tamanho_do_diario = 0;
+        Ok(())
     }
 
     fn tratar(
@@ -301,6 +437,7 @@ impl Inferidor {
                 .entry(entidade.clone())
                 .or_default()
                 .insert(relacao.clone(), fato);
+            self.sujos.fatos.insert(entidade.clone());
             self.indexar(entidade);
             mudadas.insert(entidade.clone());
         }
@@ -314,6 +451,7 @@ impl Inferidor {
         let Some(e) = self.estado.entendimentos.get_mut(par) else {
             return;
         };
+        self.sujos.entendimentos.insert(par.clone());
         match entrada.tipo.as_str() {
             "promocao" => {
                 e.promovido = true;
@@ -332,12 +470,15 @@ impl Inferidor {
         self.estado.esquecidos.insert(titular.to_string());
         self.desindexar(titular);
         self.estado.fatos.remove(titular);
+        self.sujos.esquecidos.insert(titular.to_string());
+        self.sujos.fatos.insert(titular.to_string());
         for (par, e) in self.estado.entendimentos.iter_mut() {
             if (e.a != titular && e.b != titular) || e.situacao == DESCARTADO {
                 continue;
             }
             e.situacao = DESCARTADO.into();
             e.promovido = false;
+            self.sujos.entendimentos.insert(par.clone());
             escritas.push(Acontecimento {
                 tipo: "reavaliacao".into(),
                 papeis: BTreeMap::from([("entendimento".into(), par.clone())]),
@@ -379,6 +520,7 @@ impl Inferidor {
                 .get_mut(&par)
                 .expect("par listado acima");
             e.situacao = A_REAVALIAR.into();
+            self.sujos.entendimentos.insert(par.clone());
             escritas.push(Acontecimento {
                 tipo: "reavaliacao".into(),
                 papeis: BTreeMap::from([("entendimento".into(), par.clone())]),
@@ -495,6 +637,7 @@ impl Inferidor {
                 if promovido {
                     entendimento.situacao = PROMOVIDO.into();
                 }
+                self.sujos.entendimentos.insert(par.clone());
                 self.estado.entendimentos.insert(par, entendimento);
             }
         }

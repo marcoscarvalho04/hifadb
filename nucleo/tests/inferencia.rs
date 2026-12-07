@@ -496,3 +496,207 @@ fn c13_promocao_automatica_vale_ja_no_mesmo_processamento() {
     m.processar();
     assert!(m.inferidor.mesma_que(CLIENTE).contains(ALUNO));
 }
+
+// Spec 36-inferencia-incremental, critérios C2 a C7: o diário do inferidor.
+
+fn diario(m: &Mundo) -> PathBuf {
+    m.diretorio.join("inferencia").join("diario.jsonl")
+}
+
+fn tamanho_do_diario(m: &Mundo) -> u64 {
+    fs::metadata(diario(m)).map_or(0, |d| d.len())
+}
+
+fn estado_json(m: &Mundo) -> PathBuf {
+    m.diretorio.join("inferencia").join("estado.json")
+}
+
+/// Os entendimentos e os grupos das entidades dadas, para comparar dois inferidores.
+fn retrato(m: &Mundo, entidades: &[String]) -> Vec<String> {
+    entidades
+        .iter()
+        .map(|e| {
+            let mut entendimentos: Vec<String> = m
+                .inferidor
+                .entendimentos_de(e)
+                .into_iter()
+                .map(|x| serde_json::to_string(x).unwrap())
+                .collect();
+            entendimentos.sort();
+            format!("{e}: {entendimentos:?} {:?}", m.inferidor.mesma_que(e))
+        })
+        .collect()
+}
+
+/// Vários trechos: pares que casam por documento, um endereço que casa e depois muda, uma promoção e uma compensação.
+fn varios_trechos(m: &mut Mundo) -> Vec<String> {
+    let mut entidades = Vec::new();
+    for i in 0..5 {
+        let (cliente, aluno) = (format!("banco:cliente:{i}"), format!("escola:aluno:{i}"));
+        assert!(m.escrever("cadastro_banco", &cliente, &[("cpf", &format!("cpf{i}"))]));
+        m.processar();
+        assert!(m.escrever("matricula", &aluno, &[("cpf", &format!("cpf{i}"))]));
+        m.processar();
+        entidades.extend([cliente, aluno]);
+    }
+    assert!(m.escrever(
+        "endereco_banco",
+        "banco:cliente:0",
+        &[("cep", "1"), ("numero", "2")]
+    ));
+    assert!(m.escrever(
+        "endereco_escola",
+        "escola:aluno:3",
+        &[("cep", "1"), ("numero", "2")]
+    ));
+    m.processar();
+    assert!(m.escrever(
+        "endereco_escola",
+        "escola:aluno:3",
+        &[("cep", "9"), ("numero", "2")]
+    ));
+    m.processar();
+    let par = entidade_do_par("banco:cliente:1", "escola:aluno:1").0;
+    m.eco.escrever(&promocao(&par, "sistema:cadastro")).unwrap();
+    m.processar();
+    let par = entidade_do_par("banco:cliente:2", "escola:aluno:2").0;
+    m.eco.escrever(&promocao(&par, "sistema:cadastro")).unwrap();
+    m.processar();
+    m.eco
+        .escrever(&compensacao_de_promocao(&par, "sistema:cadastro"))
+        .unwrap();
+    m.processar();
+    entidades
+}
+
+#[test]
+fn spec36_c2_entidade_nova_acrescenta_pouco_ao_diretorio() {
+    let mut m = Mundo::novo();
+    for lote in 0..100 {
+        let lote: Vec<Acontecimento> = (0..1_000)
+            .map(|i| {
+                let n = lote * 1_000 + i;
+                serde_json::from_value(json!({"tipo": "cadastro_banco",
+                    "papeis": {"cliente": format!("banco:cliente:{n}")},
+                    "dados": {"cpf": {"t": "texto", "v": format!("{n:011}")}},
+                    "autor": "sistema:banco", "proposito": "cadastrar"}))
+                .unwrap()
+            })
+            .collect();
+        m.eco.escrever_lote(&lote).unwrap();
+    }
+    m.processar();
+    // O primeiro trecho, de 100.000 entidades, passa do limite e regrava o estado inteiro.
+    let gravado = fs::read(estado_json(&m)).unwrap();
+    let antes = tamanho_do_diario(&m);
+    assert!(m.escrever(
+        "matricula",
+        "escola:aluno:novo",
+        &[("cpf", &format!("{:011}", 4_242))]
+    ));
+    m.processar();
+    assert!(!m.inferidor.entendimentos_de("escola:aluno:novo").is_empty());
+    assert!(
+        fs::read(estado_json(&m)).unwrap() == gravado,
+        "o estado.json foi regravado"
+    );
+    let acrescimo = tamanho_do_diario(&m) - antes;
+    assert!(
+        acrescimo > 0 && acrescimo < 4 * 1024,
+        "acrescentou {acrescimo} bytes"
+    );
+}
+
+#[test]
+fn spec36_c3_reaberto_tem_o_mesmo_estado() {
+    let mut m = Mundo::novo();
+    let entidades = varios_trechos(&mut m);
+    let antes = retrato(&m, &entidades);
+    assert!(fs::metadata(diario(&m)).unwrap().len() > 0);
+    m.reabrir();
+    assert_eq!(retrato(&m, &entidades), antes);
+}
+
+#[test]
+fn spec36_c4_linha_cortada_e_descartada_e_o_trecho_volta() {
+    let mut referencia = Mundo::novo();
+    let entidades = varios_trechos(&mut referencia);
+    assert!(referencia.escrever("matricula", "escola:aluno:tarde", &[("cpf", "cpf0")]));
+    referencia.processar();
+
+    let mut m = Mundo::novo();
+    varios_trechos(&mut m);
+    assert!(m.escrever("matricula", "escola:aluno:tarde", &[("cpf", "cpf0")]));
+    // O processo para no meio da linha do trecho: ela fica cortada, e a posição não foi confirmada.
+    let linha_cortada = br#"{"fatos":{"escola:aluno:tarde":{"cpf_na_escola":{"valor":"cpf"#;
+    let mut arquivo = fs::OpenOptions::new()
+        .append(true)
+        .open(diario(&m))
+        .unwrap();
+    std::io::Write::write_all(&mut arquivo, linha_cortada).unwrap();
+    drop(arquivo);
+    m.reabrir();
+    let texto = fs::read_to_string(diario(&m)).unwrap();
+    assert!(texto.ends_with('\n'), "a linha cortada ficou no diário");
+    m.processar();
+
+    let mut entidades = entidades;
+    entidades.push("escola:aluno:tarde".into());
+    assert_eq!(retrato(&m, &entidades), retrato(&referencia, &entidades));
+}
+
+#[test]
+fn spec36_c5_diario_grande_e_regravado_no_estado() {
+    let mut m = Mundo::novo();
+    // Um trecho com milhares de entidades passa de 1 MiB de diário.
+    let lote: Vec<Acontecimento> = (0..20_000)
+        .map(|n| {
+            serde_json::from_value(json!({"tipo": "cadastro_banco",
+                "papeis": {"cliente": format!("banco:cliente:{n}")},
+                "dados": {"cpf": {"t": "texto", "v": format!("{n:011}")}},
+                "autor": "sistema:banco", "proposito": "cadastrar"}))
+            .unwrap()
+        })
+        .collect();
+    m.eco.escrever_lote(&lote).unwrap();
+    m.processar();
+    assert!(fs::metadata(estado_json(&m)).unwrap().len() > 1 << 20);
+    assert_eq!(fs::metadata(diario(&m)).unwrap().len(), 0);
+    assert!(m.escrever(
+        "matricula",
+        "escola:aluno:1",
+        &[("cpf", &format!("{:011}", 7))]
+    ));
+    m.processar();
+    let entidades = vec!["escola:aluno:1".to_string(), "banco:cliente:7".to_string()];
+    let antes = retrato(&m, &entidades);
+    assert!(antes[0].contains("banco:cliente:7"));
+    m.reabrir();
+    assert_eq!(retrato(&m, &entidades), antes);
+}
+
+#[test]
+fn spec36_c6_parar_entre_regravar_e_esvaziar_da_o_mesmo_estado() {
+    let mut m = Mundo::novo();
+    let entidades = varios_trechos(&mut m);
+    let antes = retrato(&m, &entidades);
+    let linhas = fs::read(diario(&m)).unwrap();
+    assert!(!linhas.is_empty());
+    m.inferidor.regravar_estado().unwrap();
+    // O processo parou depois de regravar o estado e antes de esvaziar o diário.
+    fs::write(diario(&m), &linhas).unwrap();
+    m.reabrir();
+    assert_eq!(retrato(&m, &entidades), antes);
+}
+
+#[test]
+fn spec36_c7_diretorio_so_com_estado_json_abre_igual() {
+    let mut m = Mundo::novo();
+    let entidades = varios_trechos(&mut m);
+    let antes = retrato(&m, &entidades);
+    // O formato de antes: o estado inteiro em estado.json, sem diário.
+    m.inferidor.regravar_estado().unwrap();
+    fs::remove_file(diario(&m)).unwrap();
+    m.reabrir();
+    assert_eq!(retrato(&m, &entidades), antes);
+}
