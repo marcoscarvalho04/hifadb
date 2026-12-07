@@ -83,7 +83,7 @@ fn c1_aviso_de_escrita_deste_no_em_menos_de_20_ms() {
 fn c2_atraso_dos_avisos_zera_em_menos_de_20_ms() {
     let a = Ambiente::novo();
     inscrever(&a);
-    let amostras = (1..=ESCRITAS as i64)
+    let amostras: Vec<Duration> = (1..=ESCRITAS as i64)
         .map(|reais| {
             emitir(&a, reais);
             let inicio = Instant::now();
@@ -96,8 +96,9 @@ fn c2_atraso_dos_avisos_zera_em_menos_de_20_ms() {
             }
         })
         .collect();
-    let mediana = mediana(amostras);
-    assert!(mediana < Duration::from_millis(20), "mediana {mediana:?}");
+    // Cada escrita, e não só a mediana: o critério vale para cada uma.
+    let maior = amostras.iter().max().unwrap();
+    assert!(*maior < Duration::from_millis(20), "{amostras:?}");
 }
 
 #[test]

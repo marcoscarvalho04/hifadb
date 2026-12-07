@@ -580,8 +580,9 @@ fn main() {
     .unwrap();
     writeln!(
         s,
-        "Na porta, os leitores andam a cada 50 ms (`INTERVALO_DOS_LEITORES`): o aviso espera a próxima volta, e o \
-         custo do leitor em si é o da segunda linha.\n"
+        "Na porta, o decisor acorda o leitor de avisos a cada lote sincronizado quando há alguém inscrito (spec 35); \
+         a volta inteira, com a vizinhança, continua a cada 50 ms (`INTERVALO_DOS_LEITORES`). O custo do leitor em si \
+         é o da segunda linha.\n"
     )
     .unwrap();
 
