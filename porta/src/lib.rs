@@ -8,13 +8,13 @@ mod leitores;
 mod malha;
 pub mod nos;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{self, BufReader};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -92,6 +92,48 @@ struct Contexto {
     mapa: Mapa,
     /// O que o encaminhador ainda não leu, contado pela thread dele a cada volta.
     atraso_do_encaminhador: AtomicU64,
+    /// As conexões guardadas com os outros nós (spec 32).
+    cliente: Arc<http::Cliente>,
+    atendidas: Arc<Atendidas>,
+}
+
+/// As conexões que este nó atende. Ao parar, ele as fecha: um nó parado não responde mais por uma conexão que outro
+/// nó guardou, e quem a guardou vê o fechamento antes de reusá-la (spec 32).
+#[derive(Default)]
+struct Atendidas {
+    parando: AtomicBool,
+    proxima: AtomicU64,
+    abertas: Mutex<HashMap<u64, TcpStream>>,
+}
+
+impl Atendidas {
+    fn abertas(&self) -> MutexGuard<'_, HashMap<u64, TcpStream>> {
+        self.abertas.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Registra a conexão; `None` se o nó já está parando.
+    fn abrir(&self, conexao: &TcpStream) -> Option<u64> {
+        let copia = conexao.try_clone().ok()?;
+        let mut abertas = self.abertas();
+        if self.parando.load(Ordering::SeqCst) {
+            return None;
+        }
+        let id = self.proxima.fetch_add(1, Ordering::SeqCst);
+        abertas.insert(id, copia);
+        Some(id)
+    }
+
+    fn fechar(&self, id: u64) {
+        self.abertas().remove(&id);
+    }
+
+    fn fechar_todas(&self) {
+        let mut abertas = self.abertas();
+        self.parando.store(true, Ordering::SeqCst);
+        for (_, conexao) in abertas.drain() {
+            let _ = conexao.shutdown(Shutdown::Both);
+        }
+    }
 }
 
 /// Quem fez o pedido: um participante, ou outro nó trazendo o pedido de um participante já conferido.
@@ -111,6 +153,7 @@ pub struct Porta {
     ordens: Sender<Ordem>,
     leituras: Sender<Leitura>,
     parando: Arc<AtomicBool>,
+    atendidas: Arc<Atendidas>,
     aceitador: Option<JoinHandle<()>>,
     decisor: Option<JoinHandle<()>>,
     auxiliares: Vec<JoinHandle<()>>,
@@ -171,13 +214,18 @@ impl Porta {
                     .spawn(move || renovar_enquanto(arrendado, &pode, &parando))?,
             );
         }
+        let cliente = Arc::new(http::Cliente::novo());
+        let atendidas = Arc::new(Atendidas::default());
         if let Some(origem) = configuracao.replica_de.clone() {
             let (ordens, papel, parando) = (ordens.clone(), papel.clone(), Arc::clone(&parando));
+            let cliente = Arc::clone(&cliente);
             let arrendamento = configuracao.arrendamento.clone();
             auxiliares.push(
                 thread::Builder::new()
                     .name("replicador".into())
-                    .spawn(move || replicar(origem, &ordens, papel, arrendamento, &parando))?,
+                    .spawn(move || {
+                        replicar(&cliente, origem, &ordens, papel, arrendamento, &parando)
+                    })?,
             );
         }
         let (leituras, para_os_leitores) = mpsc::channel();
@@ -190,6 +238,8 @@ impl Porta {
             dominio,
             mapa,
             atraso_do_encaminhador: AtomicU64::new(0),
+            cliente,
+            atendidas: Arc::clone(&atendidas),
         });
         let todas = Malha::nova(
             Arc::clone(&contexto),
@@ -222,10 +272,21 @@ impl Porta {
                             break;
                         }
                         let Ok(conexao) = conexao else { continue };
-                        let contexto = Arc::clone(&contexto);
-                        let _ = thread::Builder::new()
-                            .name("conexao".into())
-                            .spawn(move || atender_conexao(conexao, &contexto));
+                        // Registrada aqui, e não na thread dela: depois que o aceitador termina, toda conexão
+                        // aceita está entre as que `encerrar` fecha.
+                        let Some(id) = contexto.atendidas.abrir(&conexao) else {
+                            break;
+                        };
+                        let iniciada = thread::Builder::new().name("conexao".into()).spawn({
+                            let contexto = Arc::clone(&contexto);
+                            move || {
+                                atender_conexao(conexao, &contexto);
+                                contexto.atendidas.fechar(id);
+                            }
+                        });
+                        if iniciada.is_err() {
+                            contexto.atendidas.fechar(id);
+                        }
                     }
                 })?
         };
@@ -234,6 +295,7 @@ impl Porta {
             ordens,
             leituras,
             parando,
+            atendidas,
             aceitador: Some(aceitador),
             decisor: Some(decisor),
             auxiliares,
@@ -264,6 +326,7 @@ impl Porta {
         if let Some(aceitador) = self.aceitador.take() {
             let _ = aceitador.join();
         }
+        self.atendidas.fechar_todas();
         for auxiliar in self.auxiliares.drain(..) {
             let _ = auxiliar.join();
         }
@@ -371,6 +434,7 @@ fn renovar_enquanto(mut arrendado: Arrendamento, pode: &AtomicI64, parando: &Ato
 /// A réplica puxa o fluxo de cada partição a partir do que já tem e o entrega ao decisor local. Quando a época mais
 /// alta vence (o decisor de origem parou de renovar), ela toma a seguinte e passa a decidir (spec 23).
 fn replicar(
+    cliente: &http::Cliente,
     origem: Origem,
     ordens: &Sender<Ordem>,
     papel: Papel,
@@ -389,10 +453,12 @@ fn replicar(
         for (fonte, indice, total) in totais {
             let alvo =
                 format!("/fluxo?fonte={fonte}&indice={indice}&desde={total}&maximo={MAXIMO}");
-            let corpo = match http::obter(
+            let corpo = match cliente.chamar(
                 &origem.endereco,
+                "GET",
                 &alvo,
                 &origem.token,
+                None,
                 Duration::from_secs(2),
             ) {
                 Ok((200, corpo)) => corpo,
@@ -447,6 +513,8 @@ fn atender_conexao(conexao: TcpStream, contexto: &Contexto) {
     let mut leitor = BufReader::new(conexao);
     loop {
         let (status, corpo, fechar) = match http::ler_pedido(&mut leitor) {
+            // Parando, o nó não responde: quem chamou leva o pedido à réplica (spec 32).
+            Ok(_) if contexto.atendidas.parando.load(Ordering::SeqCst) => return,
             Ok(pedido) => {
                 let (status, corpo) = rotear(&pedido, contexto);
                 (status, corpo, pedido.fechar())
@@ -674,7 +742,10 @@ fn chamar_no(
         .expect("só há outro nó quando há token dos nós");
     let mut ultima = None;
     for endereco in contexto.mapa.enderecos(no) {
-        match http::chamar(endereco, metodo, alvo, token, corpo, tempo) {
+        match contexto
+            .cliente
+            .chamar(endereco, metodo, alvo, token, corpo, tempo)
+        {
             Ok((421, resposta)) if resposta.get("decisor").is_some() => {
                 ultima = Some(Ok((421, resposta)));
             }

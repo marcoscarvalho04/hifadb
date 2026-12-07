@@ -1,8 +1,10 @@
-//! O mínimo de HTTP/1.1 que a porta fala: pedido com `Content-Length`, resposta JSON, conexão mantida.
+//! O mínimo de HTTP/1.1 que a porta fala: pedido com `Content-Length`, resposta JSON, conexão mantida, dos dois lados.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -36,7 +38,7 @@ pub enum Falha {
     Io(io::Error),
 }
 
-fn linha(leitor: &mut BufReader<TcpStream>, lidos: &mut usize) -> Result<String, Falha> {
+fn linha(leitor: &mut impl BufRead, lidos: &mut usize) -> Result<String, Falha> {
     let mut bytes = Vec::new();
     let n = leitor
         .by_ref()
@@ -162,16 +164,6 @@ pub fn responder(
     fluxo.flush()
 }
 
-/// Cliente mínimo, para a réplica puxar o fluxo: um GET com o token, conexão fechada no fim.
-pub fn obter(
-    endereco: &str,
-    alvo: &str,
-    token: &str,
-    tempo: std::time::Duration,
-) -> io::Result<(u16, Value)> {
-    chamar(endereco, "GET", alvo, token, None, tempo)
-}
-
 /// O alvo de um pedido (caminho e consulta) escrito de novo, para levá-lo a outro nó.
 pub fn alvo(pedido: &Pedido) -> String {
     let mut alvo = codificar(&pedido.caminho, true);
@@ -200,11 +192,11 @@ fn codificar(texto: &str, caminho: bool) -> String {
 }
 
 /// O mais que se espera para achar o endereço de um nó e para conectar a ele.
-const ESPERA_PARA_CONECTAR: std::time::Duration = std::time::Duration::from_millis(250);
+const ESPERA_PARA_CONECTAR: Duration = Duration::from_millis(250);
 
 /// O endereço de rede de `endereco` (`host:porta`), em até `prazo`. A biblioteca padrão não tem prazo para resolver
 /// nomes: a resolução roda numa thread à parte, que termina sozinha quando o sistema responde.
-fn resolver(endereco: &str, prazo: std::time::Duration) -> io::Result<std::net::SocketAddr> {
+fn resolver(endereco: &str, prazo: Duration) -> io::Result<SocketAddr> {
     if let Ok(alvo) = endereco.parse() {
         return Ok(alvo);
     }
@@ -225,43 +217,454 @@ fn resolver(endereco: &str, prazo: std::time::Duration) -> io::Result<std::net::
     })
 }
 
-/// Um pedido com o token e, se houver, um corpo JSON; conexão fechada no fim. Devolve o status e o corpo.
-pub fn chamar(
-    endereco: &str,
+/// Por quanto tempo uma conexão ociosa ainda é reusada: metade dos 60 s em que o servidor fecha a dele, para que ele
+/// não a feche no instante em que o cliente a reusa.
+const OCIOSA_NO_MAXIMO: Duration = Duration::from_secs(30);
+/// Quantas conexões ociosas ficam guardadas por endereço.
+const GUARDADAS_POR_ENDERECO: usize = 32;
+
+/// O cliente com que um nó fala com os outros (spec 32). Guarda as conexões ociosas por endereço, e o endereço
+/// resolvido de cada nome. Um pedido enviado nunca é repetido aqui: sem saber se o outro lado o decidiu, quem repete é
+/// quem chamou, com as chaves de idempotência.
+#[derive(Default)]
+pub struct Cliente {
+    guardadas: Mutex<HashMap<String, Vec<Guardada>>>,
+    resolvidos: Mutex<HashMap<String, SocketAddr>>,
+}
+
+struct Guardada {
+    conexao: TcpStream,
+    desde: Instant,
+}
+
+fn travar<T>(trava: &Mutex<T>) -> MutexGuard<'_, T> {
+    trava.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Cliente {
+    pub fn novo() -> Cliente {
+        Cliente::default()
+    }
+
+    /// Um pedido com o token e, se houver, um corpo JSON. Devolve o status e o corpo.
+    pub fn chamar(
+        &self,
+        endereco: &str,
+        metodo: &str,
+        alvo: &str,
+        token: &str,
+        corpo: Option<&[u8]>,
+        tempo: Duration,
+    ) -> io::Result<(u16, Value)> {
+        let conexao = match self.reusar(endereco) {
+            Some(conexao) => conexao,
+            None => self.conectar(endereco, tempo)?,
+        };
+        // Um erro daqui em diante descarta a conexão, que fecha ao sair de escopo.
+        let (status, corpo, manter) = trocar(
+            &conexao,
+            metodo,
+            alvo,
+            token,
+            corpo.unwrap_or_default(),
+            tempo,
+        )?;
+        if manter {
+            self.guardar(endereco, conexao);
+        }
+        Ok((status, corpo))
+    }
+
+    /// A conexão guardada mais recente que ainda serve. As que o outro lado fechou e as ociosas demais fecham aqui,
+    /// sem que nada seja enviado por elas.
+    fn reusar(&self, endereco: &str) -> Option<TcpStream> {
+        loop {
+            let guardada = travar(&self.guardadas).get_mut(endereco)?.pop()?;
+            if guardada.desde.elapsed() < OCIOSA_NO_MAXIMO && aberta(&guardada.conexao) {
+                return Some(guardada.conexao);
+            }
+        }
+    }
+
+    fn guardar(&self, endereco: &str, conexao: TcpStream) {
+        let mut guardadas = travar(&self.guardadas);
+        let lista = guardadas.entry(endereco.to_string()).or_default();
+        lista.retain(|guardada| guardada.desde.elapsed() < OCIOSA_NO_MAXIMO);
+        // Acima do teto, a conexão fecha ao sair de escopo.
+        if lista.len() < GUARDADAS_POR_ENDERECO {
+            lista.push(Guardada {
+                conexao,
+                desde: Instant::now(),
+            });
+        }
+    }
+
+    fn conectar(&self, endereco: &str, tempo: Duration) -> io::Result<TcpStream> {
+        // Prazo curto para achar o nó e conectar: um nome que não resolve (o container parado) pode levar segundos para
+        // falhar, e um endereço sem ninguém ouvindo também.
+        let prazo = tempo.min(ESPERA_PARA_CONECTAR);
+        let guardado = travar(&self.resolvidos).get(endereco).copied();
+        let alvo = match guardado {
+            Some(alvo) => alvo,
+            None => resolver(endereco, prazo)?,
+        };
+        match TcpStream::connect_timeout(&alvo, prazo) {
+            Ok(conexao) => {
+                conexao.set_nodelay(true)?;
+                travar(&self.resolvidos).insert(endereco.to_string(), alvo);
+                Ok(conexao)
+            }
+            Err(e) => {
+                // O container que volta pode voltar com outro IP: na próxima vez, o nome é resolvido de novo.
+                travar(&self.resolvidos).remove(endereco);
+                Err(e)
+            }
+        }
+    }
+}
+
+/// Se o outro lado ainda não fechou a conexão: uma leitura sem bloquear que não acha nada para ler.
+fn aberta(conexao: &TcpStream) -> bool {
+    if conexao.set_nonblocking(true).is_err() {
+        return false;
+    }
+    let mut byte = [0; 1];
+    let vazia = matches!(conexao.peek(&mut byte), Err(e) if e.kind() == io::ErrorKind::WouldBlock);
+    conexao.set_nonblocking(false).is_ok() && vazia
+}
+
+impl From<Falha> for io::Error {
+    fn from(falha: Falha) -> io::Error {
+        match falha {
+            Falha::Io(e) => e,
+            Falha::Fechada => io::Error::new(io::ErrorKind::UnexpectedEof, "a conexão fechou"),
+            Falha::Malformado | Falha::Grande => {
+                io::Error::new(io::ErrorKind::InvalidData, "resposta HTTP malformada")
+            }
+        }
+    }
+}
+
+/// Envia o pedido e lê a resposta dele. O terceiro valor diz se a conexão serve para o próximo pedido.
+fn trocar(
+    conexao: &TcpStream,
     metodo: &str,
     alvo: &str,
     token: &str,
-    corpo: Option<&[u8]>,
-    tempo: std::time::Duration,
-) -> io::Result<(u16, Value)> {
-    // Prazo curto para achar o nó e conectar: um nome que não resolve (o container parado) pode levar segundos para
-    // falhar, e um endereço sem ninguém ouvindo também.
-    let prazo = tempo.min(ESPERA_PARA_CONECTAR);
-    let alvo_de_rede = resolver(endereco, prazo)?;
-    let mut conexao = TcpStream::connect_timeout(&alvo_de_rede, prazo)?;
-    conexao.set_nodelay(true)?;
+    corpo: &[u8],
+    tempo: Duration,
+) -> io::Result<(u16, Value, bool)> {
     conexao.set_read_timeout(Some(tempo))?;
     conexao.set_write_timeout(Some(tempo))?;
-    let corpo = corpo.unwrap_or_default();
     let mut saida = format!(
-        "{metodo} {alvo} HTTP/1.1\r\nHost: no\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "{metodo} {alvo} HTTP/1.1\r\nHost: no\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n",
         corpo.len()
     )
     .into_bytes();
     saida.extend_from_slice(corpo);
-    conexao.write_all(&saida)?;
-    let mut bytes = Vec::new();
-    conexao.read_to_end(&mut bytes)?;
-    let fim = bytes
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "resposta sem cabeçalho"))?;
-    let cabecalho = String::from_utf8_lossy(&bytes[..fim]);
-    let status = cabecalho
+    let mut escrita = conexao;
+    escrita.write_all(&saida)?;
+    ler_resposta(&mut BufReader::new(conexao))
+}
+
+/// Uma resposta inteira, lida pelo `Content-Length`; sem ele, até o outro lado fechar.
+fn ler_resposta(leitor: &mut impl BufRead) -> io::Result<(u16, Value, bool)> {
+    let malformada = || io::Error::new(io::ErrorKind::InvalidData, "resposta HTTP malformada");
+    let mut lidos = 0;
+    let inicial = linha(leitor, &mut lidos)?;
+    if inicial.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "a conexão fechou sem resposta",
+        ));
+    }
+    let status = inicial
         .split(' ')
         .nth(1)
         .and_then(|s| s.parse().ok())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "resposta sem status"))?;
-    let corpo = serde_json::from_slice(&bytes[fim + 4..]).unwrap_or(Value::Null);
-    Ok((status, corpo))
+        .ok_or_else(malformada)?;
+    let (mut tamanho, mut manter) = (None, true);
+    loop {
+        let cabecalho = linha(leitor, &mut lidos)?;
+        if cabecalho.is_empty() {
+            break;
+        }
+        let (nome, valor) = cabecalho.split_once(':').ok_or_else(malformada)?;
+        let valor = valor.trim();
+        if nome.eq_ignore_ascii_case("content-length") {
+            tamanho = Some(valor.parse::<usize>().map_err(|_| malformada())?);
+        } else if nome.eq_ignore_ascii_case("connection") && valor.eq_ignore_ascii_case("close") {
+            manter = false;
+        }
+    }
+    let mut corpo = Vec::new();
+    match tamanho {
+        Some(tamanho) => {
+            corpo.resize(tamanho, 0);
+            leitor.read_exact(&mut corpo)?;
+        }
+        None => {
+            manter = false;
+            leitor.read_to_end(&mut corpo)?;
+        }
+    }
+    Ok((
+        status,
+        serde_json::from_slice(&corpo).unwrap_or(Value::Null),
+        manter,
+    ))
+}
+
+#[cfg(test)]
+mod testes {
+    use std::net::TcpListener;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread;
+
+    use serde_json::json;
+
+    use super::*;
+
+    const SEGUNDO: Duration = Duration::from_secs(1);
+
+    /// O que o servidor de teste faz com um pedido.
+    enum Acao {
+        Responder,
+        /// Responde mantendo a conexão, e fecha logo depois.
+        ResponderEFechar,
+        /// Responde com `Connection: close`, mas não fecha.
+        AnunciarQueFecha,
+        /// Fecha sem responder.
+        Calar,
+        Atrasar(Duration),
+    }
+
+    struct Servidor {
+        endereco: SocketAddr,
+        aceitas: Arc<AtomicUsize>,
+        pedidos: Arc<AtomicUsize>,
+    }
+
+    impl Servidor {
+        fn nome(&self) -> String {
+            self.endereco.to_string()
+        }
+
+        fn aceitas(&self) -> usize {
+            self.aceitas.load(Ordering::SeqCst)
+        }
+    }
+
+    /// `acao(n)` diz o que fazer com o n-ésimo pedido, contado de 1 em todas as conexões. A resposta traz o alvo do
+    /// pedido, para quem chamou saber que ela é a sua.
+    fn servidor(acao: impl Fn(usize) -> Acao + Send + Sync + 'static) -> Servidor {
+        // Onde `localhost` resolve primeiro, para o nome chegar a ele (no Windows, é o ::1).
+        let local = std::net::ToSocketAddrs::to_socket_addrs("localhost:0")
+            .unwrap()
+            .next()
+            .unwrap();
+        let ouvinte = TcpListener::bind(local).unwrap();
+        let endereco = ouvinte.local_addr().unwrap();
+        let aceitas = Arc::new(AtomicUsize::new(0));
+        let pedidos = Arc::new(AtomicUsize::new(0));
+        let acao = Arc::new(acao);
+        let (contadas, recebidos) = (Arc::clone(&aceitas), Arc::clone(&pedidos));
+        thread::spawn(move || {
+            for conexao in ouvinte.incoming() {
+                let Ok(conexao) = conexao else { return };
+                contadas.fetch_add(1, Ordering::SeqCst);
+                let (recebidos, acao) = (Arc::clone(&recebidos), Arc::clone(&acao));
+                thread::spawn(move || {
+                    let mut escrita = conexao.try_clone().unwrap();
+                    let mut leitor = BufReader::new(conexao);
+                    while let Ok(pedido) = ler_pedido(&mut leitor) {
+                        let n = recebidos.fetch_add(1, Ordering::SeqCst) + 1;
+                        let corpo = json!({"alvo": pedido.caminho});
+                        match acao(n) {
+                            Acao::Responder => responder(&mut escrita, 200, &corpo, false).unwrap(),
+                            Acao::ResponderEFechar => {
+                                responder(&mut escrita, 200, &corpo, false).unwrap();
+                                return;
+                            }
+                            Acao::AnunciarQueFecha => {
+                                responder(&mut escrita, 200, &corpo, true).unwrap()
+                            }
+                            Acao::Calar => return,
+                            Acao::Atrasar(espera) => {
+                                thread::sleep(espera);
+                                let _ = responder(&mut escrita, 200, &corpo, false);
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        Servidor {
+            endereco,
+            aceitas,
+            pedidos,
+        }
+    }
+
+    fn pedir(cliente: &Cliente, endereco: &str, alvo: &str, tempo: Duration) -> io::Result<Value> {
+        let (status, corpo) = cliente.chamar(endereco, "GET", alvo, "t", None, tempo)?;
+        assert_eq!(status, 200);
+        Ok(corpo)
+    }
+
+    fn guardadas(cliente: &Cliente, endereco: &str) -> usize {
+        travar(&cliente.guardadas).get(endereco).map_or(0, Vec::len)
+    }
+
+    #[test]
+    fn c1_dez_pedidos_seguidos_saem_por_uma_conexao() {
+        let s = servidor(|_| Acao::Responder);
+        let cliente = Cliente::novo();
+        for i in 0..10 {
+            let alvo = format!("/p{i}");
+            assert_eq!(
+                pedir(&cliente, &s.nome(), &alvo, SEGUNDO).unwrap(),
+                json!({"alvo": alvo})
+            );
+        }
+        assert_eq!(s.aceitas(), 1);
+    }
+
+    #[test]
+    fn c2_conexao_fechada_pelo_outro_lado_e_trocada_sem_erro() {
+        let s = servidor(|n| {
+            if n == 1 {
+                Acao::ResponderEFechar
+            } else {
+                Acao::Responder
+            }
+        });
+        let cliente = Cliente::novo();
+        pedir(&cliente, &s.nome(), "/primeiro", SEGUNDO).unwrap();
+        // Espera o fechamento chegar a este lado.
+        let limite = Instant::now() + SEGUNDO;
+        while aberta(&travar(&cliente.guardadas)[&s.nome()][0].conexao) {
+            assert!(Instant::now() < limite, "o servidor não fechou a conexão");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            pedir(&cliente, &s.nome(), "/segundo", SEGUNDO).unwrap(),
+            json!({"alvo": "/segundo"})
+        );
+        assert_eq!(s.aceitas(), 2);
+    }
+
+    #[test]
+    fn c3_conexao_ociosa_demais_nao_e_reusada() {
+        let s = servidor(|_| Acao::Responder);
+        let cliente = Cliente::novo();
+        pedir(&cliente, &s.nome(), "/primeiro", SEGUNDO).unwrap();
+        travar(&cliente.guardadas).get_mut(&s.nome()).unwrap()[0].desde =
+            Instant::now().checked_sub(Duration::from_secs(31)).unwrap();
+        pedir(&cliente, &s.nome(), "/segundo", SEGUNDO).unwrap();
+        assert_eq!(s.aceitas(), 2);
+    }
+
+    #[test]
+    fn c4_pedido_enviado_nao_e_enviado_de_novo() {
+        let s = servidor(|n| if n == 1 { Acao::Responder } else { Acao::Calar });
+        let cliente = Cliente::novo();
+        pedir(&cliente, &s.nome(), "/primeiro", SEGUNDO).unwrap();
+        assert!(pedir(&cliente, &s.nome(), "/segundo", SEGUNDO).is_err());
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(s.pedidos.load(Ordering::SeqCst), 2);
+        assert_eq!(s.aceitas(), 1);
+    }
+
+    #[test]
+    fn c5_pedidos_simultaneos_saem_por_conexoes_diferentes() {
+        let s = servidor(|_| Acao::Atrasar(Duration::from_millis(200)));
+        let cliente = Cliente::novo();
+        thread::scope(|escopo| {
+            for i in 0..8 {
+                let (cliente, nome) = (&cliente, s.nome());
+                escopo.spawn(move || {
+                    let alvo = format!("/p{i}");
+                    assert_eq!(
+                        pedir(cliente, &nome, &alvo, SEGUNDO).unwrap(),
+                        json!({"alvo": alvo})
+                    );
+                });
+            }
+        });
+        assert_eq!(s.aceitas(), 8);
+    }
+
+    #[test]
+    fn c6_resposta_com_connection_close_nao_guarda_a_conexao() {
+        let s = servidor(|_| Acao::AnunciarQueFecha);
+        let cliente = Cliente::novo();
+        pedir(&cliente, &s.nome(), "/primeiro", SEGUNDO).unwrap();
+        assert_eq!(guardadas(&cliente, &s.nome()), 0);
+        pedir(&cliente, &s.nome(), "/segundo", SEGUNDO).unwrap();
+        assert_eq!(s.aceitas(), 2);
+    }
+
+    #[test]
+    fn c7_prazo_estourado_nao_guarda_a_conexao() {
+        let s = servidor(|n| {
+            if n == 1 {
+                Acao::Atrasar(Duration::from_millis(300))
+            } else {
+                Acao::Responder
+            }
+        });
+        let cliente = Cliente::novo();
+        assert!(pedir(&cliente, &s.nome(), "/lento", Duration::from_millis(100)).is_err());
+        assert_eq!(guardadas(&cliente, &s.nome()), 0);
+        // A resposta atrasada do primeiro não chega a quem fez o segundo.
+        assert_eq!(
+            pedir(&cliente, &s.nome(), "/segundo", SEGUNDO).unwrap(),
+            json!({"alvo": "/segundo"})
+        );
+        assert_eq!(s.aceitas(), 2);
+    }
+
+    #[test]
+    fn c8_nome_resolvido_e_guardado() {
+        let s = servidor(|_| Acao::AnunciarQueFecha);
+        let cliente = Cliente::novo();
+        let por_nome = format!("localhost:{}", s.endereco.port());
+        pedir(&cliente, &por_nome, "/primeiro", SEGUNDO).unwrap();
+        assert!(travar(&cliente.resolvidos).contains_key(&por_nome));
+        // Um nome que não resolve, com o endereço já guardado: as duas conexões novas saem sem resolver.
+        let inexistente = "no-que-nao-existe.invalid:7000";
+        travar(&cliente.resolvidos).insert(inexistente.into(), s.endereco);
+        for alvo in ["/segundo", "/terceiro"] {
+            assert_eq!(
+                pedir(&cliente, inexistente, alvo, SEGUNDO).unwrap(),
+                json!({"alvo": alvo})
+            );
+        }
+        assert_eq!(s.aceitas(), 3);
+    }
+
+    #[test]
+    fn c9_conexao_recusada_esquece_o_endereco() {
+        let sem_ninguem = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let cliente = Cliente::novo();
+        let nome = "no-que-voltou.invalid:7000";
+        travar(&cliente.resolvidos).insert(nome.into(), sem_ninguem);
+        assert!(pedir(&cliente, nome, "/qualquer", SEGUNDO).is_err());
+        assert!(!travar(&cliente.resolvidos).contains_key(nome));
+    }
+
+    #[test]
+    fn c10_no_maximo_32_conexoes_ociosas_por_endereco() {
+        let s = servidor(|_| Acao::Responder);
+        let cliente = Cliente::novo();
+        for _ in 0..40 {
+            cliente.guardar(&s.nome(), TcpStream::connect(s.endereco).unwrap());
+        }
+        assert_eq!(guardadas(&cliente, &s.nome()), GUARDADAS_POR_ENDERECO);
+    }
 }

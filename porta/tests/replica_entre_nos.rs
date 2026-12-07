@@ -1,4 +1,4 @@
-//! Spec 29-replica-em-container, no mesmo processo: o nó B com uma réplica que disputa o arrendamento com ele, e o nó A
+//! Specs 29-replica-em-container e 32-conexoes-entre-nos (C11), no mesmo processo: o nó B com uma réplica que disputa o arrendamento com ele, e o nó A
 //! levando a ela o que é do nó B depois da troca. Os nós falam por TCP, como nos containers.
 //!
 //! O nó A tem `marketplace/p0`; o nó B (e a réplica dele), `banco/p0`.
@@ -245,4 +245,18 @@ fn c10_replica_que_sobe_antes_nao_toma_o_lugar_do_no_b() {
     assert_eq!(saude(&trio.b)["decidindo"], json!(true));
     assert_eq!(saude(&trio.replica)["decidindo"], json!(false));
     assert_eq!(emitir(&trio.a, 100).0, 200);
+}
+
+/// Spec 32, C11: o nó A guarda a conexão com o nó B; parado o nó B, a primeira escrita levada depois da troca vai à
+/// réplica, sem que a conexão guardada responda por ele.
+#[test]
+fn c11_no_parado_nao_responde_pela_conexao_guardada() {
+    let mut trio = trio();
+    assert_eq!(emitir(&trio.a, 100).0, 200);
+    trio.b.porta.take().unwrap().parar();
+    esperar("a réplica assumir", || {
+        saude(&trio.replica)["decidindo"] == json!(true)
+    });
+    let (status, corpo) = emitir(&trio.a, 8);
+    assert_eq!(status, 200, "{corpo}");
 }
