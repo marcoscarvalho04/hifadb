@@ -27,7 +27,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use arrendamento::{Arrendamento, Candidata, ConfiguracaoDeArrendamento};
-use decisor::{Abertura, INDISPONIVEL, INTERVALO_DOS_LEITORES, Ordem, Papel};
+use decisor::{Abertura, INDISPONIVEL, INTERVALO_DOS_LEITORES, Ordem, Papel, PedidoDeFluxo};
 use http::{Falha, Pedido};
 use leitores::{Leitores, Leitura};
 use malha::Malha;
@@ -461,8 +461,14 @@ fn renovar_enquanto(mut arrendado: Arrendamento, pode: &AtomicI64, parando: &Ato
     }
 }
 
-/// A réplica puxa o fluxo de cada partição a partir do que já tem e o entrega ao decisor local. Quando a época mais
-/// alta vence (o decisor de origem parou de renovar), ela toma a seguinte e passa a decidir (spec 23).
+/// O mais que um pedido de fluxo espera entrada nova (spec 34).
+const ESPERA_MAXIMA_DO_FLUXO_MS: u64 = 5_000;
+/// Quanto cada puxador da réplica pede para esperar.
+const ESPERA_DO_PUXADOR: Duration = Duration::from_secs(1);
+
+/// A réplica puxa o fluxo do decisor de origem, uma thread por partição, e o entrega ao decisor local. Cada pedido fica
+/// aberto lá até haver entrada nova (spec 34). Quando a época mais alta vence (o decisor de origem parou de renovar) e
+/// todos os puxadores estão em dia, ela toma a seguinte e passa a decidir (spec 23).
 fn replicar(
     cliente: &http::Cliente,
     origem: Origem,
@@ -471,73 +477,112 @@ fn replicar(
     candidata: Option<Arc<Candidata>>,
     parando: &AtomicBool,
 ) {
-    const MAXIMO: usize = 1_000;
-    // A réplica olha o arrendamento a cada intervalo de renovação, e não a cada volta: no GCS, cada olhada é uma
-    // listagem paga e limitada (spec 33).
-    let mut proxima_olhada = Instant::now();
-    loop {
-        if parando.load(Ordering::SeqCst) {
-            return;
+    let Ok(particoes) = pedir(ordens, Ordem::Totais) else {
+        return;
+    };
+    // Em dia: o último pedido do puxador voltou vazio ou falhou.
+    let em_dia: Vec<AtomicBool> = particoes.iter().map(|_| AtomicBool::new(false)).collect();
+    let parar_de_puxar = AtomicBool::new(false);
+    thread::scope(|escopo| {
+        for ((fonte, indice, _), em_dia) in particoes.iter().zip(&em_dia) {
+            let (origem, parar) = (&origem, &parar_de_puxar);
+            let puxador = thread::Builder::new()
+                .name("puxador".into())
+                .spawn_scoped(escopo, move || {
+                    puxar(cliente, origem, ordens, (fonte, *indice), em_dia, parar)
+                });
+            if puxador.is_err() {
+                parar_de_puxar.store(true, Ordering::SeqCst);
+                return;
+            }
         }
+        // A réplica olha o arrendamento a cada intervalo de renovação, e não a cada volta: no GCS, cada olhada é uma
+        // listagem paga e limitada (spec 33).
+        let mut proxima_olhada = Instant::now();
+        loop {
+            if dormir(Duration::from_millis(10), parando) {
+                parar_de_puxar.store(true, Ordering::SeqCst);
+                return;
+            }
+            let todos_em_dia = em_dia.iter().all(|e| e.load(Ordering::SeqCst));
+            let olhar = candidata
+                .as_ref()
+                .filter(|_| todos_em_dia && Instant::now() >= proxima_olhada);
+            if let Some(candidata) = olhar {
+                proxima_olhada = Instant::now() + Duration::from_millis(candidata.intervalo_ms());
+            }
+            // A réplica sucede um decisor: sem época nenhuma, ele ainda não subiu, e ela espera (spec 29). Assumir
+            // aqui deixaria o decisor, que sobe depois, sem poder decidir.
+            if let Some(candidata) = olhar
+                && matches!(candidata.mais_alta(), Ok(Some(_)))
+                && let Ok(Some(tomado)) = candidata.tomar_se_livre()
+            {
+                papel
+                    .pode_decidir_ate
+                    .store(tomado.valido_ate(), Ordering::SeqCst);
+                // Daqui em diante, o decisor local recusa o que um puxador ainda traga (spec 34).
+                papel.decidindo.store(true, Ordering::SeqCst);
+                parar_de_puxar.store(true, Ordering::SeqCst);
+                eprintln!("arrendamento: a réplica assumiu a época {}", tomado.epoca);
+                renovar_enquanto(tomado, &papel.pode_decidir_ate, parando);
+                return;
+            }
+        }
+    });
+}
+
+/// Puxa uma partição até `parar`: cada pedido parte do total que o decisor local já tem, e conta como cópia.
+fn puxar(
+    cliente: &http::Cliente,
+    origem: &Origem,
+    ordens: &Sender<Ordem>,
+    (fonte, indice): (&str, u32),
+    em_dia: &AtomicBool,
+    parar: &AtomicBool,
+) {
+    const MAXIMO: usize = 1_000;
+    while !parar.load(Ordering::SeqCst) {
         let Ok(totais) = pedir(ordens, Ordem::Totais) else {
             return;
         };
-        let mut puxadas = 0;
-        for (fonte, indice, total) in totais {
-            let alvo =
-                format!("/fluxo?fonte={fonte}&indice={indice}&desde={total}&maximo={MAXIMO}");
-            let corpo = match cliente.chamar(
-                &origem.endereco,
-                "GET",
-                &alvo,
-                &origem.token,
-                None,
-                Duration::from_secs(2),
-            ) {
-                Ok((200, corpo)) => corpo,
-                Ok(_) => continue,
-                // O decisor não responde: as outras partições também não vão responder nesta volta.
-                Err(_) => break,
-            };
-            let Ok(entradas) = serde_json::from_value::<Vec<Entrada>>(corpo["entradas"].clone())
-            else {
-                continue;
-            };
-            if entradas.is_empty() {
+        let Some(total) = totais
+            .into_iter()
+            .find(|(f, i, _)| f == fonte && *i == indice)
+            .map(|(_, _, total)| total)
+        else {
+            return;
+        };
+        let alvo = format!(
+            "/fluxo?fonte={fonte}&indice={indice}&desde={total}&maximo={MAXIMO}&esperar={}",
+            ESPERA_DO_PUXADOR.as_millis()
+        );
+        let resposta = cliente.chamar(
+            &origem.endereco,
+            "GET",
+            &alvo,
+            &origem.token,
+            None,
+            ESPERA_DO_PUXADOR + Duration::from_secs(2),
+        );
+        let entradas = match resposta {
+            Ok((200, corpo)) => serde_json::from_value::<Vec<Entrada>>(corpo["entradas"].clone())
+                .unwrap_or_default(),
+            // O decisor de origem não responde, ou recusa: nada a puxar agora.
+            _ => {
+                em_dia.store(true, Ordering::SeqCst);
+                if dormir(Duration::from_millis(50), parar) {
+                    return;
+                }
                 continue;
             }
-            puxadas += entradas.len();
-            if pedir(ordens, |r| Ordem::Replicar(entradas, r)).is_err() {
-                // Um trecho que não encaixa é puxado de novo a partir do total, na volta seguinte.
-                continue;
-            }
-        }
-        if puxadas > 0 {
+        };
+        if entradas.is_empty() {
+            em_dia.store(true, Ordering::SeqCst);
             continue;
         }
-        // A réplica sucede um decisor: sem época nenhuma, ele ainda não subiu, e ela espera (spec 29). Assumir aqui
-        // deixaria o decisor, que sobe depois, sem poder decidir.
-        let olhar = candidata
-            .as_ref()
-            .filter(|_| Instant::now() >= proxima_olhada);
-        if let Some(candidata) = olhar {
-            proxima_olhada = Instant::now() + Duration::from_millis(candidata.intervalo_ms());
-        }
-        if let Some(candidata) = olhar
-            && matches!(candidata.mais_alta(), Ok(Some(_)))
-            && let Ok(Some(tomado)) = candidata.tomar_se_livre()
-        {
-            papel
-                .pode_decidir_ate
-                .store(tomado.valido_ate(), Ordering::SeqCst);
-            papel.decidindo.store(true, Ordering::SeqCst);
-            eprintln!("arrendamento: a réplica assumiu a época {}", tomado.epoca);
-            renovar_enquanto(tomado, &papel.pode_decidir_ate, parando);
-            return;
-        }
-        if dormir(Duration::from_millis(10), parando) {
-            return;
-        }
+        em_dia.store(false, Ordering::SeqCst);
+        // Um trecho que não encaixa é puxado de novo a partir do total, na volta seguinte.
+        let _ = pedir(ordens, |r| Ordem::Replicar(entradas, r));
     }
 }
 
@@ -572,7 +617,6 @@ fn erro(motivo: &str) -> Value {
 
 type Saida = (u16, Value);
 
-/// Manda a ordem ao decisor e espera a resposta.
 /// Manda a ordem à thread dona (o decisor ou os leitores) e espera a resposta.
 fn pedir<O, T>(
     ordens: &Sender<O>,
@@ -979,14 +1023,18 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
                     return Err((403, erro(&format!("{} não é réplica", p.nome))));
                 }
             };
-            let fonte = parametro(pedido, "fonte")?.to_string();
-            let indice = numero(pedido, "indice", 0u32)?;
-            let desde = numero(pedido, "desde", 0u64)?;
-            let maximo = numero(pedido, "maximo", 1_000usize)?.min(10_000);
-            let (entradas, total) = pedir(ordens, |resposta| {
-                Ordem::Fluxo(fonte, indice, desde, maximo, replica, resposta)
-            })
-            .map_err(|(_, e)| (400, e))?;
+            let esperar = numero(pedido, "esperar", 0u64)?.min(ESPERA_MAXIMA_DO_FLUXO_MS);
+            let pedido_de_fluxo = PedidoDeFluxo {
+                fonte: parametro(pedido, "fonte")?.to_string(),
+                indice: numero(pedido, "indice", 0u32)?,
+                desde: numero(pedido, "desde", 0u64)?,
+                maximo: numero(pedido, "maximo", 1_000usize)?.min(10_000),
+                replica,
+                ate: (esperar > 0).then(|| Instant::now() + Duration::from_millis(esperar)),
+            };
+            let (entradas, total) =
+                pedir(ordens, |resposta| Ordem::Fluxo(pedido_de_fluxo, resposta))
+                    .map_err(|(_, e)| (400, e))?;
             Ok((200, json!({"entradas": entradas, "total": total})))
         }
         _ => Err((405, erro("método não permitido nesta rota"))),

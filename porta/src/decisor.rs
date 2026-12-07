@@ -22,15 +22,17 @@ const ESPERA_DA_REPLICACAO: Duration = Duration::from_secs(5);
 pub const INDISPONIVEL: &str = "indisponivel: ";
 
 pub type Resposta<T> = Sender<Result<T, String>>;
+/// As entradas do fluxo e o total da partição.
+pub type RespostaDeFluxo = Resposta<(Vec<Entrada>, u64)>;
 
 pub enum Ordem {
     Escrever(Vec<Acontecimento>, Resposta<Vec<Decisao>>),
     Ler(String, String, Resposta<Option<Valor>>),
     PorQue(String, String, Resposta<Option<Entrada>>),
     Saude(Resposta<serde_json::Value>),
-    /// Fonte, índice, desde, máximo, se é a réplica: o fluxo de uma partição e o total dela. Para a réplica, `desde`
-    /// é o que ela já tem, e conta como cópia; para outro leitor, não conta.
-    Fluxo(String, u32, u64, usize, bool, Resposta<(Vec<Entrada>, u64)>),
+    /// O fluxo de uma partição e o total dela. Para a réplica, `desde` é o que ela já tem, e conta como cópia; para
+    /// outro leitor, não conta.
+    Fluxo(PedidoDeFluxo, RespostaDeFluxo),
     /// Entradas puxadas do decisor de origem, para a réplica aplicar.
     Replicar(Vec<Entrada>, Resposta<u64>),
     /// (fonte, índice, total) de cada partição.
@@ -44,6 +46,16 @@ pub enum Ordem {
         Resposta<Result<Option<Valor>, u64>>,
     ),
     Parar,
+}
+
+pub struct PedidoDeFluxo {
+    pub fonte: String,
+    pub indice: u32,
+    pub desde: u64,
+    pub maximo: usize,
+    pub replica: bool,
+    /// Sem entrada depois de `desde`, o pedido espera até este instante (spec 34).
+    pub ate: Option<Instant>,
 }
 
 /// Se este processo decide agora, e até quando (ms): o arrendamento manda (spec 23).
@@ -103,6 +115,8 @@ struct Decisor {
     replicado: BTreeMap<(String, u32), u64>,
     escritas_esperando: Vec<EscritaEsperando>,
     leituras_esperando: Vec<LeituraEsperando>,
+    /// Pedidos de fluxo sem entrada nova ainda, que esperam até o prazo deles (spec 34).
+    fluxos_esperando: Vec<(PedidoDeFluxo, RespostaDeFluxo)>,
 }
 
 fn texto(e: io::Error) -> String {
@@ -135,6 +149,7 @@ pub fn rodar(abertura: Abertura, ordens: Receiver<Ordem>, pronto: Sender<Result<
             replicado: BTreeMap::new(),
             escritas_esperando: Vec::new(),
             leituras_esperando: Vec::new(),
+            fluxos_esperando: Vec::new(),
         })
     })();
     let mut decisor = match decisor {
@@ -220,8 +235,23 @@ impl Decisor {
                 Ordem::Saude(r) => {
                     let _ = r.send(Ok(self.saude()));
                 }
-                Ordem::Fluxo(fonte, indice, desde, maximo, replica, r) => {
-                    let _ = r.send(self.fluxo(fonte, indice, desde, maximo, replica));
+                Ordem::Fluxo(pedido, r) => match self.fluxo(&pedido) {
+                    Ok((entradas, _))
+                        if entradas.is_empty()
+                            && pedido.ate.is_some_and(|ate| Instant::now() < ate) =>
+                    {
+                        self.fluxos_esperando.push((pedido, r));
+                    }
+                    resultado => {
+                        let _ = r.send(resultado);
+                    }
+                },
+                // Quem decide não aplica o fluxo de outro decisor: uma entrada que um puxador ainda traga depois da
+                // troca tomaria uma posição que agora é deste processo (spec 34).
+                Ordem::Replicar(_, r) if self.papel.decidindo.load(Ordering::SeqCst) => {
+                    let _ = r.send(Err(
+                        "este processo decide agora: não aplica o fluxo de outro decisor".into(),
+                    ));
                 }
                 Ordem::Replicar(entradas, r) => {
                     let _ = r.send(self.eco.replicar(&entradas).map_err(texto));
@@ -296,28 +326,39 @@ impl Decisor {
         }
     }
 
-    fn fluxo(
-        &mut self,
-        fonte: String,
-        indice: u32,
-        desde: u64,
-        maximo: usize,
-        replica: bool,
-    ) -> Result<(Vec<Entrada>, u64), String> {
-        if !self.eco.tem_particao(&fonte, indice) {
+    fn fluxo(&mut self, pedido: &PedidoDeFluxo) -> Result<(Vec<Entrada>, u64), String> {
+        let PedidoDeFluxo {
+            fonte,
+            indice,
+            desde,
+            maximo,
+            replica,
+            ..
+        } = pedido;
+        if !self.eco.tem_particao(fonte, *indice) {
             return Err(format!("partição desconhecida neste nó: {fonte}/p{indice}"));
         }
-        if replica {
-            let marca = self.replicado.entry((fonte.clone(), indice)).or_insert(0);
-            *marca = (*marca).max(desde);
+        if *replica {
+            let marca = self.replicado.entry((fonte.clone(), *indice)).or_insert(0);
+            *marca = (*marca).max(*desde);
         }
-        let particao = self.eco.particao(&fonte, indice);
-        let entradas = particao.trecho(desde, maximo).map_err(texto)?;
+        let particao = self.eco.particao(fonte, *indice);
+        let entradas = particao.trecho(*desde, *maximo).map_err(texto)?;
         Ok((entradas, particao.total()))
     }
 
     fn responder_esperas(&mut self, todas: bool) {
         let agora = Instant::now();
+        // Os pedidos de fluxo voltam assim que a partição passa de `desde`, no prazo deles, ou ao parar.
+        for (pedido, r) in std::mem::take(&mut self.fluxos_esperando) {
+            let total = self.eco.particao(&pedido.fonte, pedido.indice).total();
+            let vencido = pedido.ate.is_none_or(|ate| agora >= ate);
+            if total > pedido.desde || vencido || todas {
+                let _ = r.send(self.fluxo(&pedido));
+            } else {
+                self.fluxos_esperando.push((pedido, r));
+            }
+        }
         let replicado = &self.replicado;
         self.escritas_esperando
             .retain_mut(|(faltando, prazo, resposta, decisoes)| {
@@ -367,5 +408,74 @@ impl Decisor {
             "decidindo": self.pode_decidir(),
             "particoes": particoes,
         })
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use std::sync::mpsc;
+
+    use super::*;
+
+    fn pedir<T>(
+        ordens: &Sender<Ordem>,
+        montar: impl FnOnce(Resposta<T>) -> Ordem,
+    ) -> Result<T, String> {
+        let (resposta, recebida) = mpsc::channel();
+        ordens.send(montar(resposta)).unwrap();
+        recebida.recv().unwrap()
+    }
+
+    /// Spec 34, C7: quem decide recusa o fluxo puxado de outro decisor.
+    #[test]
+    fn c7_quem_decide_nao_aplica_fluxo_de_outro_decisor() {
+        let diretorio =
+            std::env::temp_dir().join(format!("porta-decisor-c7-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&diretorio);
+        let texto = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../conformidade/dominios/compra.json"),
+        )
+        .unwrap();
+        let papel = Papel {
+            decidindo: Arc::new(AtomicBool::new(true)),
+            pode_decidir_ate: Arc::new(AtomicI64::new(i64::MAX)),
+            replicas_exigidas: 0,
+        };
+        let abertura = Abertura {
+            diretorio: diretorio.clone(),
+            dominio: Dominio::de_json(&texto).unwrap(),
+            particoes: BTreeMap::from([("banco".into(), 1), ("marketplace".into(), 1)]),
+            locais: BTreeSet::from([("banco".into(), 0), ("marketplace".into(), 0)]),
+            papel,
+        };
+        let (ordens, recebidas) = mpsc::channel();
+        let (pronto, aberto) = mpsc::channel();
+        let fio = std::thread::spawn(move || rodar(abertura, recebidas, pronto));
+        aberto.recv().unwrap().unwrap();
+
+        let emissao: Acontecimento = serde_json::from_value(serde_json::json!({
+            "tipo": "emissao", "papeis": {"cartao": "cartao:1"},
+            "dados": {"limite": {"t": "quantia", "q": 100, "u": "BRL"}},
+            "autor": "sistema:emissor", "proposito": "emitir_cartao"
+        }))
+        .unwrap();
+        pedir(&ordens, |r| Ordem::Escrever(vec![emissao], r)).unwrap();
+        let pedido = PedidoDeFluxo {
+            fonte: "banco".into(),
+            indice: 0,
+            desde: 0,
+            maximo: 10,
+            replica: false,
+            ate: None,
+        };
+        let (entradas, _) = pedir(&ordens, |r| Ordem::Fluxo(pedido, r)).unwrap();
+        assert_eq!(entradas.len(), 1);
+        let recusa = pedir(&ordens, |r| Ordem::Replicar(entradas, r)).unwrap_err();
+        assert!(recusa.contains("decide agora"), "{recusa}");
+
+        let _ = ordens.send(Ordem::Parar);
+        fio.join().unwrap();
+        let _ = std::fs::remove_dir_all(&diretorio);
     }
 }

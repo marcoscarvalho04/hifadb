@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use nucleo::{Acontecimento, Decisao, Dominio, Entrada, Vista};
 
-use crate::decisor::Ordem;
+use crate::decisor::{Ordem, PedidoDeFluxo};
 use crate::nos::ParticaoId;
 use crate::{Contexto, Saida, chamar_no, decidir_nos_donos, pedir};
 
@@ -62,8 +62,16 @@ impl Malha {
         let particao = (fonte.to_string(), indice);
         let mapa = &self.contexto.mapa;
         if mapa.local(&particao) {
+            let pedido = PedidoDeFluxo {
+                fonte: particao.0,
+                indice,
+                desde,
+                maximo,
+                replica: false,
+                ate: None,
+            };
             return pedir(&self.contexto.ordens, |resposta| {
-                Ordem::Fluxo(particao.0, indice, desde, maximo, false, resposta)
+                Ordem::Fluxo(pedido, resposta)
             })
             .map_err(falha);
         }

@@ -114,3 +114,18 @@ nó), e qualquer nó atende qualquer participante, levando o pedido ao nó dono.
    que sobe antes do decisor espera, em vez de tomar o lugar dele.
 7. **O nó que perdeu a época não volta sozinho** (spec 29). Para voltar, o operador o reconfigura como réplica da
    nova decisora.
+
+## Terceira volta: as metas que faltam e mover partições
+
+O pedido foi seguir a recomendação do recap: primeiro as metas da ARQUITETURA (seção 12) que ainda não batem, com a
+medição de um, dois e três nós em máquinas separadas; depois mover partições entre nós (ARQUITETURA 4, decisão 1 da
+segunda etapa). Várias regiões (ARQUITETURA 11) ficam para uma etapa própria, porque pedem decisões do humano. Cada spec
+fecha com veredito independente antes da seguinte.
+
+| Spec | O que entrega | Depende de |
+|---|---|---|
+| 34-replica-com-espera-longa | Fluxo que espera entrada nova; um puxador por partição na réplica | 33 |
+| 35-leitores-acordados | Leitores da porta acordados pela escrita, e não a cada 50 ms | 34 |
+| 36-inferencia-incremental | O inferidor grava só o que mudou | 35 |
+| 37-vazao-em-maquinas | Vazão com um, dois e três nós em VMs separadas | 36 |
+| 38 em diante | Mover partições entre nós, sem parar | 37 |
