@@ -1,6 +1,7 @@
 # Os três nós da porta em VMs spot, uma por nó, a réplica do nó B em outra, e a testadora, na mesma VPC (specs 31 e
-# 33). O arrendamento de B e da réplica fica num balde do GCS. Sobe e desce com nuvem/rodar.py; nada aqui fica no ar
-# depois da rodada.
+# 33). O arrendamento de B e da réplica fica num balde do GCS. Com `arranjo` de 1 a 3 (spec 37), sobem só os nós do
+# arranjo, sem réplica, e a testadora mede a vazão. Sobe e desce com nuvem/rodar.py; nada aqui fica no ar depois da
+# rodada.
 
 terraform {
   required_version = ">= 1.6"
@@ -34,7 +35,29 @@ locals {
     # renovações perdidas ainda cabem na validade.
     duracao_ms = 6000
   }
-  nos = {
+  # As três partições do banco em um, dois e três nós (spec 37). O 3 é o mapa de implantacao/config, sem a réplica.
+  mapas = {
+    1 = { a = ["banco/p0", "banco/p1", "banco/p2", "marketplace/p0", "cartorio/p0"] }
+    2 = { a = ["banco/p0", "banco/p1", "cartorio/p0"], b = ["banco/p2", "marketplace/p0"] }
+    3 = { a = ["banco/p0", "cartorio/p0"], b = ["banco/p1"], c = ["banco/p2", "marketplace/p0"] }
+  }
+  base = jsondecode(file("${local.config}/no-a.json"))
+  # A configuração de cada nó do arranjo: a de no-a.json com o nome do nó e o mapa trocados.
+  nos_do_arranjo = var.arranjo == 0 ? {} : {
+    for no, _ in local.mapas[var.arranjo] : "no-${no}" => jsonencode(merge(local.base, {
+      nos = merge(local.base.nos, {
+        este = no
+        mapa = { for m, particoes in local.mapas[var.arranjo] : m => { endereco = "no-${m}:7000", particoes = particoes } }
+      })
+    }))
+  }
+  # O que a testadora mede: a rodada das specs 31 e 33, ou só a vazão do arranjo.
+  contra = var.arranjo == 0 ? "a=no-a:7000,b=no-b:7000,c=no-c:7000" : join(",", [
+    for no in sort(keys(local.mapas[var.arranjo])) : "${no}=no-${no}:7000"
+  ])
+  medicao           = var.arranjo == 0 ? "--troca b" : "--vazao 3"
+  mapa_da_testadora = var.arranjo == 0 ? file("${local.config}/no-a.json") : local.nos_do_arranjo["no-a"]
+  nos = var.arranjo != 0 ? local.nos_do_arranjo : {
     "no-a" = file("${local.config}/no-a.json")
     "no-b" = jsonencode(merge(jsondecode(file("${local.config}/no-b-com-replica.json")), {
       arrendamento = merge(local.arrendamento, { dono = "no-b" })
@@ -168,7 +191,7 @@ resource "google_compute_instance" "no" {
 
 resource "google_compute_instance" "testadora" {
   name         = "testadora"
-  machine_type = var.tipo_de_maquina
+  machine_type = coalesce(var.tipo_da_testadora, var.tipo_de_maquina)
   tags         = ["novo-db"]
 
   boot_disk {
@@ -198,7 +221,10 @@ resource "google_compute_instance" "testadora" {
     user-data = templatefile("${path.module}/testadora.yaml.tftpl", {
       registro = local.registro
       imagem   = local.testador
-      rotulo   = "${var.tipo_de_maquina} em ${var.zona}, VMs spot com Container-Optimized OS e disco pd-balanced; o nó B exige a cópia na réplica, em outra VM, e o arrendamento dos dois fica num balde do GCS"
+      contra   = local.contra
+      medicao  = local.medicao
+      mapa     = base64encode(local.mapa_da_testadora)
+      rotulo   = var.arranjo == 0 ? "${var.tipo_de_maquina} em ${var.zona}, VMs spot com Container-Optimized OS e disco pd-balanced; o nó B exige a cópia na réplica, em outra VM, e o arrendamento dos dois fica num balde do GCS" : "${var.arranjo} nó(s) ${var.tipo_de_maquina}, testadora ${coalesce(var.tipo_da_testadora, var.tipo_de_maquina)}, em ${var.zona}"
     })
   }
 

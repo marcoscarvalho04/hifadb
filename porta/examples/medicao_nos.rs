@@ -3,10 +3,11 @@
 //!
 //!     cargo run --release --example medicao_nos -p porta [-- --containers]
 //!     medicao_nos --contra a=no-a:7000,b=no-b:7000,c=no-c:7000 --mapa config/no-a.json [--rotulo T] [--saida -]
-//!                 [--troca b]
+//!                 [--troca b] [--vazao N]
 //!
 //! Com `--troca b` (spec 33), depois da medição: escritas para `banco/p1` pelo nó a, a marca na saída de erro para
-//! quem roda desligar a máquina do nó b, a espera da réplica assumir, e as conferências.
+//! quem roda desligar a máquina do nó b, a espera da réplica assumir, e as conferências. Com `--vazao N` (spec 37), só
+//! a vazão, N vezes, contra os nós de `--contra`, que podem ser um, dois ou três.
 
 #[path = "../tests/comum.rs"]
 mod comum;
@@ -218,7 +219,8 @@ fn esperar_no_ar(endereco: SocketAddr) {
 struct Externos {
     vazao: (usize, f64),
     dono: Vec<Duration>,
-    levada: Vec<Duration>,
+    /// Com um nó só, não há outro que leve a escrita (spec 37).
+    levada: Option<Vec<Duration>>,
 }
 
 fn medir_contra(donos: &[SocketAddr]) -> Externos {
@@ -226,11 +228,12 @@ fn medir_contra(donos: &[SocketAddr]) -> Externos {
         esperar_no_ar(*endereco);
     }
     let dono_de_p1 = donos[1];
-    let outro = *donos.iter().find(|e| **e != dono_de_p1).unwrap();
     eprintln!("escrita isolada no dono");
     let dono = isoladas(dono_de_p1);
-    eprintln!("escrita isolada levada");
-    let levada = isoladas(outro);
+    let levada = donos.iter().find(|e| **e != dono_de_p1).map(|outro| {
+        eprintln!("escrita isolada levada");
+        isoladas(*outro)
+    });
     eprintln!("vazão");
     let vazao = vazao(donos);
     Externos {
@@ -257,7 +260,6 @@ fn medir_containers() -> Externos {
 /// A vazão e a tabela da escrita isolada, em markdown.
 fn escrever_externos(s: &mut String, e: &mut Externos) {
     let (dono_m, dono_p) = resumo(&mut e.dono);
-    let (levada_m, levada_p) = resumo(&mut e.levada);
     let (aceitas, por_segundo) = e.vazao;
     writeln!(
         s,
@@ -271,9 +273,50 @@ fn escrever_externos(s: &mut String, e: &mut Externos) {
     )
     .unwrap();
     writeln!(s, "| o nó dono | {AMOSTRAS} | {dono_m} | {dono_p} |").unwrap();
+    if let Some(levada) = &mut e.levada {
+        let (levada_m, levada_p) = resumo(levada);
+        writeln!(
+            s,
+            "| outro nó, que leva ao dono | {AMOSTRAS} | {levada_m} | {levada_p} |"
+        )
+        .unwrap();
+    }
+    writeln!(s).unwrap();
+}
+
+/// `--vazao N` (spec 37): só a vazão, N vezes seguidas contra os mesmos nós, e a mediana.
+fn escrever_vazoes(s: &mut String, donos: &[SocketAddr], repeticoes: usize) {
+    for endereco in donos {
+        esperar_no_ar(*endereco);
+    }
+    let mut distintos = donos.to_vec();
+    distintos.sort();
+    distintos.dedup();
     writeln!(
         s,
-        "| outro nó, que leva ao dono | {AMOSTRAS} | {levada_m} | {levada_p} |\n"
+        "{} nó(s) para as {PARTICOES} partições do banco. {CHAMADORES} chamadores, cada um com a própria conexão e \
+         {POR_CHAMADOR} escritas, cada escrita mandada ao nó dono da partição; {repeticoes} repetições seguidas.\n",
+        distintos.len()
+    )
+    .unwrap();
+    writeln!(
+        s,
+        "| Repetição | Escritas aceitas | Escritas/s |\n|---|---|---|"
+    )
+    .unwrap();
+    let mut vazoes: Vec<f64> = (1..=repeticoes)
+        .map(|r| {
+            eprintln!("vazão {r}");
+            let (aceitas, por_segundo) = vazao(donos);
+            writeln!(s, "| {r} | {aceitas} | {por_segundo:.0} |").unwrap();
+            por_segundo
+        })
+        .collect();
+    vazoes.sort_by(f64::total_cmp);
+    writeln!(
+        s,
+        "\nMediana: **{:.0} escritas/s**.\n",
+        vazoes[vazoes.len() / 2]
     )
     .unwrap();
 }
@@ -306,8 +349,15 @@ fn medir_nos_externos(contra: &str) {
         enderecos.iter().map(|(n, e)| (n.as_str(), *e)).collect();
     let mapa = argumento("--mapa").expect("--mapa <configuração de um nó>");
     let donos = donos_pelo_mapa(Path::new(&mapa), &referencias);
-    let mut medido = medir_contra(&donos);
     let rotulo = argumento("--rotulo").unwrap_or_else(|| "nós externos".into());
+    if let Some(repeticoes) = argumento("--vazao") {
+        let mut s = String::new();
+        writeln!(s, "## {rotulo}\n").unwrap();
+        escrever_vazoes(&mut s, &donos, repeticoes.parse().expect("--vazao N"));
+        print!("{s}");
+        return;
+    }
+    let mut medido = medir_contra(&donos);
     let mut s = String::new();
     writeln!(s, "# Medição dos nós em máquinas separadas — {}\n", hoje()).unwrap();
     writeln!(

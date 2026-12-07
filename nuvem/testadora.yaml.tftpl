@@ -1,7 +1,10 @@
 #cloud-config
-# A testadora (specs 31 e 33): espera a imagem, roda a medição e a troca de decisor contra os nós pelos nomes
+# A testadora (specs 31, 33 e 37): espera a imagem, roda a medição e a troca de decisor contra os nós pelos nomes
 # internos, e escreve tudo na porta serial entre marcas, para o rodar.py ler sem SSH.
 write_files:
+  - path: /etc/novo-db/mapa.json
+    encoding: b64
+    content: ${mapa}
   - path: /etc/novo-db/testar.sh
     permissions: "0755"
     content: |
@@ -13,9 +16,10 @@ write_files:
       docker pull -q ${imagem} || exit 1
       # A saída de erro vai também à porta serial enquanto roda: a marca de desligar o nó B (spec 33) chega ao
       # rodar.py no meio da medição.
-      docker run --rm --network host ${imagem} medicao_nos \
-        --contra a=no-a:7000,b=no-b:7000,c=no-c:7000 --mapa config/no-a.json \
-        --rotulo "${rotulo}" --troca b > /tmp/medicao.md 2> >(tee /tmp/medicao.err > /dev/ttyS0)
+      # O mapa vem da rodada: o dos nós do arranjo (spec 37), ou o de implantacao/config.
+      docker run --rm --network host -v /etc/novo-db:/etc/novo-db:ro ${imagem} medicao_nos \
+        --contra ${contra} --mapa /etc/novo-db/mapa.json \
+        --rotulo "${rotulo}" ${medicao} > /tmp/medicao.md 2> >(tee /tmp/medicao.err > /dev/ttyS0)
       saida=$?
       sleep 1
       {
