@@ -345,10 +345,11 @@ O que os números pedem, em ordem:
 
 1. ~~**Agrupar escritas num único sync**~~ (*group commit*): feito na spec 09 (`escrever_lote`) e na porta (spec 18).
 2. ~~**Índices de segmento em cache, com faixa de instantes**~~: feito na spec 10.
-3. **Fluxo com espera longa para a réplica:** a réplica pergunta de 10 em 10 ms. Um `/fluxo` que segure o pedido até
-   haver entrada nova tira esse tempo da escrita com réplica exigida, e devolve a vazão com réplica para perto da sem.
-   Entre máquinas (spec 33), a escrita com a cópia exigida leva 13,7 ms, contra 2,1 ms sem réplica: a espera da
-   pergunta seguinte pesa mais que a rede.
+3. ~~**Fluxo com espera longa para a réplica**~~: feito na spec 34. O pedido de fluxo fica aberto até haver entrada
+   nova, e a réplica puxa cada partição por conta própria. Nesta máquina, a escrita com uma réplica exigida caiu de
+   13 ms para 1,23 ms de mediana, e a vazão com réplica, de 3.099 para 12.992 escritas/s
+   ([2026-12-07-final.md](docs/medicoes/2026-12-07-final.md)). Entre VMs, de 13,7 ms para 5,2 ms
+   ([2026-12-06-nuvem-4.md](docs/medicoes/2026-12-06-nuvem-4.md)); o resto são os dois syncs e as duas idas pela rede.
 4. **Leitores da porta acordados pela escrita:** hoje andam a cada 50 ms, e o aviso espera a volta. Acordar os leitores
    quando o lote é sincronizado leva o aviso para a casa dos milissegundos.
 5. **Estado da inferência incremental:** a cada trecho, o inferidor regrava o estado inteiro (74 ms com 100.000
