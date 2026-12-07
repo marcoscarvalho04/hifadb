@@ -350,8 +350,11 @@ O que os números pedem, em ordem:
    13 ms para 1,23 ms de mediana, e a vazão com réplica, de 3.099 para 12.992 escritas/s
    ([2026-12-07-final.md](docs/medicoes/2026-12-07-final.md)). Entre VMs, de 13,7 ms para 5,2 ms
    ([2026-12-06-nuvem-4.md](docs/medicoes/2026-12-06-nuvem-4.md)); o resto são os dois syncs e as duas idas pela rede.
-4. **Leitores da porta acordados pela escrita:** hoje andam a cada 50 ms, e o aviso espera a volta. Acordar os leitores
-   quando o lote é sincronizado leva o aviso para a casa dos milissegundos.
+4. ~~**Leitores da porta acordados pela escrita**~~: feito na spec 35. O decisor acorda o leitor de avisos a cada lote
+   sincronizado, quando há alguém inscrito. O aviso pela porta caiu de 62 ms para 2,45 ms de mediana, e a vazão com
+   réplica ficou igual: 13.202 escritas/s, contra 13.269, na mediana de cinco rodadas
+   ([2026-12-07-final-2.md](docs/medicoes/2026-12-07-final-2.md)). A vizinhança continua a cada 50 ms: acordá-la a cada
+   lote levava o disco das escritas.
 5. **Estado da inferência incremental:** a cada trecho, o inferidor regrava o estado inteiro (74 ms com 100.000
    entidades). Gravar só o que mudou deixa o custo proporcional à mudança, e não ao tamanho.
 6. ~~**Partições em máquinas diferentes**~~: feito na segunda etapa (specs 25 a 30), com o mapa de partições por nó.
