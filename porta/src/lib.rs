@@ -449,7 +449,16 @@ fn renovar_enquanto(mut arrendado: Arrendamento, pode: &AtomicI64, parando: &Ato
                     arrendado.valido_ate(),
                     arrendamento::agora_ms()
                 );
-                return;
+                // Uma pausa longa (a máquina parada, o disco lento) depõe sem que ninguém assuma: sem retomar,
+                // ninguém decidiria mais.
+                match retomar(&arrendado, parando) {
+                    Some(retomado) => {
+                        eprintln!("arrendamento: retomou na época {}", retomado.epoca);
+                        pode.store(retomado.valido_ate(), Ordering::SeqCst);
+                        arrendado = retomado;
+                    }
+                    None => return,
+                }
             }
             // Uma falha passageira (o GCS fora por um instante) não depõe: a validade que já havia continua
             // limitando quando se decide, e a volta seguinte tenta de novo (spec 33).
@@ -457,6 +466,28 @@ fn renovar_enquanto(mut arrendado: Arrendamento, pode: &AtomicI64, parando: &Ato
                 "arrendamento: a renovação da época {} falhou: {e}",
                 arrendado.epoca
             ),
+        }
+    }
+}
+
+/// Espera a época de quem foi deposto vencer e toma a seguinte. `None` se outra dona assumiu, ou ao parar.
+fn retomar(deposto: &Arrendamento, parando: &AtomicBool) -> Option<Arrendamento> {
+    loop {
+        match deposto.retomar() {
+            Ok(Some(retomado)) => return Some(retomado),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                eprintln!("arrendamento: não retoma: {e}");
+                return None;
+            }
+            // A época ainda vale, outra dona ganhou a corrida pela seguinte, ou o registro falhou por um instante:
+            // a volta seguinte decide.
+            Ok(None) | Err(_) => {}
+        }
+        if dormir(
+            Duration::from_millis(deposto.intervalo_de_renovacao_ms()),
+            parando,
+        ) {
+            return None;
         }
     }
 }

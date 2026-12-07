@@ -457,4 +457,20 @@ impl Arrendamento {
     pub fn intervalo_de_renovacao_ms(&self) -> u64 {
         self.candidata.intervalo_ms()
     }
+
+    /// Depois de deposta, toma a época seguinte se a mais alta ainda é a desta dona e já venceu: ninguém decidiu
+    /// depois dela, então o registro daqui está completo. `Ok(None)` enquanto a época ainda vale; `Err` com
+    /// `ErrorKind::AlreadyExists` quando outra dona tomou uma época maior, e esta não retoma nunca mais.
+    pub fn retomar(&self) -> io::Result<Option<Arrendamento>> {
+        match self.candidata.mais_alta()? {
+            Some((n, epoca)) if n == self.epoca && epoca.vence_em <= agora_ms() => {
+                self.candidata.tomar(n + 1)
+            }
+            Some((n, _)) if n > self.epoca => Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("a época {n} é de outra dona"),
+            )),
+            _ => Ok(None),
+        }
+    }
 }
