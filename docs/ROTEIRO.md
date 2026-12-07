@@ -95,6 +95,7 @@ nó), e qualquer nó atende qualquer participante, levando o pedido ao nó dono.
 | 30-medicao-em-nos | Vazão com um, dois e três nós; custo de uma escrita levada a outro nó | 29 |
 | 31-nos-na-nuvem | Os três nós em VMs spot do GCP, medidos de dentro da VPC; tudo derrubado no fim | 30 |
 | 32-conexoes-entre-nos | Conexões mantidas entre nós e endereço resolvido guardado; medição de antes e depois | 31 |
+| 33-replica-entre-maquinas | Réplica em outra VM, arrendamento num balde do GCS; a VM do nó desligada no meio da rodada | 32 |
 
 ### Decisões tomadas sem gate (segunda etapa)
 
@@ -105,7 +106,7 @@ nó), e qualquer nó atende qualquer participante, levando o pedido ao nó dono.
 3. **A thread do decisor nunca espera a rede.** Uma chamada a outro nó sai de outra thread. Se o decisor de um nó
    esperasse o de outro enquanto este o espera, os dois parariam.
 4. **O arrendamento fica num volume compartilhado** entre os containers de uma partição. Ele faz o papel do serviço de
-   coordenação que máquinas reais usariam.
+   coordenação que máquinas reais usariam. Entre máquinas, ele fica num balde do GCS, com criação exclusiva de objeto (spec 33).
 5. **Cada nó guarda a vizinhança do ecossistema inteiro** (spec 28). O sentido de volta não fica só na partição da
    entidade (ARQUITETURA 6), e a memória da vizinhança cresce com o ecossistema. Em troca, a travessia nunca salta
    entre nós.

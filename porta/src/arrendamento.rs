@@ -100,6 +100,9 @@ fn numero(nome: &str) -> Option<u64> {
 /// Onde as épocas ficam. A geração identifica uma gravação do registro: regravar exige a geração da última gravação
 /// de quem regrava.
 trait Epocas: Send + Sync {
+    /// O número da época mais alta, sem ler o que está nela.
+    fn maior(&self) -> io::Result<Option<u64>>;
+    /// A época mais alta e o que está nela.
     fn mais_alta(&self) -> io::Result<Option<(u64, Epoca)>>;
     /// Cria a época `n` e devolve a geração; `None` se outra candidata já a criou.
     fn criar(&self, n: u64, epoca: &Epoca) -> io::Result<Option<u64>>;
@@ -115,7 +118,7 @@ fn gravar(arquivo: &mut File, epoca: &Epoca) -> io::Result<()> {
 }
 
 impl Epocas for Diretorio {
-    fn mais_alta(&self) -> io::Result<Option<(u64, Epoca)>> {
+    fn maior(&self) -> io::Result<Option<u64>> {
         if !self.0.exists() {
             return Ok(None);
         }
@@ -123,7 +126,13 @@ impl Epocas for Diretorio {
         for item in fs::read_dir(&self.0)? {
             maior = maior.max(numero(&item?.file_name().to_string_lossy()));
         }
-        let Some(n) = maior else { return Ok(None) };
+        Ok(maior)
+    }
+
+    fn mais_alta(&self) -> io::Result<Option<(u64, Epoca)>> {
+        let Some(n) = self.maior()? else {
+            return Ok(None);
+        };
         let bytes = fs::read(self.0.join(nome(n))).ok();
         Ok(Some((n, epoca_ou_valida(bytes.as_deref()))))
     }
@@ -251,7 +260,7 @@ impl Gcs {
 }
 
 impl Epocas for Gcs {
-    fn mais_alta(&self) -> io::Result<Option<(u64, Epoca)>> {
+    fn maior(&self) -> io::Result<Option<u64>> {
         let c = &self.configuracao;
         let prefixo = format!("{}/", c.prefixo);
         let mut maior = None;
@@ -279,7 +288,14 @@ impl Epocas for Gcs {
                 None => break,
             }
         }
-        let Some(n) = maior else { return Ok(None) };
+        Ok(maior)
+    }
+
+    fn mais_alta(&self) -> io::Result<Option<(u64, Epoca)>> {
+        let Some(n) = self.maior()? else {
+            return Ok(None);
+        };
+        let c = &self.configuracao;
         let resposta = self
             .agente
             .get(&format!(
@@ -386,8 +402,9 @@ impl Arrendamento {
     fn superado(&self) -> io::Result<bool> {
         Ok(self
             .candidata
-            .mais_alta()?
-            .is_some_and(|(n, _)| n > self.epoca))
+            .epocas
+            .maior()?
+            .is_some_and(|n| n > self.epoca))
     }
 
     /// Estende o arrendamento. Devolve `false` se a dona foi deposta: a validade já tinha passado, uma época maior

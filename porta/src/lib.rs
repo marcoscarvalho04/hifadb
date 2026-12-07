@@ -177,7 +177,10 @@ impl Porta {
             .as_ref()
             .map(Candidata::nova)
             .transpose()?;
-        let mut arrendado = None;
+        let parando = Arc::new(AtomicBool::new(false));
+        // Se a porta não terminar de subir, a renovação para: um processo que não subiu não segura a época.
+        let mut desistir = Desistir(Some(Arc::clone(&parando)));
+        let mut auxiliares = Vec::new();
         if let (false, Some(candidata)) = (replica, &candidata) {
             let tomado = candidata.tomar_se_livre()?.ok_or_else(|| {
                 io::Error::new(
@@ -188,7 +191,15 @@ impl Porta {
             papel
                 .pode_decidir_ate
                 .store(tomado.valido_ate(), Ordering::SeqCst);
-            arrendado = Some(tomado);
+            eprintln!("arrendamento: tomou a época {}", tomado.epoca);
+            // A renovação começa já: abrir o ecossistema pode levar parte da validade, e cada renovação no GCS é
+            // uma ida pela rede (spec 33).
+            let (pode, parando) = (Arc::clone(&papel.pode_decidir_ate), Arc::clone(&parando));
+            auxiliares.push(
+                thread::Builder::new()
+                    .name("arrendamento".into())
+                    .spawn(move || renovar_enquanto(tomado, &pode, &parando))?,
+            );
         }
         let abertura = Abertura {
             diretorio: configuracao.diretorio.clone(),
@@ -209,16 +220,6 @@ impl Porta {
 
         let ouvinte = TcpListener::bind(&configuracao.endereco)?;
         let endereco = ouvinte.local_addr()?;
-        let parando = Arc::new(AtomicBool::new(false));
-        let mut auxiliares = Vec::new();
-        if let Some(arrendado) = arrendado {
-            let (pode, parando) = (Arc::clone(&papel.pode_decidir_ate), Arc::clone(&parando));
-            auxiliares.push(
-                thread::Builder::new()
-                    .name("arrendamento".into())
-                    .spawn(move || renovar_enquanto(arrendado, &pode, &parando))?,
-            );
-        }
         let cliente = Arc::new(http::Cliente::novo());
         let atendidas = Arc::new(Atendidas::default());
         if let Some(origem) = configuracao.replica_de.clone() {
@@ -295,6 +296,7 @@ impl Porta {
                     }
                 })?
         };
+        desistir.0 = None;
         Ok(Porta {
             endereco,
             ordens,
@@ -417,6 +419,17 @@ fn dormir(tempo: Duration, parando: &AtomicBool) -> bool {
     parando.load(Ordering::SeqCst)
 }
 
+/// Para as threads já iniciadas se `iniciar` não chegar ao fim.
+struct Desistir(Option<Arc<AtomicBool>>);
+
+impl Drop for Desistir {
+    fn drop(&mut self) {
+        if let Some(parando) = &self.0 {
+            parando.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
 /// Renova o arrendamento até parar ou ser deposto; deposto, este processo não decide mais.
 fn renovar_enquanto(mut arrendado: Arrendamento, pode: &AtomicI64, parando: &AtomicBool) {
     loop {
@@ -430,11 +443,20 @@ fn renovar_enquanto(mut arrendado: Arrendamento, pode: &AtomicI64, parando: &Ato
             Ok(true) => pode.store(arrendado.valido_ate(), Ordering::SeqCst),
             Ok(false) => {
                 pode.store(0, Ordering::SeqCst);
+                eprintln!(
+                    "arrendamento: deposto da época {} (válida até {}, agora {})",
+                    arrendado.epoca,
+                    arrendado.valido_ate(),
+                    arrendamento::agora_ms()
+                );
                 return;
             }
             // Uma falha passageira (o GCS fora por um instante) não depõe: a validade que já havia continua
             // limitando quando se decide, e a volta seguinte tenta de novo (spec 33).
-            Err(_) => {}
+            Err(e) => eprintln!(
+                "arrendamento: a renovação da época {} falhou: {e}",
+                arrendado.epoca
+            ),
         }
     }
 }
@@ -500,6 +522,7 @@ fn replicar(
                 .pode_decidir_ate
                 .store(tomado.valido_ate(), Ordering::SeqCst);
             papel.decidindo.store(true, Ordering::SeqCst);
+            eprintln!("arrendamento: a réplica assumiu a época {}", tomado.epoca);
             renovar_enquanto(tomado, &papel.pode_decidir_ate, parando);
             return;
         }
