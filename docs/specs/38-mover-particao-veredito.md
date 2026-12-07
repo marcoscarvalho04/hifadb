@@ -109,3 +109,8 @@ Mas mexe no código que eles usam: o mapa passa a ser `Vigente`, `chamar_no` mud
 - **Defeitos achados na execução, antes do commit e já corrigidos:**
   - `Receber` marcava como "recebendo" uma partição já decidida aqui.
   - Um `/fluxo?esperar` estacionado, ou uma leitura ou escrita que chega depois de a partição sair, fazia o decisor entrar em pânico ou falhar o lote inteiro. Agora responde 503 ("a partição não é mais deste nó; repita").
+- **Hashes** — depois do rebase sobre `metas`, o commit 9b00a77 virou 317856c, com o mesmo conteúdo.
+- **Vazão local** — o decisor passou a conferir a partição de cada escrita. `medicao_final`, em execuções intercaladas sem outra carga, escritas/s:
+  - antes (9b40670): 12458, 13751, 12651 — mediana 12651;
+  - depois (9b00a77): 13344, 13574, 11238 — mediana 13344.
+  - A diferença fica dentro do ruído desta máquina (11,8k a 13,8k).
