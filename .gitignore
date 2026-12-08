@@ -12,3 +12,6 @@ target/
 
 # Registros de referência gravados pelo Python (conformidade/registros) são versionados
 !conformidade/registros/**/*.jsonl
+
+# Dados públicos baixados para o agente exemplo
+dados/

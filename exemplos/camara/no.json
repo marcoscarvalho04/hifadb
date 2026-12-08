@@ -1,0 +1,14 @@
+{
+  "endereco": "127.0.0.1:7400",
+  "diretorio": "dados/camara/eco",
+  "dominio": "exemplos/camara/dominio.json",
+  "particoes": {
+    "cadastro": 2,
+    "legislativo": 4,
+    "despesas": 4
+  },
+  "participantes": {
+    "t-carga-camara": {"nome": "sistema:camara", "propositos": ["consultar"]},
+    "t-agente-camara": {"nome": "agente:pesquisador", "propositos": ["consultar"]}
+  }
+}

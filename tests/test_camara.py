@@ -1,0 +1,168 @@
+"""Spec 42: a carga dos dados abertos da Câmara, num recorte real de 2024 (`tests/dados/camara/`).
+
+O recorte tem quatro votações em que Ricardo Salles votou, duas pelo PL e duas depois da troca para o NOVO, as
+despesas de três deputados (uma delas a um fornecedor pessoa física), de uma liderança e de um nome que não casa.
+"""
+
+import json
+import os
+import re
+import shutil
+import socket
+import sqlite3
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+RAIZ = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(RAIZ / "exemplos" / "camara"))
+import carregar  # noqa: E402
+import fontes  # noqa: E402
+import sqlite as base  # noqa: E402
+
+RECORTE = RAIZ / "tests" / "dados" / "camara"
+CARGO = shutil.which("cargo") or str(Path.home() / ".cargo" / "bin" / "cargo")
+SALLES = "deputado:220633"
+VOTACAO = "votacao:2432975-44"
+
+
+@pytest.fixture(scope="module")
+def carga():
+    return fontes.montar(RECORTE)
+
+
+@pytest.fixture(scope="module")
+def porta(tmp_path_factory, carga):
+    """Um nó com o domínio da Câmara, carregado com o recorte. Devolve o endereço."""
+    subprocess.run([CARGO, "build", "-q", "--offline", "-p", "porta"], cwd=RAIZ, check=True)
+    binario = RAIZ / "target" / "debug" / ("porta.exe" if os.name == "nt" else "porta")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        endereco = f"127.0.0.1:{s.getsockname()[1]}"
+    pasta = tmp_path_factory.mktemp("camara")
+    configuracao = json.loads((RAIZ / "exemplos" / "camara" / "no.json").read_text(encoding="utf-8"))
+    configuracao.update(endereco=endereco, diretorio=str(pasta / "eco"),
+                        dominio=str(RAIZ / "exemplos" / "camara" / "dominio.json"))
+    (pasta / "no.json").write_text(json.dumps(configuracao), encoding="utf-8")
+    processo = subprocess.Popen([binario, pasta / "no.json"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        assert b"escutando" in processo.stdout.readline()
+        resultado = carregar.carregar(endereco, carga)
+        assert resultado["recusas"] == []
+        yield endereco
+    finally:
+        processo.kill()
+        processo.wait()
+        shutil.rmtree(pasta, ignore_errors=True)
+
+
+def ler(endereco, entidade, relacao):
+    status, corpo = carregar.Porta(endereco, "t-agente-camara").pedir(
+        "GET", f"/ler?entidade={entidade}&relacao={relacao}&proposito=consultar")
+    assert status == 200, corpo
+    return corpo["valor"]
+
+
+def test_c1_dominio_abre_e_declara_as_tres_fontes():
+    saida = subprocess.run([CARGO, "test", "-q", "--offline", "-p", "nucleo", "--test", "exemplo_camara"],
+                           cwd=RAIZ, capture_output=True, text=True)
+    assert saida.returncode == 0, saida.stdout + saida.stderr
+
+
+def test_c2_baixar_conhece_os_sete_arquivos_e_dados_fica_fora_do_git():
+    import baixar
+
+    assert len(baixar.enderecos(2024)) == 7
+    assert "dados/" in (RAIZ / ".gitignore").read_text(encoding="utf-8").splitlines()
+
+
+def test_c3_deputado_que_votou_tem_nome_uf_e_partido(porta):
+    assert ler(porta, SALLES, "nome") == {"t": "texto", "v": "Ricardo Salles"}
+    assert ler(porta, SALLES, "uf") == {"t": "texto", "v": "SP"}
+    assert ler(porta, SALLES, "partido")["t"] == "referencia"
+
+
+def test_c4_travessia_da_votacao_alcanca_quem_votou(porta, carga):
+    votaram = {a["papeis"]["deputado"] for a in carga.acontecimentos
+               if a["tipo"] == "voto_registrado" and a["papeis"]["votacao"] == VOTACAO}
+    status, corpo = carregar.Porta(porta, "t-agente-camara").pedir(
+        "POST", "/atravessar", {"origem": VOTACAO, "proposito": "consultar", "saltos": 1})
+    assert status == 200
+    assert votaram <= set(corpo["entidades"])
+
+
+def test_c5_troca_de_partido_vira_filiacao_e_o_vigente_e_o_ultimo(porta, carga):
+    filiacoes = [a for a in carga.acontecimentos if a["tipo"] == "filiacao" and a["papeis"]["deputado"] == SALLES]
+    assert [a["papeis"]["partido"] for a in filiacoes] == ["partido:PL", "partido:NOVO"]
+    primeiro_no_novo = min(a["dados"]["data"]["v"] for a in carga.acontecimentos
+                           if a["tipo"] == "voto_registrado" and a["papeis"]["deputado"] == SALLES
+                           and a["papeis"]["partido"] == "partido:NOVO")
+    assert filiacoes[1]["dados"]["data"]["v"] == primeiro_no_novo
+    assert ler(porta, SALLES, "partido") == {"t": "referencia", "v": "partido:NOVO"}
+
+
+def test_c6_total_de_despesas_e_a_soma_do_valor_liquido(porta):
+    linhas = json.loads((RECORTE / "Ano-2024.json").read_text(encoding="utf-8"))["dados"]
+    soma = sum(fontes.centavos(r["valorLiquido"]) for r in linhas if r["nomeParlamentar"] == "Ricardo Salles")
+    assert ler(porta, SALLES, "total_de_despesas") == {"t": "quantia", "q": soma, "u": "BRL"}
+
+
+def test_c7_despesa_sem_deputado_fica_de_fora_e_e_contada(carga):
+    assert carga.despesas_sem_deputado == {"LIDERANÇA DO PT": 40, "Yury do Paredão": 40}
+    assert not any("LIDERAN" in json.dumps(a, ensure_ascii=False) for a in carga.acontecimentos)
+
+
+def test_c8_nenhum_cpf_entra(carga, tmp_path):
+    linhas = json.loads((RECORTE / "Ano-2024.json").read_text(encoding="utf-8"))["dados"]
+    cpfs = {re.sub(r"\D", "", r[c]) for r in linhas for c in ("cpf", "cnpjCPF")}
+    cpfs = {c for c in cpfs if len(c) == 11}
+    assert cpfs, "o recorte tem CPF de deputado e de fornecedor pessoa física"
+    pf = [a for a in carga.acontecimentos if a["tipo"] == "fornecedor_registrado" and ":pf:" in a["papeis"]["fornecedor"]]
+    assert pf
+    texto = json.dumps(carga.acontecimentos, ensure_ascii=False)
+    banco = base.montar(carga, tmp_path / "c.sqlite")
+    texto += "".join(banco.iterdump())
+    formatados = {f"{c[:3]}.{c[3:6]}.{c[6:9]}-{c[9:]}" for c in cpfs}
+    assert not [c for c in cpfs | formatados if c in texto]
+
+
+def test_c9_proposicao_votada_tem_sigla_ementa_votacao_e_autores(porta, carga):
+    autorias = [a for a in carga.acontecimentos if a["tipo"] == "autoria"]
+    proposicao = autorias[0]["papeis"]["proposicao"]
+    assert ler(porta, proposicao, "sigla")["v"]
+    assert ler(porta, proposicao, "ementa")["t"] == "texto"
+    status, corpo = carregar.Porta(porta, "t-agente-camara").pedir(
+        "POST", "/atravessar", {"origem": proposicao, "proposito": "consultar", "saltos": 1})
+    alcancadas = set(corpo["entidades"])
+    assert any(e.startswith("votacao:") for e in alcancadas)
+    assert autorias[0]["papeis"]["autor"] in alcancadas
+
+
+def test_c10_data_do_mundo_fica_nos_dados(carga):
+    for tipo in ("voto_registrado", "votacao_realizada", "despesa_declarada", "filiacao"):
+        exemplo = next(a for a in carga.acontecimentos if a["tipo"] == tipo)
+        assert exemplo["dados"]["data"]["t"] == "instante"
+    voto = next(a for a in carga.acontecimentos if a["tipo"] == "voto_registrado")
+    assert time.gmtime(voto["dados"]["data"]["v"] / 1000).tm_year == 2024
+
+
+def test_c11_carregar_de_novo_nao_duplica(porta, carga):
+    antes = ler(porta, SALLES, "total_de_despesas")
+    resultado = carregar.carregar(porta, carga)
+    assert resultado["recusas"] == []
+    assert ler(porta, SALLES, "total_de_despesas") == antes
+    assert all(a["chave"] for a in carga.acontecimentos)
+    assert len({a["chave"] for a in carga.acontecimentos}) == len(carga.acontecimentos)
+
+
+def test_c12_sqlite_tem_as_mesmas_contagens(carga, tmp_path):
+    banco = base.montar(carga, tmp_path / "c.sqlite")
+    contagem = carga.contagem()
+    assert banco.execute("SELECT COUNT(*) FROM votos").fetchone()[0] == contagem["voto_registrado"]
+    assert banco.execute("SELECT COUNT(*) FROM despesas").fetchone()[0] == contagem["despesa_declarada"]
+    assert banco.execute("SELECT COUNT(*) FROM deputados").fetchone()[0] == contagem["deputado_registrado"]
+    assert banco.execute("SELECT partido_atual FROM deputados WHERE id = '220633'").fetchone()[0] == "NOVO"
+    assert isinstance(banco, sqlite3.Connection)
