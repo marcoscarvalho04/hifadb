@@ -17,6 +17,8 @@ from decimal import Decimal
 from pathlib import Path
 
 AUTOR = "sistema:camara"
+# Campos da planilha de despesas que nunca são lidos: dados pessoais que não são do mandato.
+PESSOAIS = ("cpf", "cnpjCPF", "passageiro")
 PROPOSITO = "carregar_dados_abertos"
 
 
@@ -63,7 +65,7 @@ def fornecedor_de(documento: str, nome: str) -> str:
     if len(digitos) == 14:
         return f"fornecedor:pj:{digitos}"
     especie = "pf" if len(digitos) == 11 else "sem_documento"
-    return f"fornecedor:{especie}:{normalizar(nome).lower().replace(' ', '_')}"
+    return f"fornecedor:{especie}:{normalizar(nome)}"
 
 
 @dataclass
@@ -172,9 +174,14 @@ def montar(pasta: Path, ano: int = 2024) -> Carga:
         linhas.append((id_, fornecedor, r))
     for f, nome in sorted(fornecedores.items()):
         escrever(acontecimento("fornecedor_registrado", {"fornecedor": f}, {"nome": texto(nome)}, f"fornecedor/{f}"))
+    vistas: dict[str, int] = {}
     for id_, fornecedor, r in linhas:
         data = r["dataEmissao"] or f"{r['ano']}-{int(r['mes']):02d}-01"
-        origem = hashlib.sha1(json.dumps(r, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        # A origem é a linha sem os campos pessoais; duas linhas iguais continuam duas despesas, pela ordem no arquivo.
+        publica = {k: v for k, v in r.items() if k not in PESSOAIS}
+        resumo = hashlib.sha1(json.dumps(publica, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        vistas[resumo] = vistas.get(resumo, 0) + 1
+        origem = f"{resumo}/{vistas[resumo]}"
         escrever(acontecimento("despesa_declarada", {"deputado": f"deputado:{id_}", "fornecedor": fornecedor},
                                {"valor": brl(centavos(r["valorLiquido"])), "tipo": texto(r["descricao"]),
                                 "data": quando(instante(data))}, f"despesa/{origem}"))

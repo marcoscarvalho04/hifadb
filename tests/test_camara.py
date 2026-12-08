@@ -166,3 +166,30 @@ def test_c12_sqlite_tem_as_mesmas_contagens(carga, tmp_path):
     assert banco.execute("SELECT COUNT(*) FROM deputados").fetchone()[0] == contagem["deputado_registrado"]
     assert banco.execute("SELECT partido_atual FROM deputados WHERE id = '220633'").fetchone()[0] == "NOVO"
     assert isinstance(banco, sqlite3.Connection)
+
+
+def test_c8_cpf_do_deputado_nao_entra_nem_na_chave(tmp_path):
+    """Trocar o CPF do deputado e o do fornecedor não muda nenhum acontecimento: eles não são lidos."""
+    pasta = tmp_path / "recorte"
+    shutil.copytree(RECORTE, pasta)
+    arquivo = pasta / "Ano-2024.json"
+    linhas = json.loads(arquivo.read_text(encoding="utf-8"))
+    for r in linhas["dados"]:
+        r["cpf"] = "99999999999"
+        r["passageiro"] = "Outra Pessoa"
+    arquivo.write_text(json.dumps(linhas, ensure_ascii=False), encoding="utf-8")
+    assert fontes.montar(pasta).acontecimentos == fontes.montar(RECORTE).acontecimentos
+    pf = next(a for a in fontes.montar(RECORTE).acontecimentos if ":pf:" in a["papeis"].get("fornecedor", ""))
+    assert pf["papeis"]["fornecedor"].split(":", 2)[2] == fontes.normalizar(pf["papeis"]["fornecedor"].split(":", 2)[2])
+
+
+def test_c6_linhas_iguais_sao_duas_despesas(tmp_path):
+    pasta = tmp_path / "recorte"
+    shutil.copytree(RECORTE, pasta)
+    arquivo = pasta / "Ano-2024.json"
+    linhas = json.loads(arquivo.read_text(encoding="utf-8"))
+    salles = next(r for r in linhas["dados"] if r["nomeParlamentar"] == "Ricardo Salles")
+    linhas["dados"].append(dict(salles))
+    arquivo.write_text(json.dumps(linhas, ensure_ascii=False), encoding="utf-8")
+    antes = fontes.montar(RECORTE).contagem()["despesa_declarada"]
+    assert fontes.montar(pasta).contagem()["despesa_declarada"] == antes + 1
