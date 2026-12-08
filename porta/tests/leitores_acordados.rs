@@ -11,6 +11,14 @@ use serde_json::json;
 
 const ESCRITAS: usize = 20;
 
+/// Os testes deste arquivo medem milissegundos: rodam um de cada vez, para um não medir o disco ocupado pelas
+/// escritas sincronizadas do outro.
+static UM_DE_CADA_VEZ: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn sozinho() -> std::sync::MutexGuard<'static, ()> {
+    UM_DE_CADA_VEZ.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn mediana(mut amostras: Vec<Duration>) -> Duration {
     amostras.sort();
     amostras[amostras.len() / 2]
@@ -73,6 +81,7 @@ fn com_replica_autorizada(c: &mut Configuracao) {
 
 #[test]
 fn c1_aviso_de_escrita_deste_no_em_menos_de_20_ms() {
+    let _vez = sozinho();
     let a = Ambiente::novo();
     inscrever(&a);
     let mediana = mediana(latencias(&a, &a));
@@ -81,6 +90,7 @@ fn c1_aviso_de_escrita_deste_no_em_menos_de_20_ms() {
 
 #[test]
 fn c2_atraso_dos_avisos_zera_em_menos_de_20_ms() {
+    let _vez = sozinho();
     let a = Ambiente::novo();
     inscrever(&a);
     let amostras: Vec<Duration> = (1..=ESCRITAS as i64)
@@ -103,6 +113,7 @@ fn c2_atraso_dos_avisos_zera_em_menos_de_20_ms() {
 
 #[test]
 fn c3_fluxo_aplicado_na_replica_acorda_os_leitores_dela() {
+    let _vez = sozinho();
     let decisor = Ambiente::com(com_replica_autorizada);
     let endereco = decisor.endereco().to_string();
     let replica = Ambiente::com(|c| {

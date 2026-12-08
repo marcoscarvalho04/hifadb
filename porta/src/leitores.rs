@@ -99,14 +99,25 @@ impl Leitores {
                 Err(RecvTimeoutError::Disconnected) => break,
             }
             chegadas.extend(leituras.try_iter());
-            let Pedidos { acordar, parar } = self.atender(chegadas);
+            let Pedidos { acordar, mut parar } = self.atender(chegadas);
             // A volta inteira, a cada intervalo: também para as partições de outros nós, que nenhuma escrita daqui
-            // acorda.
+            // acorda. Entre um leitor e o seguinte, as leituras que chegaram são atendidas: cada leitor grava no
+            // disco, e uma consulta não espera a volta inteira, só o passo em curso.
             if parar || ultima_volta.is_none_or(|u| u.elapsed() >= INTERVALO_DOS_LEITORES) {
-                let _ = self.avisos.processar_pendentes(&self.malha, 10_000);
-                let _ = self.vizinhanca.processar_pendentes(&self.malha, 10_000);
-                let _ = self.busca.processar_pendentes(&self.malha, 10_000);
-                let _ = self.colunar.processar_pendentes(&self.malha, 10_000);
+                for passo in 0..4 {
+                    let _ = match passo {
+                        0 => self.avisos.processar_pendentes(&self.malha, 10_000),
+                        1 => self.vizinhanca.processar_pendentes(&self.malha, 10_000),
+                        2 => self.busca.processar_pendentes(&self.malha, 10_000),
+                        _ => self.colunar.processar_pendentes(&self.malha, 10_000),
+                    };
+                    let no_meio = self.atender(leituras.try_iter().collect());
+                    parar |= no_meio.parar;
+                    if no_meio.acordar && self.avisos.tem_inscritos() {
+                        let _ = self.avisos.processar_pendentes(&self.malha, 10_000);
+                    }
+                    self.responder_esperas(false);
+                }
                 ultima_volta = Some(Instant::now());
             } else if acordar && self.avisos.tem_inscritos() {
                 // A escrita acorda só os avisos, e só com alguém inscrito: cada volta de um leitor grava no disco
