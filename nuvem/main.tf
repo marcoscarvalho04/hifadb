@@ -33,10 +33,11 @@ locals {
   zona_da_replica   = var.zona_da_replica == "" ? var.zona : var.zona_da_replica
   regiao_da_replica = regex("^(.*)-[a-z]$", local.zona_da_replica)[0]
   outra_regiao      = local.regiao_da_replica != var.regiao
+  outra_zona        = local.zona_da_replica != var.zona
   zona_de           = { "no-a" = var.zona, "no-b" = var.zona, "no-c" = var.zona, "no-b-replica" = local.zona_da_replica }
-  # O DNS interno por zona só resolve o nome curto na própria zona: com outra região, os nós se chamam pelo nome
-  # completo.
-  endereco_de = { for no, zona in local.zona_de : no => local.outra_regiao ? "${no}.${zona}.c.${var.projeto}.internal:7000" : "${no}:7000" }
+  # O DNS interno por zona só resolve o nome curto na própria zona: com a réplica em outra zona, os nós se chamam pelo
+  # nome completo.
+  endereco_de = { for no, zona in local.zona_de : no => local.outra_zona ? "${no}.${zona}.c.${var.projeto}.internal:7000" : "${no}:7000" }
   # B e a réplica disputam o arrendamento no balde, e não num volume (spec 33).
   arrendamento = {
     gcs = { balde = google_storage_bucket.arrendamento.name, prefixo = "no-b" }
@@ -189,7 +190,8 @@ resource "google_compute_instance" "no" {
   }
 
   network_interface {
-    subnetwork = lookup(local.zona_de, each.key, var.zona) == var.zona ? google_compute_subnetwork.nos.id : google_compute_subnetwork.replica[0].id
+    # A sub-rede é da região: só a réplica em outra região fica na dela.
+    subnetwork = local.outra_regiao && each.key == "no-b-replica" ? google_compute_subnetwork.replica[0].id : google_compute_subnetwork.nos.id
   }
 
   scheduling {

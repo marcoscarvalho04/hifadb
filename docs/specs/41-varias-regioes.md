@@ -31,7 +31,7 @@ decisor de sempre.
   diz as fontes que só ficam na sua região. A conferência é na partida, sobre as partições locais do mapa vigente
   (para a réplica, as do nó que ela copia), e em `POST /receber`.
 - **Nuvem:** variáveis `zona_da_replica` (vazia: a mesma zona) e `local_do_balde` (vazio: a região dos nós). Com a
-  réplica em outra região, as configurações trocam `no-X:7000` por `no-X.<zona>.c.<projeto>.internal:7000`, porque o
+  réplica em outra zona, as configurações trocam `no-X:7000` por `no-X.<zona>.c.<projeto>.internal:7000`, porque o
   DNS interno por zona só resolve o nome curto na própria zona. `rodar.py` ganha `--zona-da-replica` e passa
   `local_do_balde=US` quando as duas regiões são dos EUA.
 - **Leitura remota:** escritas de `emissao` em `banco/p1`, mandadas ao nó b; para cada uma, `GET /ler` na réplica com
