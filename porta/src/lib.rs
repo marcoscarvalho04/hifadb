@@ -2,6 +2,7 @@
 //! nome próprio (P15) e lê só com propósito concedido (P18), e entrega tudo ao único decisor.
 
 pub mod arrendamento;
+mod avisos;
 mod decisor;
 pub mod http;
 mod leitores;
@@ -29,6 +30,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use arrendamento::{Arrendamento, Candidata, ConfiguracaoDeArrendamento};
+use avisos::{LeitorDeAvisos, PedidoDeAvisos};
 use decisor::{
     Abertura, AcaoDeCotas, INDISPONIVEL, INTERVALO_DOS_LEITORES, Ordem, Papel, PedidoDeFluxo,
 };
@@ -123,8 +125,10 @@ fn limiar_de_cotas_padrao() -> u64 {
 /// O que cada conexão precisa saber.
 struct Contexto {
     ordens: Sender<Ordem>,
-    /// A thread da vizinhança e dos avisos (spec 28).
+    /// A thread da vizinhança, da busca e da colunar (spec 28).
     leituras: Sender<Leitura>,
+    /// A thread dos avisos (spec 50).
+    avisos: Sender<PedidoDeAvisos>,
     participantes: BTreeMap<String, Participante>,
     decidindo: Arc<AtomicBool>,
     /// Para onde mandar quem escreve numa réplica.
@@ -353,6 +357,7 @@ pub struct Porta {
     endereco: SocketAddr,
     ordens: Sender<Ordem>,
     leituras: Sender<Leitura>,
+    avisos: Sender<PedidoDeAvisos>,
     parando: Arc<AtomicBool>,
     atendidas: Arc<Atendidas>,
     aceitador: Option<JoinHandle<()>>,
@@ -415,10 +420,11 @@ impl Porta {
                     .spawn(move || renovar_enquanto(tomado, &pode, &parando))?,
             );
         }
-        // O canal dos leitores existe antes do decisor, que os acorda a cada escrita (spec 35).
+        // O canal dos avisos existe antes do decisor, que os acorda a cada escrita (specs 35 e 50).
+        let (avisos, para_os_avisos) = mpsc::channel();
         let (leituras, para_os_leitores) = mpsc::channel();
         let abertura = Abertura {
-            leitores: leituras.clone(),
+            avisos: avisos.clone(),
             diretorio: configuracao.diretorio.clone(),
             dominio: dominio.clone(),
             particoes: configuracao.particoes.clone(),
@@ -454,6 +460,7 @@ impl Porta {
         let contexto = Arc::new(Contexto {
             ordens: ordens.clone(),
             leituras: leituras.clone(),
+            avisos: avisos.clone(),
             participantes: configuracao.participantes,
             decidindo: Arc::clone(&papel.decidindo),
             decisor: configuracao.replica_de.map(|o| o.endereco),
@@ -480,6 +487,16 @@ impl Porta {
             thread::Builder::new()
                 .name("leitores".into())
                 .spawn(move || leitores.rodar(para_os_leitores))?,
+        );
+        let leitor_de_avisos = LeitorDeAvisos::abrir(Malha::nova(
+            Arc::clone(&contexto),
+            configuracao.diretorio.clone(),
+            contexto.mapa.atual().todas(),
+        ))?;
+        auxiliares.push(
+            thread::Builder::new()
+                .name("avisos".into())
+                .spawn(move || leitor_de_avisos.rodar(para_os_avisos))?,
         );
         let expedidor = Expedidor::abrir(&contexto, &configuracao.diretorio)?;
         {
@@ -524,6 +541,7 @@ impl Porta {
             endereco,
             ordens,
             leituras,
+            avisos,
             parando,
             atendidas,
             aceitador: Some(aceitador),
@@ -552,6 +570,7 @@ impl Porta {
         self.parando.store(true, Ordering::SeqCst);
         let _ = self.ordens.send(Ordem::Parar);
         let _ = self.leituras.send(Leitura::Parar);
+        let _ = self.avisos.send(PedidoDeAvisos::Parar);
         let _ = TcpStream::connect(self.endereco);
         if let Some(aceitador) = self.aceitador.take() {
             let _ = aceitador.join();
@@ -1416,8 +1435,8 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
             let inscricao: Inscricao = corpo(pedido)?;
             concedido(participante, &inscricao.proposito)?;
             let nome = nome_do_inscrito(participante);
-            pedir(&contexto.leituras, |resposta| {
-                Leitura::Inscrever(nome.clone(), inscricao, resposta)
+            pedir(&contexto.avisos, |resposta| {
+                PedidoDeAvisos::Inscrever(nome.clone(), inscricao, resposta)
             })
             .map_err(|(_, e)| (400, e))?;
             Ok((200, json!({"inscrito": nome})))
@@ -1430,8 +1449,8 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
                 Duration::from_millis(numero(pedido, "esperar", 0u64)?).min(ESPERA_MAXIMA);
             let nome = nome_do_inscrito(participante);
             let prazo = Instant::now() + esperar;
-            let avisos = pedir(&contexto.leituras, |resposta| {
-                Leitura::Avisos(nome, desde, maximo, prazo, resposta)
+            let avisos = pedir(&contexto.avisos, |resposta| {
+                PedidoDeAvisos::Esperar(nome, desde, maximo, prazo, resposta)
             })?;
             Ok((200, json!({"avisos": avisos})))
         }
@@ -1441,7 +1460,7 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
             saude["atraso"]["vizinhanca"] = json!(atrasos.vizinhanca);
             saude["atraso"]["busca"] = json!(atrasos.busca);
             saude["atraso"]["colunar"] = json!(atrasos.colunar);
-            saude["atraso"]["avisos"] = json!(atrasos.avisos);
+            saude["atraso"]["avisos"] = json!(pedir(&contexto.avisos, PedidoDeAvisos::Atraso)?);
             saude["atraso"]["encaminhador"] =
                 json!(contexto.atraso_do_encaminhador.load(Ordering::SeqCst));
             saude["agrupamento"] = contexto.agrupamento.json();

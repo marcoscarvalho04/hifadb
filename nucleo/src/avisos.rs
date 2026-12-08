@@ -205,6 +205,15 @@ impl Avisos {
         eco: &(impl Vista + ?Sized),
         maximo: usize,
     ) -> io::Result<u64> {
+        let novos = self.andar(eco, maximo)?;
+        self.confirmar()?;
+        Ok(novos)
+    }
+
+    /// Como `processar_pendentes`, mas a posição só anda em memória: os avisos ficam gravados e sincronizados, e a
+    /// posição no disco fica para `confirmar`. Se o processo cair antes, o trecho é lido de novo e a caixa descarta o
+    /// que já tem; a posição gravada nunca passa à frente dos avisos gravados (spec 50).
+    pub fn andar(&mut self, eco: &(impl Vista + ?Sized), maximo: usize) -> io::Result<u64> {
         let mut entradas = Vec::new();
         let resultado = self
             .leitor
@@ -216,10 +225,7 @@ impl Avisos {
             })
             .and_then(|_| self.gravar(eco, &entradas));
         match resultado {
-            Ok(novos) => {
-                self.leitor.confirmar()?;
-                Ok(novos)
-            }
+            Ok(novos) => Ok(novos),
             Err(e) => {
                 self.leitor.desfazer();
                 // Uma caixa pode ter gravado antes de outra falhar: a memória volta a ser o que está no disco.
@@ -231,6 +237,11 @@ impl Avisos {
                 Err(e)
             }
         }
+    }
+
+    /// Grava a posição alcançada, se ela mudou.
+    pub fn confirmar(&mut self) -> io::Result<()> {
+        self.leitor.confirmar()
     }
 
     fn gravar(&mut self, eco: &(impl Vista + ?Sized), entradas: &[Entrada]) -> io::Result<u64> {

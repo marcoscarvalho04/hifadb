@@ -261,3 +261,39 @@ fn c15_relacao_desconhecida_e_recusada() {
             .is_err()
     );
 }
+
+/// Spec 50, C6: `andar` grava o aviso e deixa a posição no disco como estava; `confirmar` a grava.
+#[test]
+fn spec50_c6_andar_nao_grava_a_posicao_e_confirmar_grava() {
+    let (mut mundo, mut avisos) = mundo();
+    avisos.inscrever(&mundo.eco, "risco", limite(None)).unwrap();
+    mundo.escrever(emissao(OUTRO, 1));
+    processar(&mundo, &mut avisos);
+    let posicao = mundo.diretorio.join("leitores/avisos.json");
+    let antes = fs::read(&posicao).unwrap();
+    mundo.escrever(emissao(CARTAO, 5000));
+    assert_eq!(avisos.andar(&mundo.eco, usize::MAX).unwrap(), 1);
+    assert_eq!(todos(&avisos, "risco").len(), 2);
+    assert_eq!(fs::read(&posicao).unwrap(), antes);
+    avisos.confirmar().unwrap();
+    assert_ne!(fs::read(&posicao).unwrap(), antes);
+}
+
+/// Spec 50, C7: depois de `andar` sem `confirmar`, os avisos reabertos releem o trecho e não repetem o aviso.
+#[test]
+fn spec50_c7_reabrir_sem_confirmar_nao_repete() {
+    let (mut mundo, mut avisos) = mundo();
+    avisos.inscrever(&mundo.eco, "risco", limite(None)).unwrap();
+    mundo.escrever(emissao(OUTRO, 1));
+    processar(&mundo, &mut avisos);
+    mundo.escrever(emissao(CARTAO, 5000));
+    avisos.andar(&mundo.eco, usize::MAX).unwrap();
+    drop(avisos);
+    let mut avisos = Avisos::abrir(&mundo.eco).unwrap();
+    assert!(
+        avisos.atraso(&mundo.eco) > 0,
+        "o trecho não confirmado volta"
+    );
+    processar(&mundo, &mut avisos);
+    assert_eq!(todos(&avisos, "risco").len(), 2);
+}

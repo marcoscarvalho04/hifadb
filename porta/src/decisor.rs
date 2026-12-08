@@ -17,7 +17,7 @@ use nucleo::{
     indice_da_particao, particao_do_acontecimento,
 };
 
-use crate::leitores::Leitura;
+use crate::avisos::PedidoDeAvisos;
 
 /// De quanto em quanto tempo os leitores andam, mesmo com escritas chegando sem parar.
 pub const INTERVALO_DOS_LEITORES: Duration = Duration::from_millis(50);
@@ -142,8 +142,8 @@ pub struct Abertura {
     /// As partições que este nó decide; as outras são de outros nós (spec 25).
     pub locais: BTreeSet<(String, u32)>,
     pub papel: Papel,
-    /// A thread dos leitores, acordada a cada volta que muda o registro (spec 35).
-    pub leitores: Sender<Leitura>,
+    /// A thread dos avisos, acordada a cada volta que muda o registro (specs 35 e 50).
+    pub avisos: Sender<PedidoDeAvisos>,
 }
 
 struct Decisor {
@@ -155,7 +155,7 @@ struct Decisor {
     leituras_esperando: Vec<LeituraEsperando>,
     /// Pedidos de fluxo sem entrada nova ainda, que esperam até o prazo deles (spec 34).
     fluxos_esperando: Vec<(PedidoDeFluxo, RespostaDeFluxo)>,
-    leitores: Sender<Leitura>,
+    avisos: Sender<PedidoDeAvisos>,
     /// O total de partições de cada fonte, para saber a partição de cada escrita.
     totais: BTreeMap<String, u32>,
     /// As partições abertas aqui que chegam de outro nó e este ainda não decide (spec 38).
@@ -205,7 +205,7 @@ pub fn rodar(abertura: Abertura, ordens: Receiver<Ordem>, pronto: Sender<Result<
             escritas_esperando: Vec::new(),
             leituras_esperando: Vec::new(),
             fluxos_esperando: Vec::new(),
-            leitores: abertura.leitores,
+            avisos: abertura.avisos,
             totais,
             recebendo: BTreeSet::new(),
             congeladas: BTreeSet::new(),
@@ -447,7 +447,7 @@ impl Decisor {
         }
         if registro_mudou {
             // O canal não tem limite: o decisor nunca espera os leitores.
-            let _ = self.leitores.send(Leitura::Acordar);
+            let _ = self.avisos.send(PedidoDeAvisos::Acordar);
         }
         parar
     }
@@ -760,7 +760,7 @@ mod testes {
             particoes: BTreeMap::from([("banco".into(), 1), ("marketplace".into(), 1)]),
             locais: BTreeSet::from([("banco".into(), 0), ("marketplace".into(), 0)]),
             papel,
-            leitores: mpsc::channel().0,
+            avisos: mpsc::channel().0,
         };
         let (ordens, recebidas) = mpsc::channel();
         let (pronto, aberto) = mpsc::channel();
@@ -820,7 +820,7 @@ mod testes {
                 pode_decidir_ate: Arc::new(AtomicI64::new(i64::MAX)),
                 replicas_exigidas: 0,
             },
-            leitores: mpsc::channel().0,
+            avisos: mpsc::channel().0,
         };
         let (ordens, recebidas) = mpsc::channel();
         let (pronto, aberto) = mpsc::channel();
