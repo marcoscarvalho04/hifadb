@@ -38,9 +38,9 @@ tokens e o tempo de cada um, contra um gabarito, mostram se o ecossistema ajuda 
 
 ## Contrato técnico
 - SDK `anthropic` (grupo `agente` do `pyproject.toml`), laço manual sobre `messages.create`: a avaliação precisa medir
-  cada chamada. Raciocínio adaptativo, esforço `medium`, `fallbacks: "default"` (beta `server-side-fallback-2026-07-01`).
+  cada chamada. Raciocínio adaptativo (o padrão do Sonnet 5.5 sem `thinking`), esforço `medium`, `fallbacks: "default"` (beta `server-side-fallback-2026-07-01`).
 - `responder(entidades: lista de identificadores, valor: texto)`. Valor numérico compara por número (dinheiro em
-  centavos ou reais, contagem); data compara por `AAAA-MM-DD`; texto, sem acento e sem caixa.
+  reais, como as perguntas pedem; contagem); data compara por `AAAA-MM-DD`; texto, sem acento e sem caixa.
 - O identificador no SQLite é o mesmo do ecossistema sem o prefixo (`220633` ⇔ `deputado:220633`); a resposta é sempre
   com o prefixo.
 

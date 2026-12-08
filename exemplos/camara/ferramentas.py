@@ -130,6 +130,13 @@ class Ecossistema:
             conexao.close()
 
     def executar(self, nome: str, entrada: dict) -> tuple[str, bool]:
+        try:
+            return self._executar(nome, entrada)
+        except (OSError, ValueError) as e:
+            # Rede, prazo ou corpo que não é JSON: volta ao agente como erro, e o laço continua.
+            return f"erro ao falar com a porta: {e}", True
+
+    def _executar(self, nome: str, entrada: dict) -> tuple[str, bool]:
         if nome in ("ler", "por_que"):
             consulta = urllib.parse.urlencode(
                 {"entidade": entrada["entidade"], "relacao": entrada["relacao"], "proposito": PROPOSITO})

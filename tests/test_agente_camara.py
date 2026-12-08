@@ -174,3 +174,13 @@ def test_c8_limite_vale_dentro_de_um_lote_paralelo(sqlite_do_recorte):
     lote = mensagem(*[chamada(f"c{i}", "esquema", {}) for i in range(40)])
     e = agente.responder(ClienteFalso([lote]), "sqlite", ferramentas.Sqlite(sqlite_do_recorte), PERGUNTA)
     assert len(e.chamadas) == 25 and not e.acerto
+
+
+def test_c7_porta_fora_do_ar_volta_como_erro():
+    import socket
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        endereco = f"127.0.0.1:{s.getsockname()[1]}"
+    texto, erro = ferramentas.Ecossistema(endereco).executar("ler", {"entidade": SALLES, "relacao": "nome"})
+    assert erro and "porta" in texto

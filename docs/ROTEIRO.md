@@ -35,6 +35,12 @@ Depois das questões da seção 15 (quarta volta): o agrupamento das escritas nu
 de uma entidade quente se dividem e se juntam pela porta (spec 40), e a réplica de um nó pode ficar em outra região,
 com a residência das partições conferida (spec 41).
 
+Na quinta volta (specs 42 e 43), os dados abertos da Câmara de 2024 (420 mil acontecimentos) entraram no ecossistema
+e num SQLite, e um agente com Claude Sonnet 5.5 respondeu 20 perguntas com gabarito nas duas bases: SQLite 20/20,
+ecossistema 10/20, com 10 vezes mais tokens. As falhas vêm da porta, e não dos dados: não há como achar uma entidade
+pelo nome, a travessia não filtra nem pagina, e não há agregação
+([medição](medicoes/2026-12-08-agente.md)).
+
 ## A ordem
 
 | Spec | O que entrega | Fecha | Depende de |
