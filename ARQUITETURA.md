@@ -306,7 +306,8 @@ ocupar o espaço caro.
 
 ## 11. Várias regiões
 
-- Cada partição tem uma **região de origem**, onde fica o decisor, e réplicas de leitura em outras regiões.
+- Cada fonte tem uma **região de origem**, onde ficam os decisores de todas as partições dela, e réplicas de leitura
+  em outras regiões. Participantes em várias regiões pedem fontes por região (seção 15, questão 4).
 - Uma leitura em réplica carrega uma **marca de posição**. Quem acabou de escrever pode exigir ler pelo menos até a
   própria escrita.
 - A divisão por fonte permite **residência de dados**: uma fonte pode exigir que suas partições e seu cofre fiquem num
@@ -403,14 +404,25 @@ o primeiro dia, escalar vira um trabalho mecânico.
 
 ---
 
-## 15. Questões em aberto
+## 15. Questões respondidas
 
-1. **Escolha da âncora.** Como cada tipo de acontecimento declara sua âncora e seu grupo de agrupamento, e o que acontece
-   quando o padrão de uso muda e o agrupamento deixa de ser bom?
-2. **Quando dividir em cotas.** Qual critério liga e desliga as cotas de uma entidade, e como os repasses entre cotas são
-   balanceados?
-3. **Troca de decisor.** Ao falhar a região de origem de uma partição, como uma réplica assume sem que dois decisores
-   existam ao mesmo tempo?
-4. **Custo da replicação entre regiões.** Fontes com participantes no mundo todo pagam a latência da região de origem
-   em toda escrita. Vale permitir regiões de origem diferentes por grupo de entidades dentro da mesma fonte?
-5. **Orçamentos padrão.** Que orçamento uma consulta em profundidade recebe quando o participante não declara nenhum?
+As cinco questões que ficaram abertas no desenho, com a resposta escolhida pelo humano em 2026-12-07.
+
+1. **Escolha da âncora.** Cada tipo de acontecimento declara o papel âncora no domínio, e o agrupamento vem do próprio
+   id da entidade: `reserva:R1@cartao:4411` fica na partição de `cartao:4411` (seção 3.5). **O agrupamento é fixo**,
+   porque está no id e o id não muda. Quando o padrão de uso muda e o agrupamento deixa de ser bom, o que não agrupa
+   segue por compromisso interno. A porta mede a fração das escritas decididas numa partição só e a mostra, para que
+   o operador veja quando ela cai abaixo da meta de 90%.
+2. **Quando dividir em cotas.** O domínio declara quais relações somáveis admitem cotas (spec 16). **Quem liga,
+   desliga e rebalanceia é o operador**, pela porta. A porta mede as escritas por segundo de cada entidade dessas
+   relações e aponta as que passam de um limiar. Não há decisão automática que possa oscilar. O desequilíbrio entre
+   cotas custa tentativas a mais, e não recusas, porque a escrita numa cota esgotada tenta as outras.
+3. **Troca de decisor.** A réplica só decide depois de tomar uma época nova por arrendamento num lugar de criação
+   exclusiva (specs 29 e 33). Quem perdeu a época para de decidir quando o arrendamento vence e não volta sozinho.
+   Entre regiões, o lugar do arrendamento é um balde multirregional: é configuração, e não código.
+4. **Custo da replicação entre regiões.** **Uma região de origem por fonte.** Quem tem participantes em várias regiões
+   divide em fontes por região (por exemplo, `loja-br` e `loja-eu`), ligadas pelo compromisso entre fontes. Isso também
+   dá a residência de dados por fonte (seção 11).
+5. **Orçamentos padrão.** Uma consulta sem orçamento declarado recebe 500 ms, 3 saltos, 10.000 entidades e 1.000
+   acontecimentos listados, o mesmo para todos (`Orcamento::default`). O participante declara outro quando precisa, e a
+   resposta cortada diz até onde chegou e por quê.

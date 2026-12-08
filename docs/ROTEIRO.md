@@ -140,3 +140,14 @@ fecha com veredito independente antes da seguinte.
    cartório tem leitor próprio no nó que o decide.
 3. **O nó com o mapa velho é corrigido no primeiro 421** (spec 38). O dono manda o mapa novo a todos ao mover; quem
    estava fora do ar adota a versão maior quando um pedido seu volta com 421, e repete o pedido uma vez.
+
+## Quarta volta: as questões da ARQUITETURA respondidas
+
+Em 2026-12-07 o humano respondeu as cinco questões em aberto da ARQUITETURA (seção 15). Três fecharam sem código: a
+troca de decisor é a das specs 29 e 33, com balde multirregional entre regiões; cada fonte tem uma região de origem só;
+e o orçamento padrão é o da decisão 6. Duas pedem spec:
+
+| Spec | O que entrega | Depende de |
+|---|---|---|
+| 39-medir-agrupamento | A porta mede e mostra a fração das escritas decididas numa partição só (meta de 90%) | 38 |
+| 40-cotas-pela-porta | Dividir, juntar e repor cotas pela porta; entidades acima de um limiar de escritas/s apontadas no `/saude` | 39 |
