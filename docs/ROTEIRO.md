@@ -151,6 +151,7 @@ e o orçamento padrão é o da decisão 6. Duas pedem spec:
 |---|---|---|
 | 39-medir-agrupamento | A porta mede e mostra a fração das escritas decididas numa partição só (meta de 90%) | 38 |
 | 40-cotas-pela-porta | Dividir, juntar e repor cotas pela porta; entidades acima de um limiar de escritas/s apontadas no `/saude` | 39 |
+| 41-varias-regioes | Região do nó e residência das fontes; réplica em outra região, medida na nuvem | 40 |
 
 ### Decisões tomadas sem gate (quarta volta)
 
@@ -163,3 +164,7 @@ e o orçamento padrão é o da decisão 6. Duas pedem spec:
    de zero; depois de juntar, ela volta sozinha à escrita comum.
 4. **O sinal das quentes usa janelas de 1 s e limiar de 500 escritas/s por omissão** (spec 40). O limiar vem da
    configuração (`limiar_de_cotas`).
+5. **A residência confere só as partições** (spec 41). O cofre e as camadas frias ficam para quando forem servidos
+   pela porta.
+6. **A segunda região da rodada é `us-east1`** (spec 41). Com as duas regiões nos EUA, o balde `US` sobrevive à perda
+   de qualquer uma delas, como pede a resposta da questão 3 (ARQUITETURA 15).

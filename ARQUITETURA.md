@@ -318,6 +318,13 @@ ocupar o espaço caro.
 - A divisão por fonte permite **residência de dados**: uma fonte pode exigir que suas partições e seu cofre fiquem num
   país específico.
 
+O que existe hoje (spec 41): cada nó declara a sua `regiao`, e `residencia` diz as fontes que só ficam na região delas.
+Um nó, ou a réplica dele, com uma partição de fonte residente em outra região não sobe, e `POST /receber` recusa a
+partição. A réplica de um nó pode ficar em outra região, com o arrendamento num balde multirregional. Entre
+`us-central1` e `us-east1`, uma ida e volta custa cerca de 34 ms, e ela entra em toda escrita com cópia exigida na
+outra região ([medição](docs/medicoes/2026-12-07-nuvem.md)). A residência do cofre e das camadas frias ainda não é
+conferida.
+
 ---
 
 ## 12. Metas de desenho
@@ -349,6 +356,7 @@ máquina; a latência de rede entre regiões não está nos números.
 | Nós em máquinas separadas | — | Três VMs `e2-standard-2` no GCP, uma partição por nó, medidas de uma quarta VM na mesma VPC: 12.067 escritas/s com 64 chamadores; escrita isolada mandada ao dono, 1,86 ms de mediana e 2,60 ms de p99; levada por outro nó, 4,96 ms e 8,88 ms |
 | Escrita levada entre máquinas, com conexões mantidas | Perto da mandada ao dono | Spec 32, mesma máquina e zona: levada por outro nó, 2,63 ms de mediana e 3,28 ms de p99, contra 2,08 ms e 2,89 ms mandada ao dono. O custo de levar caiu de 3,1 ms para 0,55 ms ([2026-12-06-nuvem-2.md](docs/medicoes/2026-12-06-nuvem-2.md)) |
 | Réplica e troca de decisor entre máquinas | Troca sem perder o confirmado | Spec 33, réplica de B em outra VM e arrendamento de 6 s num balde do GCS: a VM de B desligada, a primeira escrita aceita pela réplica chega 6,1 s depois de B parar de responder; nada do que foi aceito antes se perde, e a numeração continua. Com a cópia exigida na outra VM, a escrita mandada a B leva 13,7 ms de mediana e 18,1 ms de p99, e a vazão cai para 6.596 escritas/s ([2026-12-06-nuvem-3.md](docs/medicoes/2026-12-06-nuvem-3.md)) |
+| Réplica em outra região | Troca sem perder o confirmado; a escrita paga a distância | Spec 41, nós em `us-central1-a`, réplica de B em `us-east1-b`, arrendamento de 6 s num balde `US`. Com a cópia exigida na outra região, a escrita mandada a B leva 40,6 ms de mediana e 43,1 ms de p99, contra 13,7 ms na mesma zona: a ida e volta entre as regiões. A troca de decisor leva 7,0 s, nada se perde e a numeração continua. A leitura com `ate` na réplica, de uma máquina na região de B, leva 34,3 ms, a ida e volta; nenhuma devolveu valor velho. A vazão de 847 escritas/s é a do caminho mais lento: os chamadores de `banco/p1` esperam a outra região, e a rodada termina com eles ([2026-12-07-nuvem.md](docs/medicoes/2026-12-07-nuvem.md)) |
 
 O que os números pedem, em ordem:
 
