@@ -41,6 +41,12 @@ ecossistema 10/20, com 10 vezes mais tokens. As falhas vêm da porta, e não dos
 pelo nome, a travessia não filtra nem pagina, e não há agregação
 ([medição](medicoes/2026-12-08-agente.md)).
 
+Na sexta volta (specs 44 a 47), a porta ganhou o que faltava: `/buscar` (índice de palavras dos valores de texto),
+travessia com `tipos`, `com`, páginas e grupos, e `/agregar` sobre a projeção colunar. Na mesma avaliação, agora com
+25 perguntas (5 novas, de tempo do mundo e de cruzamento de fontes), o ecossistema fez 25/25, como o SQLite, com 3,9
+chamadas por pergunta contra 2,3. Ainda custa mais achar uma votação pela descrição e atravessar a partir de muitas
+entidades ([medição](medicoes/2026-12-08-agente-2.md)).
+
 ## A ordem
 
 | Spec | O que entrega | Fecha | Depende de |
