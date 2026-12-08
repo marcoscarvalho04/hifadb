@@ -15,6 +15,9 @@ LIMITE = 20_000
 TOKEN = "t-agente-camara"
 PROPOSITO = "consultar"
 
+# Pares dado e valor, para `onde` e `exceto` da travessia (spec 49).
+PARES = {"type": "array", "items": {"type": "object", "properties": {"dado": {"type": "string"}, "valor": {"type": "string"}}, "required": ["dado", "valor"], "additionalProperties": False}}
+
 RESPONDER = {
     "name": "responder",
     "description": (
@@ -119,7 +122,10 @@ class Ecossistema:
                 "Devolve as entidades alcançadas (com o salto) e os acontecimentos atravessados; com "
                 "`detalhe`, as entradas completas desses acontecimentos (tipo, papéis, dados). `tipos`: só "
                 "acontecimentos desses tipos. `com`: só acontecimentos que também citam essa entidade (o voto de um "
-                "deputado numa votação: origem a votação, com o deputado). `acontecimentos` é o tamanho da página e "
+                "deputado numa votação: origem a votação, com o deputado). `onde` (pares dado e valor): só acontecimentos "
+                "em que o dado tem esse valor (os votos Sim: [{dado: 'voto', valor: 'Sim'}]); `exceto`: só os em que o dado tem outro "
+                "valor. Com `agrupar_por`, a resposta traz os grupos e `atravessados` (quantos passaram pelos "
+                "filtros) e não traz as listas de entidades e acontecimentos, a menos que `listar` seja true. `acontecimentos` é o tamanho da página e "
                 "`pular` quantos atravessados pular; a resposta traz `proximo` quando há mais. `agrupar_por` "
                 "('papel:<papel>' ou 'dado:<dado>') devolve `grupos` com a contagem de todos os atravessados por "
                 "entidade no papel ou por valor do dado, e `somar` ('<dado quantia>') soma esse dado em cada grupo; "
@@ -135,6 +141,9 @@ class Ecossistema:
                     "detalhe": {"type": "boolean"},
                     "tipos": {"type": "array", "items": {"type": "string"}},
                     "com": {"type": "string"},
+                    "onde": PARES,
+                    "exceto": PARES,
+                    "listar": {"type": "boolean"},
                     "acontecimentos": {"type": "integer"},
                     "pular": {"type": "integer"},
                     "agrupar_por": {"type": "string"},
@@ -218,7 +227,10 @@ class Ecossistema:
             status, corpo = self._pedir("GET", f"{caminho}?{consulta}")
         elif nome == "atravessar":
             pedido = {"proposito": PROPOSITO, "saltos": entrada["saltos"], "detalhe": entrada["detalhe"]}
-            for campo in ("origem", "origens", "tipos", "com", "acontecimentos", "pular", "agrupar_por", "somar", "maximo_de_grupos",
+            for campo in ("onde", "exceto"):
+                if entrada.get(campo):
+                    pedido[campo] = {p["dado"]: p["valor"] for p in entrada[campo]}
+            for campo in ("origem", "origens", "tipos", "com", "listar", "acontecimentos", "pular", "agrupar_por", "somar", "maximo_de_grupos",
                           "entidades"):
                 if entrada.get(campo):
                     pedido[campo] = entrada[campo]

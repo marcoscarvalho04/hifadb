@@ -238,3 +238,52 @@ fn spec48_c9_origem_e_origens_juntas() {
         std::thread::sleep(Duration::from_millis(20));
     }
 }
+
+/// Spec 49, C5 a C8: grupos primeiro, listas só com `listar`, e `onde`/`exceto` mal formados.
+#[test]
+fn spec49_c5_a_c8_grupos_primeiro_listar_e_filtro_por_dado() {
+    let (_a, mut c) = povoar();
+    let pedir = |c: &mut Cliente, corpo: Value| {
+        c.pedir("POST", "/atravessar", Some("t-banco"), Some(&corpo))
+    };
+    let base = json!({"origens": ["cliente:1", "cliente:2"], "proposito": "consultar", "saltos": 1,
+                      "agrupar_por": "papel:cliente"});
+    let prazo = Instant::now() + Duration::from_secs(10);
+    let r = loop {
+        let (status, r) = pedir(&mut c, base.clone());
+        assert_eq!(status, 200, "{r}");
+        if r["atravessados"] == json!(2) {
+            break r;
+        }
+        assert!(Instant::now() < prazo, "{r}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let chaves: Vec<&String> = r.as_object().unwrap().keys().collect();
+    assert_eq!(chaves[0], "grupos", "{chaves:?}");
+    for lista in ["entidades", "acontecimentos", "detalhe"] {
+        assert!(r.get(lista).is_none(), "{lista} veio sem listar");
+    }
+    let mut com_listas = base.clone();
+    com_listas["listar"] = json!(true);
+    let (_, r) = pedir(&mut c, com_listas);
+    let chaves: Vec<&String> = r.as_object().unwrap().keys().collect();
+    let posicao = |k: &str| chaves.iter().position(|c| *c == k).unwrap();
+    assert!(posicao("grupos") < posicao("entidades") && posicao("grupos") < posicao("detalhe"));
+    assert_eq!(r["acontecimentos"].as_array().unwrap().len(), 2);
+    // O dado `v` dos acontecimentos: só o de "Acácio Favacho" passa.
+    let mut filtro = base.clone();
+    filtro["onde"] = json!({"v": "Acácio Favacho"});
+    let (_, r) = pedir(&mut c, filtro);
+    assert_eq!(
+        r["grupos"],
+        json!([{"chave": "cliente:1", "contagem": 1, "soma": {}}])
+    );
+    let mut ruim = base.clone();
+    ruim["exceto"] = json!({"v": 3});
+    let (status, _) = pedir(&mut c, ruim);
+    assert_eq!(status, 400);
+    let mut ruim = base;
+    ruim["onde"] = json!(["v"]);
+    let (status, _) = pedir(&mut c, ruim);
+    assert_eq!(status, 400);
+}

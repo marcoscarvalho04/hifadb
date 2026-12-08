@@ -325,3 +325,70 @@ fn c9_com_somar_empate_pela_chave() {
         [("fornecedor:a", 1), ("fornecedor:z", 2)]
     );
 }
+
+// ---------- spec 49: filtro por dado ----------
+
+fn mapa(pares: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
+    pares
+        .iter()
+        .map(|(d, v)| (d.to_string(), v.to_string()))
+        .collect()
+}
+
+#[test]
+fn spec49_c1_onde_so_os_que_tem_o_valor() {
+    let (m, v) = mundo();
+    let r = rodar(
+        &m,
+        &v,
+        &Travessia {
+            onde: mapa(&[("voto", "Sim")]),
+            detalhe: true,
+            ..travessia("votacao:1")
+        },
+    );
+    let deputados: Vec<&str> = r
+        .detalhe
+        .iter()
+        .map(|e| e.papeis["deputado"].as_str())
+        .collect();
+    assert_eq!(deputados, ["deputado:a", "deputado:c"]);
+    // O objeto não tem o dado voto: não passa.
+    assert!(!r.entidades.contains_key("proposicao:9"));
+}
+
+#[test]
+fn spec49_c2_exceto_so_os_que_tem_outro_valor() {
+    let (m, v) = mundo();
+    let r = rodar(
+        &m,
+        &v,
+        &Travessia {
+            exceto: mapa(&[("voto", "Sim")]),
+            detalhe: true,
+            ..travessia("votacao:1")
+        },
+    );
+    let deputados: Vec<&str> = r
+        .detalhe
+        .iter()
+        .map(|e| e.papeis["deputado"].as_str())
+        .collect();
+    assert_eq!(deputados, ["deputado:b"]);
+}
+
+#[test]
+fn spec49_c3_c4_barrado_nao_conta_e_atravessados_conta_alem_da_pagina() {
+    let (m, v) = mundo();
+    let mut t = Travessia {
+        onde: mapa(&[("voto", "Sim")]),
+        agrupar: por(Chave::Papel("deputado".into()), None),
+        ..travessia("votacao:1")
+    };
+    t.orcamento.acontecimentos = 1;
+    let r = rodar(&m, &v, &t);
+    assert_eq!(chaves(&r.grupos), [("deputado:a", 1), ("deputado:c", 1)]);
+    assert!(!r.entidades.contains_key("deputado:b"));
+    assert_eq!(r.atravessados, 2);
+    assert_eq!(r.acontecimentos.len(), 1);
+}

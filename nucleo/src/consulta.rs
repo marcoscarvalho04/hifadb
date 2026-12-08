@@ -53,6 +53,10 @@ pub struct Travessia {
     /// Quantos atravessados a lista pula: a página começa depois deles.
     pub pular: usize,
     pub agrupar: Option<Agrupamento>,
+    /// Só acontecimentos em que cada dado tem a chave pedida (spec 49).
+    pub onde: BTreeMap<String, String>,
+    /// Só acontecimentos em que cada dado existe e tem outra chave.
+    pub exceto: BTreeMap<String, String>,
     /// Quantos grupos vêm, no máximo (0 é o padrão, 100).
     pub maximo_de_grupos: usize,
 }
@@ -102,6 +106,8 @@ pub struct Resultado {
     pub origem_sem_ligacoes: bool,
     /// As origens que nenhum acontecimento alcançável pelo propósito cita.
     pub origens_sem_ligacoes: Vec<String>,
+    /// Quantos acontecimentos passaram pelos filtros, também os fora da página.
+    pub atravessados: usize,
     /// O `pular` da página seguinte, quando há mais atravessados que a página.
     pub proximo: Option<usize>,
     /// Com `agrupar`: os grupos em ordem, até `maximo_de_grupos`.
@@ -217,6 +223,7 @@ pub fn atravessar(
         pedido.maximo_de_grupos
     };
     let fechar = |resultado: &mut Resultado, grupos: BTreeMap<String, Grupo>, vistos: usize| {
+        resultado.atravessados = vistos;
         let fim_da_pagina = pedido.pular + orcamento.acontecimentos;
         if vistos > fim_da_pagina {
             resultado.proximo = Some(fim_da_pagina);
@@ -257,6 +264,18 @@ pub fn atravessar(
                 let Some(entrada) = eco.entrada(&ligacao.acontecimento)? else {
                     continue;
                 };
+                let chave = |d: &String| entrada.dados.get(d).and_then(Valor::chave);
+                let passa = pedido
+                    .onde
+                    .iter()
+                    .all(|(d, v)| chave(d).as_ref() == Some(v))
+                    && pedido
+                        .exceto
+                        .iter()
+                        .all(|(d, v)| chave(d).is_some_and(|c| &c != v));
+                if !passa {
+                    continue;
+                }
                 vistos += 1;
                 if let Some(a) = &pedido.agrupar {
                     agrupar(&mut grupos, a, &entrada);

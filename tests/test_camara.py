@@ -253,3 +253,12 @@ def test_spec48_c10_varias_origens_numa_chamada(porta, carga):
     assert len(dois) == 2
     r = atravessar(porta, origens=dois, tipos=["voto_registrado"], agrupar_por="papel:deputado")
     assert {g["chave"]: g["contagem"] for g in r["grupos"]} == {dois[0]: 4, dois[1]: 4}
+
+
+def test_spec49_c9_votos_sim_pelo_filtro_por_dado(porta, carga):
+    r = atravessar(porta, origem=VOTACAO, tipos=["voto_registrado"], onde={"voto": "Sim"},
+                   agrupar_por="papel:deputado")
+    sim = sum(1 for a in carga.acontecimentos if a["tipo"] == "voto_registrado"
+              and a["papeis"]["votacao"] == VOTACAO and a["dados"]["voto"]["v"] == "Sim")
+    assert sim > 0 and r["atravessados"] == sim
+    assert "entidades" not in r and "acontecimentos" not in r

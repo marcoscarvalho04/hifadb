@@ -246,3 +246,16 @@ def test_spec48_c11_com_e_origens_expostos():
     assert "com" in por_nome["buscar"]["input_schema"]["properties"]
     assert "origens" in por_nome["atravessar"]["input_schema"]["properties"]
     assert "`origens`" in agente.BASES["ecossistema"] and "`buscar` com `com`" in agente.BASES["ecossistema"]
+
+
+def test_spec49_c10_onde_exceto_e_listar():
+    atravessar = next(d for d in ferramentas.Ecossistema.definicoes if d["name"] == "atravessar")
+    assert {"onde", "exceto", "listar"} <= set(atravessar["input_schema"]["properties"])
+    assert "`onde`" in agente.BASES["ecossistema"] and "só vêm com `listar`" in agente.BASES["ecossistema"]
+
+
+def test_spec49_c10_pares_viram_o_mapa_da_porta(porta):  # noqa: F811
+    texto, erro = ferramentas.Ecossistema(porta).executar("atravessar", {
+        "origem": "votacao:2432975-44", "saltos": 1, "detalhe": False, "tipos": ["voto_registrado"],
+        "onde": [{"dado": "voto", "valor": "Sim"}], "agrupar_por": "papel:deputado"})
+    assert not erro and '"atravessados"' in texto and '"entidades"' not in texto

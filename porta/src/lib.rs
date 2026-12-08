@@ -955,12 +955,15 @@ fn decisao_json(decisao: &Decisao) -> Value {
     }
 }
 
-fn resultado_json(r: &Resultado) -> Value {
-    json!({
-        "entidades": r.entidades,
-        "acontecimentos": r.acontecimentos,
-        "acontecimentos_cortados": r.acontecimentos_cortados,
-        "detalhe": r.detalhe,
+/// A resposta da travessia. Os grupos vêm primeiro; agrupando, as listas só vêm com `listar` (spec 49).
+fn resultado_json(r: &Resultado, listas: bool) -> Value {
+    let mut saida = json!({
+        "grupos": r.grupos.iter().map(|g| json!({
+            "chave": g.chave, "contagem": g.contagem, "soma": g.soma,
+        })).collect::<Vec<_>>(),
+        "grupos_cortados": r.grupos_cortados,
+        "atravessados": r.atravessados,
+        "proximo": r.proximo,
         "interrompida": r.interrompida.map(|i| match i {
             Interrupcao::Tempo => "tempo",
             Interrupcao::Entidades => "entidades",
@@ -968,15 +971,21 @@ fn resultado_json(r: &Resultado) -> Value {
         "ultimo_salto_completo": r.ultimo_salto_completo,
         "origem_sem_ligacoes": r.origem_sem_ligacoes,
         "origens_sem_ligacoes": r.origens_sem_ligacoes,
-        "proximo": r.proximo,
-        "grupos": r.grupos.iter().map(|g| json!({
-            "chave": g.chave, "contagem": g.contagem, "soma": g.soma,
-        })).collect::<Vec<_>>(),
-        "grupos_cortados": r.grupos_cortados,
-        "frescor": r.frescor.iter().map(|((fonte, indice), m)| json!({
-            "fonte": fonte, "indice": indice, "posicao": m.posicao, "instante": m.instante,
-        })).collect::<Vec<_>>(),
-    })
+    });
+    if listas {
+        saida["entidades"] = json!(r.entidades);
+        saida["acontecimentos"] = json!(r.acontecimentos);
+        saida["acontecimentos_cortados"] = json!(r.acontecimentos_cortados);
+        saida["detalhe"] = json!(r.detalhe);
+    }
+    saida["frescor"] = r
+        .frescor
+        .iter()
+        .map(|((fonte, indice), m)| {
+            json!({"fonte": fonte, "indice": indice, "posicao": m.posicao, "instante": m.instante})
+        })
+        .collect();
+    saida
 }
 
 #[derive(Deserialize)]
@@ -1004,6 +1013,14 @@ struct PedidoDeTravessia {
     somar: Option<String>,
     #[serde(default)]
     maximo_de_grupos: usize,
+    /// Dado -> valor: só os acontecimentos com esses valores (spec 49).
+    #[serde(default)]
+    onde: BTreeMap<String, String>,
+    #[serde(default)]
+    exceto: BTreeMap<String, String>,
+    /// Agrupando, trazer também as listas.
+    #[serde(default)]
+    listar: bool,
 }
 
 fn agrupamento(
@@ -1310,11 +1327,14 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
                 pular: p.pular,
                 agrupar: agrupamento(p.agrupar_por, p.somar)?,
                 maximo_de_grupos: p.maximo_de_grupos,
+                onde: p.onde,
+                exceto: p.exceto,
             };
+            let listas = travessia.agrupar.is_none() || p.listar;
             let resultado = pedir(&contexto.leituras, |resposta| {
                 Leitura::Atravessar(travessia, resposta)
             })?;
-            Ok((200, resultado_json(&resultado)))
+            Ok((200, resultado_json(&resultado, listas)))
         }
         ("GET", "/buscar") => {
             let proposito = parametro(pedido, "proposito")?;

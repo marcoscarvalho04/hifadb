@@ -52,7 +52,9 @@ centenas de votos): em vez de trazer tudo, filtre a travessia por `tipos` e por 
 (quem gastou mais, quem trocou de partido, quanto somam os deputados de um partido), use `agregar`. Quando a pergunta
 é sobre várias entidades de uma vez (os deputados de um partido, as proposições de um autor), atravesse a partir de
 todas com `origens` e agrupe, em vez de uma chamada por entidade; para achar, entre as coisas ligadas a uma entidade,
-a que tem certas palavras (a votação em primeiro turno de uma proposição), use `buscar` com `com`.
+a que tem certas palavras (a votação em primeiro turno de uma proposição), use `buscar` com `com`. Para só os
+acontecimentos com certo valor de um dado (os votos Sim, os votos diferentes da orientação), filtre com `onde` ou
+`exceto`. Agrupando, as listas de entidades e acontecimentos só vêm com `listar`.
 
 Relações que `ler` e `por_que` conhecem: nome, uf, partido (de deputado); total_de_despesas (de deputado, em centavos
 de BRL); sigla, ementa (de proposição); descricao_da_votacao, data_da_votacao, orgao_da_votacao (de votação);
