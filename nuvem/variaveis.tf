@@ -13,6 +13,18 @@ variable "zona" {
   default = "us-central1-a"
 }
 
+variable "zona_da_replica" {
+  description = "A zona da VM da réplica do nó B (spec 41); vazia, a mesma dos nós."
+  type        = string
+  default     = ""
+}
+
+variable "local_do_balde" {
+  description = "O local do balde do arrendamento (spec 41): multirregional, como US, quando a réplica está em outra região; vazio, a região dos nós."
+  type        = string
+  default     = ""
+}
+
 variable "tipo_de_maquina" {
   type    = string
   default = "e2-standard-2"

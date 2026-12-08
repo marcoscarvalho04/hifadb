@@ -1,7 +1,8 @@
 # Os três nós da porta em VMs spot, uma por nó, a réplica do nó B em outra, e a testadora, na mesma VPC (specs 31 e
 # 33). O arrendamento de B e da réplica fica num balde do GCS. Com `arranjo` de 1 a 3 (spec 37), sobem só os nós do
 # arranjo, sem réplica, e a testadora mede a vazão. Sobe e desce com nuvem/rodar.py; nada aqui fica no ar depois da
-# rodada.
+# rodada. Com `zona_da_replica` em outra região (spec 41), a réplica de B fica lá, numa sub-rede da mesma VPC, o
+# balde é multirregional, e as configurações chamam os nós pelo nome interno completo.
 
 terraform {
   required_version = ">= 1.6"
@@ -28,6 +29,14 @@ locals {
   porta    = "${local.imagens}/porta:${var.etiqueta}"
   testador = "${local.imagens}/testador:${var.etiqueta}"
   config   = "${path.module}/../implantacao/config"
+  # A réplica de B em outra zona, talvez em outra região (spec 41).
+  zona_da_replica   = var.zona_da_replica == "" ? var.zona : var.zona_da_replica
+  regiao_da_replica = regex("^(.*)-[a-z]$", local.zona_da_replica)[0]
+  outra_regiao      = local.regiao_da_replica != var.regiao
+  zona_de           = { "no-a" = var.zona, "no-b" = var.zona, "no-c" = var.zona, "no-b-replica" = local.zona_da_replica }
+  # O DNS interno por zona só resolve o nome curto na própria zona: com outra região, os nós se chamam pelo nome
+  # completo.
+  endereco_de = { for no, zona in local.zona_de : no => local.outra_regiao ? "${no}.${zona}.c.${var.projeto}.internal:7000" : "${no}:7000" }
   # B e a réplica disputam o arrendamento no balde, e não num volume (spec 33).
   arrendamento = {
     gcs = { balde = google_storage_bucket.arrendamento.name, prefixo = "no-b" }
@@ -41,7 +50,16 @@ locals {
     2 = { a = ["banco/p0", "banco/p1", "cartorio/p0"], b = ["banco/p2", "marketplace/p0"] }
     3 = { a = ["banco/p0", "cartorio/p0"], b = ["banco/p1"], c = ["banco/p2", "marketplace/p0"] }
   }
-  base = jsondecode(file("${local.config}/no-a.json"))
+  base = jsondecode(local.configuracao["no-a"])
+  # As configurações de implantacao/config com os endereços desta rodada, e a região de cada nó.
+  configuracao = {
+    for arquivo in ["no-a", "no-b-com-replica", "no-b-replica", "no-c"] : arquivo => replace(replace(replace(replace(
+      file("${local.config}/${arquivo}.json"),
+      "\"no-b-replica:7000\"", "\"${local.endereco_de["no-b-replica"]}\""),
+      "\"no-a:7000\"", "\"${local.endereco_de["no-a"]}\""),
+      "\"no-b:7000\"", "\"${local.endereco_de["no-b"]}\""),
+    "\"no-c:7000\"", "\"${local.endereco_de["no-c"]}\"")
+  }
   # A configuração de cada nó do arranjo: a de no-a.json com o nome do nó e o mapa trocados.
   nos_do_arranjo = var.arranjo == 0 ? {} : {
     for no, _ in local.mapas[var.arranjo] : "no-${no}" => jsonencode(merge(local.base, {
@@ -52,20 +70,22 @@ locals {
     }))
   }
   # O que a testadora mede: a rodada das specs 31 e 33, ou só a vazão do arranjo.
-  contra = var.arranjo == 0 ? "a=no-a:7000,b=no-b:7000,c=no-c:7000" : join(",", [
+  contra = var.arranjo == 0 ? "a=${local.endereco_de["no-a"]},b=${local.endereco_de["no-b"]},c=${local.endereco_de["no-c"]}" : join(",", [
     for no in sort(keys(local.mapas[var.arranjo])) : "${no}=no-${no}:7000"
   ])
-  medicao           = var.arranjo == 0 ? "--troca b" : "--vazao 3"
-  mapa_da_testadora = var.arranjo == 0 ? file("${local.config}/no-a.json") : local.nos_do_arranjo["no-a"]
+  medicao           = var.arranjo == 0 ? "--leitura-remota ${local.endereco_de["no-b-replica"]} --troca b" : "--vazao 3"
+  mapa_da_testadora = var.arranjo == 0 ? local.configuracao["no-a"] : local.nos_do_arranjo["no-a"]
   nos = var.arranjo != 0 ? local.nos_do_arranjo : {
-    "no-a" = file("${local.config}/no-a.json")
-    "no-b" = jsonencode(merge(jsondecode(file("${local.config}/no-b-com-replica.json")), {
+    "no-a" = jsonencode(merge(jsondecode(local.configuracao["no-a"]), { regiao = var.regiao }))
+    "no-b" = jsonencode(merge(jsondecode(local.configuracao["no-b-com-replica"]), {
       arrendamento = merge(local.arrendamento, { dono = "no-b" })
+      regiao       = var.regiao
     }))
-    "no-b-replica" = jsonencode(merge(jsondecode(file("${local.config}/no-b-replica.json")), {
+    "no-b-replica" = jsonencode(merge(jsondecode(local.configuracao["no-b-replica"]), {
       arrendamento = merge(local.arrendamento, { dono = "no-b-replica" })
+      regiao       = local.regiao_da_replica
     }))
-    "no-c" = file("${local.config}/no-c.json")
+    "no-c" = jsonencode(merge(jsondecode(local.configuracao["no-c"]), { regiao = var.regiao }))
   }
 }
 
@@ -102,7 +122,7 @@ resource "google_artifact_registry_repository_iam_member" "leitura" {
 # O arrendamento do nó B e da réplica dele (spec 33). O destroy apaga o balde com o que estiver nele.
 resource "google_storage_bucket" "arrendamento" {
   name                        = "${var.projeto}-novo-db-arrendamento"
-  location                    = var.regiao
+  location                    = var.local_do_balde == "" ? var.regiao : var.local_do_balde
   force_destroy               = true
   uniform_bucket_level_access = true
   public_access_prevention    = "enforced"
@@ -130,12 +150,22 @@ resource "google_compute_subnetwork" "nos" {
   private_ip_google_access = true
 }
 
+# A sub-rede da réplica, quando ela está em outra região (spec 41): uma VPC é global, a sub-rede é por região.
+resource "google_compute_subnetwork" "replica" {
+  count                    = local.outra_regiao ? 1 : 0
+  name                     = "novo-db-testes-replica"
+  network                  = google_compute_network.rede.id
+  region                   = local.regiao_da_replica
+  ip_cidr_range            = "10.10.1.0/24"
+  private_ip_google_access = true
+}
+
 # A única entrada aberta: a porta 7000, de dentro da sub-rede. Não há SSH; a testadora fala pela porta serial.
 resource "google_compute_firewall" "porta" {
   name          = "novo-db-testes-porta"
   network       = google_compute_network.rede.id
   direction     = "INGRESS"
-  source_ranges = [google_compute_subnetwork.nos.ip_cidr_range]
+  source_ranges = concat([google_compute_subnetwork.nos.ip_cidr_range], google_compute_subnetwork.replica[*].ip_cidr_range)
   target_tags   = ["novo-db"]
   allow {
     protocol = "tcp"
@@ -147,6 +177,7 @@ resource "google_compute_instance" "no" {
   for_each     = local.nos
   name         = each.key
   machine_type = var.tipo_de_maquina
+  zone         = lookup(local.zona_de, each.key, var.zona)
   tags         = ["novo-db"]
 
   boot_disk {
@@ -158,7 +189,7 @@ resource "google_compute_instance" "no" {
   }
 
   network_interface {
-    subnetwork = google_compute_subnetwork.nos.id
+    subnetwork = lookup(local.zona_de, each.key, var.zona) == var.zona ? google_compute_subnetwork.nos.id : google_compute_subnetwork.replica[0].id
   }
 
   scheduling {
@@ -224,7 +255,7 @@ resource "google_compute_instance" "testadora" {
       contra   = local.contra
       medicao  = local.medicao
       mapa     = base64encode(local.mapa_da_testadora)
-      rotulo   = var.arranjo == 0 ? "${var.tipo_de_maquina} em ${var.zona}, VMs spot com Container-Optimized OS e disco pd-balanced; o nó B exige a cópia na réplica, em outra VM, e o arrendamento dos dois fica num balde do GCS" : "${var.arranjo} nó(s) ${var.tipo_de_maquina}, testadora ${coalesce(var.tipo_da_testadora, var.tipo_de_maquina)}, em ${var.zona}"
+      rotulo   = var.arranjo == 0 ? "${var.tipo_de_maquina} em ${var.zona}, VMs spot com Container-Optimized OS e disco pd-balanced; o nó B exige a cópia na réplica, em outra VM${local.outra_regiao ? " na zona ${local.zona_da_replica}" : ""}, e o arrendamento dos dois fica num balde do GCS em ${var.local_do_balde == "" ? var.regiao : var.local_do_balde}" : "${var.arranjo} nó(s) ${var.tipo_de_maquina}, testadora ${coalesce(var.tipo_da_testadora, var.tipo_de_maquina)}, em ${var.zona}"
     })
   }
 

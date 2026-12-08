@@ -84,6 +84,36 @@ pub struct Configuracao {
     /// Escritas por segundo a partir das quais uma entidade de relação com cotas aparece como quente (spec 40).
     #[serde(default = "limiar_de_cotas_padrao")]
     pub limiar_de_cotas: u64,
+    /// A região deste nó (spec 41, ARQUITETURA 11).
+    #[serde(default)]
+    pub regiao: Option<String>,
+    /// Fonte -> região: as fontes que só ficam em nós da sua região (residência de dados).
+    #[serde(default)]
+    pub residencia: BTreeMap<String, String>,
+}
+
+/// A residência de dados (spec 41): a partição de uma fonte residente só fica em nó da região dela.
+struct Residencia {
+    regiao: Option<String>,
+    fontes: BTreeMap<String, String>,
+}
+
+impl Residencia {
+    fn conferir(&self, particao: &ParticaoId) -> Result<(), String> {
+        let Some(exigida) = self.fontes.get(&particao.0) else {
+            return Ok(());
+        };
+        if self.regiao.as_ref() == Some(exigida) {
+            return Ok(());
+        }
+        Err(format!(
+            "a fonte {} só fica na região {exigida}, e este nó está em {}: a partição {}/p{} não pode ficar aqui",
+            particao.0,
+            self.regiao.as_deref().unwrap_or("nenhuma região declarada"),
+            particao.0,
+            particao.1
+        ))
+    }
 }
 
 fn limiar_de_cotas_padrao() -> u64 {
@@ -113,6 +143,7 @@ struct Contexto {
     agrupamento: Agrupamento,
     /// As entidades de relação com cotas mais escritas (spec 40).
     quentes: Quentes,
+    residencia: Residencia,
     /// As conexões guardadas com os outros nós (spec 32).
     cliente: Arc<http::Cliente>,
     atendidas: Arc<Atendidas>,
@@ -338,6 +369,16 @@ impl Porta {
             Mapa::novo(configuracao.nos.as_ref(), &configuracao.particoes)?,
             &configuracao.diretorio,
         )?;
+        // As partições locais, de quem decide ou da réplica que copia o nó, ficam na região da residência (spec 41).
+        let residencia = Residencia {
+            regiao: configuracao.regiao.clone(),
+            fontes: configuracao.residencia.clone(),
+        };
+        for particao in mapa.atual().locais() {
+            residencia
+                .conferir(&particao)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+        }
         let replica = configuracao.replica_de.is_some();
         let papel = Papel {
             decidindo: Arc::new(AtomicBool::new(!replica)),
@@ -424,6 +465,7 @@ impl Porta {
             atraso_do_encaminhador: AtomicU64::new(0),
             agrupamento: Agrupamento::default(),
             quentes: Quentes::novas(configuracao.limiar_de_cotas),
+            residencia,
             cliente,
             atendidas: Arc::clone(&atendidas),
         });
@@ -1261,6 +1303,9 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
                 saude["no"] = json!(mapa.este());
                 saude["versao_do_mapa"] = json!(mapa.versao());
             }
+            if let Some(regiao) = &contexto.residencia.regiao {
+                saude["regiao"] = json!(regiao);
+            }
             Ok((200, saude))
         }
         ("GET", "/cotas") => {
@@ -1616,6 +1661,10 @@ fn mover(contexto: &Contexto, mudanca: &Mudanca) -> Result<Saida, Saida> {
 /// nó. Com `cancelar`, para de puxar e fecha.
 fn receber(contexto: &Contexto, recebimento: Recebimento) -> Result<Saida, Saida> {
     let particao = ler_particao_de(contexto, &recebimento.particao)?;
+    contexto
+        .residencia
+        .conferir(&particao)
+        .map_err(|e| (400, erro(&e)))?;
     let mapa = contexto.mapa.atual();
     if !mapa.nos().contains_key(&recebimento.de) {
         return Err((

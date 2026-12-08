@@ -6,7 +6,8 @@
 //!                 [--troca b] [--vazao N]
 //!
 //! Com `--troca b` (spec 33), depois da medição: escritas para `banco/p1` pelo nó a, a marca na saída de erro para
-//! quem roda desligar a máquina do nó b, a espera da réplica assumir, e as conferências. Com `--vazao N` (spec 37), só
+//! quem roda desligar a máquina do nó b, a espera da réplica assumir, e as conferências. Com `--leitura-remota END`
+//! (spec 41), antes da troca: escritas mandadas ao nó b e, para cada uma, a leitura com `ate` na réplica em END. Com `--vazao N` (spec 37), só
 //! a vazão, N vezes, contra os nós de `--contra`, que podem ser um, dois ou três.
 
 #[path = "../tests/comum.rs"]
@@ -367,6 +368,13 @@ fn medir_nos_externos(contra: &str) {
     )
     .unwrap();
     escrever_externos(&mut s, &mut medido);
+    if let Some(replica) = argumento("--leitura-remota") {
+        let dono = contra
+            .split(',')
+            .find_map(|par| par.strip_prefix("b="))
+            .expect("--leitura-remota: o nó b precisa estar em --contra");
+        leitura_remota(&mut s, dono, &replica);
+    }
     let mut conferido = true;
     if let Some(parado) = argumento("--troca") {
         let nome_de = |no: &str| {
@@ -399,6 +407,65 @@ fn medir_nos_externos(contra: &str) {
     if !conferido {
         std::process::exit(2);
     }
+}
+
+const AMOSTRAS_REMOTAS: usize = 100;
+
+/// A leitura na réplica do que o dono acabou de aceitar (spec 41): cada escrita vai ao dono de `banco/p1`, e a leitura
+/// com `ate=<id>` vai à réplica. Mede só a leitura.
+fn leitura_remota(s: &mut String, dono: &str, replica: &str) {
+    eprintln!("leitura remota");
+    let cliente = porta::http::Cliente::novo();
+    // Cartões que nem a vazão nem a troca usam.
+    let cartoes = cartoes(1, 500 + AMOSTRAS_REMOTAS);
+    let mut leituras = Vec::with_capacity(AMOSTRAS_REMOTAS);
+    for cartao in &cartoes[500..] {
+        let (status, corpo) = pedir_a(
+            &cliente,
+            dono,
+            "POST",
+            "/escrever",
+            "t-emissor",
+            Some(&emissao(cartao, 10)),
+        )
+        .expect("escrita no dono");
+        assert_eq!(status, 200, "escrita no dono: {corpo}");
+        let id = corpo["id"].as_str().expect("id da escrita aceita");
+        let alvo = format!(
+            "/ler?entidade={cartao}&relacao=limite_disponivel&proposito=atendimento&ate={id}&esperar=5000"
+        );
+        let inicio = Instant::now();
+        let (status, lido) =
+            pedir_a(&cliente, replica, "GET", &alvo, "t-leitor", None).expect("leitura na réplica");
+        leituras.push(inicio.elapsed());
+        assert_eq!(status, 200, "leitura na réplica: {lido}");
+        assert_eq!(lido["valor"], brl(10), "a réplica leu valor velho");
+    }
+    let (mediana, p99) = resumo(&mut leituras);
+    writeln!(
+        s,
+        "## Leitura na réplica remota (spec 41)
+"
+    )
+    .unwrap();
+    writeln!(
+        s,
+        "{AMOSTRAS_REMOTAS} escritas mandadas ao nó b, cada uma seguida da leitura com `ate` na réplica dele, em `{replica}`. Só a leitura é medida, de uma máquina na região do nó b; nenhuma devolveu valor velho.
+"
+    )
+    .unwrap();
+    writeln!(
+        s,
+        "| Leitura com `ate` na réplica | Mediana | p99 |
+|---|---|---|"
+    )
+    .unwrap();
+    writeln!(
+        s,
+        "| Na outra máquina | {mediana} | {p99} |
+"
+    )
+    .unwrap();
 }
 
 /// A marca que pede a quem roda a medição para desligar a máquina do nó (spec 33).
