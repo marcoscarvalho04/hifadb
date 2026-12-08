@@ -1,0 +1,176 @@
+"""Spec 43: o laço do agente com um cliente falso no lugar da API, contra um nó real carregado com o recorte."""
+
+import json
+import sqlite3
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+RAIZ = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(RAIZ / "exemplos" / "camara"))
+pytest.importorskip("anthropic")
+import agente  # noqa: E402
+import avaliar  # noqa: E402
+import ferramentas  # noqa: E402
+import perguntas as gerador  # noqa: E402
+import sqlite as base  # noqa: E402
+from test_camara import carga, porta  # noqa: E402,F401  (fixtures: o nó carregado com o recorte)
+
+SALLES = "deputado:220633"
+
+
+class Bloco(SimpleNamespace):
+    def to_dict(self):
+        return dict(vars(self))
+
+
+def mensagem(*blocos, parada="tool_use"):
+    uso = SimpleNamespace(input_tokens=100, output_tokens=20, cache_read_input_tokens=0, cache_creation_input_tokens=0)
+    return SimpleNamespace(content=list(blocos), stop_reason=parada, usage=uso)
+
+
+def chamada(id_, nome, entrada):
+    return Bloco(type="tool_use", id=id_, name=nome, input=entrada)
+
+
+class ClienteFalso:
+    """Devolve as mensagens do roteiro, uma por pedido, e guarda o que recebeu."""
+
+    def __init__(self, roteiro):
+        self.roteiro = list(roteiro)
+        self.pedidos = []
+        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self.criar))
+
+    def criar(self, **pedido):
+        self.pedidos.append(pedido)
+        return self.roteiro.pop(0)
+
+
+PERGUNTA = {"id": "t01", "texto": "Qual é o partido atual de deputado:220633?",
+            "gabarito": {"entidades": ["partido:NOVO"]}}
+
+
+@pytest.fixture(scope="module")
+def sqlite_do_recorte(tmp_path_factory, carga):  # noqa: F811
+    caminho = tmp_path_factory.mktemp("sqlite") / "c.sqlite"
+    base.montar(carga, caminho).close()
+    return caminho
+
+
+def test_c13_ecossistema_de_ponta_a_ponta(porta):  # noqa: F811
+    cliente = ClienteFalso([
+        mensagem(chamada("a", "ler", {"entidade": SALLES, "relacao": "partido"})),
+        mensagem(chamada("b", "responder", {"entidades": ["partido:NOVO"], "valor": ""})),
+    ])
+    e = agente.responder(cliente, "ecossistema", ferramentas.Ecossistema(porta), PERGUNTA)
+    assert e.acerto and len(e.chamadas) == 1
+    resultado = cliente.pedidos[1]["messages"][2]["content"][0]
+    assert "partido:NOVO" in resultado["content"] and not resultado["is_error"]
+
+
+def test_c13_sqlite_de_ponta_a_ponta(sqlite_do_recorte):
+    cliente = ClienteFalso([
+        mensagem(chamada("a", "consultar_sql", {"sql": "SELECT partido_atual FROM deputados WHERE id = '220633'"})),
+        mensagem(chamada("b", "responder", {"entidades": ["partido:NOVO"], "valor": ""})),
+    ])
+    e = agente.responder(cliente, "sqlite", ferramentas.Sqlite(sqlite_do_recorte), PERGUNTA)
+    assert e.acerto and e.chamadas[0]["ferramenta"] == "consultar_sql"
+
+
+def test_c3_ecossistema_so_tem_ler_por_que_e_atravessar():
+    assert [d["name"] for d in ferramentas.Ecossistema.definicoes] == ["ler", "por_que", "atravessar"]
+    assert ferramentas.TOKEN == "t-agente-camara"
+
+
+def test_c4_sqlite_so_le(sqlite_do_recorte):
+    assert [d["name"] for d in ferramentas.Sqlite.definicoes] == ["esquema", "consultar_sql"]
+    antes = sqlite_do_recorte.read_bytes()
+    texto, erro = ferramentas.Sqlite(sqlite_do_recorte).executar("consultar_sql", {"sql": "DELETE FROM votos"})
+    assert erro and "readonly" in texto.lower()
+    assert sqlite_do_recorte.read_bytes() == antes
+
+
+def test_c5_mesmo_modelo_sistema_e_limites_nas_duas_bases(porta, sqlite_do_recorte):  # noqa: F811
+    pedidos = {}
+    for nome, b in (("ecossistema", ferramentas.Ecossistema(porta)), ("sqlite", ferramentas.Sqlite(sqlite_do_recorte))):
+        cliente = ClienteFalso([mensagem(chamada("b", "responder", {"entidades": [], "valor": ""}))])
+        agente.responder(cliente, nome, b, PERGUNTA)
+        pedidos[nome] = cliente.pedidos[0]
+    e, s = pedidos["ecossistema"], pedidos["sqlite"]
+    for campo in ("model", "max_tokens", "output_config", "fallbacks"):
+        assert e[campo] == s[campo]
+    assert e["model"] == "claude-sonnet-5-5"
+    assert e["system"][0]["text"].startswith(agente.DOMINIO) and s["system"][0]["text"].startswith(agente.DOMINIO)
+    assert e["tools"][-1] == s["tools"][-1] == ferramentas.RESPONDER
+
+
+def test_c6_resultado_grande_chega_cortado_com_aviso():
+    texto = ferramentas.cortar("x" * 25_000)
+    assert len(texto) < 20_100 and "5000 caracteres de 25000" in texto
+
+
+def test_c7_erro_da_porta_volta_como_erro_e_o_laco_continua(porta):  # noqa: F811
+    cliente = ClienteFalso([
+        mensagem(chamada("a", "ler", {"entidade": SALLES, "relacao": "nao_existe"})),
+        mensagem(chamada("b", "responder", {"entidades": ["partido:NOVO"], "valor": ""})),
+    ])
+    e = agente.responder(cliente, "ecossistema", ferramentas.Ecossistema(porta), PERGUNTA)
+    assert e.chamadas[0]["erro"] and e.acerto
+    assert cliente.pedidos[1]["messages"][2]["content"][0]["is_error"]
+
+
+def test_c8_sem_responder_para_em_25_chamadas_e_conta_errada(sqlite_do_recorte):
+    roteiro = [mensagem(chamada(f"c{i}", "esquema", {})) for i in range(30)]
+    e = agente.responder(ClienteFalso(roteiro), "sqlite", ferramentas.Sqlite(sqlite_do_recorte), PERGUNTA)
+    assert len(e.chamadas) == 25 and not e.acerto and e.resposta is None
+
+
+def test_c9_correcao_deterministica():
+    assert agente.corrigir({"entidades": ["a", "b"]}, {"entidades": ["b", "a"], "valor": ""})
+    assert not agente.corrigir({"entidades": ["a", "b"]}, {"entidades": ["a"], "valor": ""})
+    assert agente.corrigir({"valor": {"numero": 1234.56}}, {"entidades": [], "valor": "R$ 1.234,56"})
+    assert agente.corrigir({"valor": {"numero": 1234.56}}, {"entidades": [], "valor": "1234.56"})
+    assert not agente.corrigir({"valor": {"numero": 1234.56}}, {"entidades": [], "valor": "123456"})
+    assert agente.corrigir({"valor": {"data": "2024-07-10"}}, {"entidades": [], "valor": "2024-07-10"})
+    assert agente.corrigir({"valor": {"texto": "Não"}}, {"entidades": [], "valor": "nao"})
+    assert not agente.corrigir({"valor": {"texto": "Não"}}, None)
+
+
+def test_c10_execucao_gravada_com_tokens_tempo_e_transcricao(sqlite_do_recorte, tmp_path):
+    cliente = ClienteFalso([
+        mensagem(chamada("a", "esquema", {})),
+        mensagem(chamada("b", "responder", {"entidades": ["partido:NOVO"], "valor": ""})),
+    ])
+    e = agente.responder(cliente, "sqlite", ferramentas.Sqlite(sqlite_do_recorte), PERGUNTA)
+    agente.gravar(e, tmp_path)
+    gravado = json.loads((tmp_path / "sqlite-t01.json").read_text(encoding="utf-8"))
+    assert gravado["tokens_de_entrada"] == 200 and gravado["tokens_de_saida"] == 40
+    assert gravado["segundos"] >= 0 and len(gravado["transcricao"]) == 5 and gravado["chamadas"]
+
+
+def test_c1_c2_vinte_perguntas_metade_com_identificador():
+    p = json.loads((RAIZ / "exemplos" / "camara" / "perguntas.json").read_text(encoding="utf-8"))
+    assert len(p) == 20 and sum(x["com_identificador"] for x in p) == 10
+    for x in p:
+        assert x["categoria"] and (x["sql"]["entidades"] or x["sql"]["valor"]) and x["gabarito"]
+        assert ("deputado:" in x["texto"] or "votacao:" in x["texto"]) == x["com_identificador"]
+    assert [x[0] for x in gerador.PERGUNTAS] == [x["id"] for x in p]
+
+
+def test_c11_c12_relatorio_por_base_categoria_e_identificador():
+    p = [{"id": "t01", "categoria": "pontual", "com_identificador": True},
+         {"id": "t02", "categoria": "despesa", "com_identificador": False}]
+    es = [agente.Execucao(pergunta=i, base=b, acerto=(b == "sqlite"), segundos=1.0, tokens_de_entrada=1000,
+                          tokens_de_saida=100) for i in ("t01", "t02") for b in ("ecossistema", "sqlite")]
+    texto = avaliar.relatorio(es, p, "teste")
+    assert "| sqlite | 2/2 |" in texto and "| ecossistema | 0/2 |" in texto
+    assert "| pontual | 0/1 | 1/1 |" in texto and "**com identificador**" in texto and "US$" in texto
+    assert isinstance(sqlite3.sqlite_version, str)
+
+
+def test_c8_limite_vale_dentro_de_um_lote_paralelo(sqlite_do_recorte):
+    lote = mensagem(*[chamada(f"c{i}", "esquema", {}) for i in range(40)])
+    e = agente.responder(ClienteFalso([lote]), "sqlite", ferramentas.Sqlite(sqlite_do_recorte), PERGUNTA)
+    assert len(e.chamadas) == 25 and not e.acerto

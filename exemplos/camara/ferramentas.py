@@ -1,0 +1,189 @@
+"""As ferramentas do agente nas duas bases (spec 43): o ecossistema pela porta, e o SQLite.
+
+Cada base expõe `definicoes` (o formato de ferramenta da API) e `executar(nome, entrada) -> (texto, erro)`. O resultado
+passa de `LIMITE` caracteres? Chega cortado, com o aviso de quanto ficou de fora. Um erro da base volta como texto
+de erro, e o laço continua.
+"""
+
+import json
+import sqlite3
+import urllib.parse
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+LIMITE = 20_000
+TOKEN = "t-agente-camara"
+PROPOSITO = "consultar"
+
+RESPONDER = {
+    "name": "responder",
+    "description": (
+        "Dá a resposta final da pergunta e encerra. `entidades`: os identificadores pedidos, sempre com o prefixo "
+        "(deputado:<id>, partido:<sigla>, proposicao:<id>, fornecedor:<...>), ou lista vazia se a pergunta pede um "
+        "valor. `valor`: o valor pedido (número em reais com ponto decimal, contagem, data AAAA-MM-DD ou texto), ou "
+        "vazio se a pergunta pede entidades. Se não conseguiu achar a resposta, chame com o que tiver e diga isso no "
+        "valor."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "entidades": {"type": "array", "items": {"type": "string"}},
+            "valor": {"type": "string"},
+        },
+        "required": ["entidades", "valor"],
+        "additionalProperties": False,
+    },
+    "strict": True,
+}
+
+
+def cortar(texto: str) -> str:
+    if len(texto) <= LIMITE:
+        return texto
+    return texto[:LIMITE] + f"\n[cortado: {len(texto) - LIMITE} caracteres de {len(texto)} ficaram de fora]"
+
+
+def hora_de_brasilia(ms: int) -> str:
+    return (datetime.fromtimestamp(ms / 1000, timezone.utc) - timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M:%S-03:00")
+
+
+def legivel(valor):
+    """Acrescenta a hora de Brasília a cada instante, para o agente não converter milissegundos à mão."""
+    if isinstance(valor, dict):
+        saida = {k: legivel(v) for k, v in valor.items()}
+        if valor.get("t") == "instante" and isinstance(valor.get("v"), int):
+            saida["hora_de_brasilia"] = hora_de_brasilia(valor["v"])
+        return saida
+    if isinstance(valor, list):
+        return [legivel(v) for v in valor]
+    return valor
+
+
+class Ecossistema:
+    """A porta do ecossistema: `ler`, `por_que`, `atravessar`."""
+
+    definicoes = [
+        {
+            "name": "ler",
+            "description": "Lê o valor vigente de uma relação de uma entidade (GET /ler). Ex.: ler(deputado:220633, partido).",
+            "input_schema": {
+                "type": "object",
+                "properties": {"entidade": {"type": "string"}, "relacao": {"type": "string"}},
+                "required": ["entidade", "relacao"],
+                "additionalProperties": False,
+            },
+            "strict": True,
+        },
+        {
+            "name": "por_que",
+            "description": (
+                "Devolve o acontecimento que produziu o valor vigente de uma relação (GET /por-que): tipo, papéis, "
+                "dados (inclusive a data do mundo) e autor."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {"entidade": {"type": "string"}, "relacao": {"type": "string"}},
+                "required": ["entidade", "relacao"],
+                "additionalProperties": False,
+            },
+            "strict": True,
+        },
+        {
+            "name": "atravessar",
+            "description": (
+                "Busca em largura a partir de uma entidade, pelos acontecimentos que a citam, até `saltos` de distância "
+                "(POST /atravessar). Devolve as entidades alcançadas (com o salto) e os acontecimentos atravessados; com "
+                "`detalhe`, as entradas completas desses acontecimentos (tipo, papéis, dados). `acontecimentos` limita "
+                "quantos vêm listados; `entidades` limita quantas são alcançadas."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "origem": {"type": "string"},
+                    "saltos": {"type": "integer"},
+                    "detalhe": {"type": "boolean"},
+                    "acontecimentos": {"type": "integer"},
+                    "entidades": {"type": "integer"},
+                },
+                "required": ["origem", "saltos", "detalhe"],
+                "additionalProperties": False,
+            },
+            "strict": True,
+        },
+    ]
+
+    def __init__(self, endereco: str):
+        import http.client
+
+        host, porta = endereco.rsplit(":", 1)
+        self._conexao = lambda: http.client.HTTPConnection(host, int(porta), timeout=60)
+
+    def _pedir(self, metodo: str, caminho: str, corpo=None) -> tuple[int, object]:
+        conexao = self._conexao()
+        try:
+            dados = None if corpo is None else json.dumps(corpo).encode()
+            conexao.request(metodo, caminho, body=dados,
+                            headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"})
+            resposta = conexao.getresponse()
+            return resposta.status, json.loads(resposta.read() or b"null")
+        finally:
+            conexao.close()
+
+    def executar(self, nome: str, entrada: dict) -> tuple[str, bool]:
+        if nome in ("ler", "por_que"):
+            consulta = urllib.parse.urlencode(
+                {"entidade": entrada["entidade"], "relacao": entrada["relacao"], "proposito": PROPOSITO})
+            caminho = "/ler" if nome == "ler" else "/por-que"
+            status, corpo = self._pedir("GET", f"{caminho}?{consulta}")
+        elif nome == "atravessar":
+            pedido = {"origem": entrada["origem"], "proposito": PROPOSITO, "saltos": entrada["saltos"],
+                      "detalhe": entrada["detalhe"]}
+            for campo in ("acontecimentos", "entidades"):
+                if entrada.get(campo):
+                    pedido[campo] = entrada[campo]
+            status, corpo = self._pedir("POST", "/atravessar", pedido)
+        else:
+            return f"ferramenta desconhecida: {nome}", True
+        texto = json.dumps(legivel(corpo), ensure_ascii=False)
+        return cortar(texto if status == 200 else f"status {status}: {texto}"), status != 200
+
+
+class Sqlite:
+    """O SQLite, só de leitura: `esquema` e `consultar_sql`."""
+
+    definicoes = [
+        {
+            "name": "esquema",
+            "description": "Devolve as instruções CREATE das tabelas e índices do SQLite.",
+            "input_schema": {"type": "object", "properties": {}, "required": [], "additionalProperties": False},
+            "strict": True,
+        },
+        {
+            "name": "consultar_sql",
+            "description": "Executa uma consulta SQL (SQLite) e devolve as colunas e as linhas em JSON. Só leitura.",
+            "input_schema": {
+                "type": "object",
+                "properties": {"sql": {"type": "string"}},
+                "required": ["sql"],
+                "additionalProperties": False,
+            },
+            "strict": True,
+        },
+    ]
+
+    def __init__(self, caminho: Path):
+        self.banco = sqlite3.connect(f"file:{caminho.as_posix()}?mode=ro", uri=True, check_same_thread=False)
+
+    def executar(self, nome: str, entrada: dict) -> tuple[str, bool]:
+        try:
+            if nome == "esquema":
+                linhas = self.banco.execute("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL").fetchall()
+                return "\n".join(l[0] + ";" for l in linhas), False
+            if nome == "consultar_sql":
+                cursor = self.banco.execute(entrada["sql"])
+                colunas = [c[0] for c in cursor.description or []]
+                linhas = cursor.fetchmany(5_000)
+                return cortar(json.dumps({"colunas": colunas, "linhas": linhas}, ensure_ascii=False)), False
+        except sqlite3.Error as e:
+            return f"erro do SQLite: {e}", True
+        return f"ferramenta desconhecida: {nome}", True

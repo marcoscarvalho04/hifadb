@@ -1,0 +1,359 @@
+[
+  {
+    "id": "p01",
+    "categoria": "pontual",
+    "com_identificador": true,
+    "texto": "Qual é o partido atual do deputado deputado:220633?",
+    "sql": {
+      "entidades": "SELECT 'partido:' || partido_atual FROM deputados WHERE id = '220633'",
+      "valor": null
+    },
+    "gabarito": {
+      "entidades": [
+        "partido:NOVO"
+      ]
+    }
+  },
+  {
+    "id": "p02",
+    "categoria": "pontual",
+    "com_identificador": false,
+    "texto": "Qual é o partido atual do deputado Pompeo de Mattos?",
+    "sql": {
+      "entidades": "SELECT 'partido:' || partido_atual FROM deputados WHERE nome = 'Pompeo de Mattos'",
+      "valor": null
+    },
+    "gabarito": {
+      "entidades": [
+        "partido:PDT"
+      ]
+    }
+  },
+  {
+    "id": "p03",
+    "categoria": "pontual",
+    "com_identificador": true,
+    "texto": "Por qual UF foi eleito o deputado deputado:204379?",
+    "sql": {
+      "entidades": null,
+      "valor": "SELECT uf FROM deputados WHERE id = '204379'"
+    },
+    "gabarito": {
+      "valor": {
+        "texto": "AP"
+      }
+    }
+  },
+  {
+    "id": "p04",
+    "categoria": "despesa",
+    "com_identificador": true,
+    "texto": "Qual o total, em reais, das despesas da cota parlamentar de deputado:220633 em 2024? Conte todas as despesas da planilha da cota de 2024, qualquer que seja a data do documento.",
+    "sql": {
+      "entidades": null,
+      "valor": "SELECT SUM(valor_centavos) / 100.0 FROM despesas WHERE deputado_id = '220633'"
+    },
+    "gabarito": {
+      "valor": {
+        "numero": 543435.14
+      }
+    }
+  },
+  {
+    "id": "p05",
+    "categoria": "despesa",
+    "com_identificador": false,
+    "texto": "Quanto, em reais, o deputado Acácio Favacho gastou da cota parlamentar em 2024? Conte todas as despesas da planilha da cota de 2024, qualquer que seja a data do documento.",
+    "sql": {
+      "entidades": null,
+      "valor": "SELECT SUM(x.valor_centavos) / 100.0 FROM despesas x JOIN deputados d ON d.id = x.deputado_id WHERE d.nome = 'Acácio Favacho'"
+    },
+    "gabarito": {
+      "valor": {
+        "numero": 573533.86
+      }
+    }
+  },
+  {
+    "id": "p06",
+    "categoria": "historico",
+    "com_identificador": true,
+    "texto": "Em que partido o deputado deputado:220633 estava filiado antes de trocar de partido em 2024? Responda o partido anterior nas entidades e, no valor, a data em que ele passou ao partido atual.",
+    "sql": {
+      "entidades": "SELECT 'partido:' || partido FROM filiacoes WHERE deputado_id = '220633' ORDER BY data LIMIT 1",
+      "valor": "SELECT substr(data, 1, 10) FROM filiacoes WHERE deputado_id = '220633' ORDER BY data DESC LIMIT 1"
+    },
+    "gabarito": {
+      "entidades": [
+        "partido:PL"
+      ],
+      "valor": {
+        "data": "2024-08-26"
+      }
+    }
+  },
+  {
+    "id": "p07",
+    "categoria": "historico",
+    "com_identificador": false,
+    "texto": "Quais deputados trocaram de partido durante 2024?",
+    "sql": {
+      "entidades": "SELECT 'deputado:' || deputado_id FROM filiacoes GROUP BY deputado_id HAVING COUNT(*) > 1",
+      "valor": null
+    },
+    "gabarito": {
+      "entidades": [
+        "deputado:204360",
+        "deputado:204362",
+        "deputado:204391",
+        "deputado:204508",
+        "deputado:214694",
+        "deputado:220542",
+        "deputado:220597",
+        "deputado:220616",
+        "deputado:220633",
+        "deputado:220697",
+        "deputado:227800",
+        "deputado:74262"
+      ]
+    }
+  },
+  {
+    "id": "p08",
+    "categoria": "ligacao",
+    "com_identificador": true,
+    "texto": "Como o deputado deputado:220633 votou na votação votacao:347421-200?",
+    "sql": {
+      "entidades": null,
+      "valor": "SELECT voto FROM votos WHERE deputado_id = '220633' AND votacao_id = '347421-200'"
+    },
+    "gabarito": {
+      "valor": {
+        "texto": "Não"
+      }
+    }
+  },
+  {
+    "id": "p09",
+    "categoria": "ligacao",
+    "com_identificador": false,
+    "texto": "Quantos deputados votaram Não na votação, em primeiro turno, da Emenda Aglutinativa Substitutiva à PEC 31/2007, no plenário, em 19 de dezembro de 2024?",
+    "sql": {
+      "entidades": null,
+      "valor": "SELECT COUNT(*) FROM votos WHERE votacao_id = '347421-200' AND voto = 'Não'"
+    },
+    "gabarito": {
+      "valor": {
+        "numero": 154
+      }
+    }
+  },
+  {
+    "id": "p10",
+    "categoria": "ligacao",
+    "com_identificador": true,
+    "texto": "Quais deputados do PT (pelo partido no dia do voto) não votaram Sim na votação votacao:347421-200?",
+    "sql": {
+      "entidades": "SELECT 'deputado:' || deputado_id FROM votos WHERE votacao_id = '347421-200' AND partido = 'PT' AND voto <> 'Sim'",
+      "valor": null
+    },
+    "gabarito": {
+      "entidades": [
+        "deputado:160535",
+        "deputado:204453",
+        "deputado:73604"
+      ]
+    }
+  },
+  {
+    "id": "p11",
+    "categoria": "orientacao",
+    "com_identificador": true,
+    "texto": "Qual foi a orientação da bancada do PL na votação votacao:347421-200?",
+    "sql": {
+      "entidades": null,
+      "valor": "SELECT orientacao FROM orientacoes WHERE votacao_id = '347421-200' AND bancada = 'PL'"
+    },
+    "gabarito": {
+      "valor": {
+        "texto": "Não"
+      }
+    }
+  },
+  {
+    "id": "p12",
+    "categoria": "orientacao",
+    "com_identificador": false,
+    "texto": "Na votação, em primeiro turno, da Emenda Aglutinativa Substitutiva à PEC 31/2007, no plenário, em 19 de dezembro de 2024, quais deputados do PL (pelo partido no dia do voto) votaram diferente da orientação da bancada do PL?",
+    "sql": {
+      "entidades": "SELECT 'deputado:' || v.deputado_id FROM votos v JOIN orientacoes o ON o.votacao_id = v.votacao_id AND o.bancada = 'PL' WHERE v.votacao_id = '347421-200' AND v.partido = 'PL' AND v.voto <> o.orientacao",
+      "valor": null
+    },
+    "gabarito": {
+      "entidades": [
+        "deputado:141458",
+        "deputado:160591",
+        "deputado:160976",
+        "deputado:204396",
+        "deputado:204423",
+        "deputado:204563",
+        "deputado:204570",
+        "deputado:204574",
+        "deputado:220563",
+        "deputado:220575",
+        "deputado:220613",
+        "deputado:220620",
+        "deputado:220624",
+        "deputado:220638",
+        "deputado:220661",
+        "deputado:220689",
+        "deputado:230177",
+        "deputado:74043"
+      ]
+    }
+  },
+  {
+    "id": "p13",
+    "categoria": "autoria",
+    "com_identificador": true,
+    "texto": "Quais proposições de autoria do deputado deputado:220633 foram objeto de votação nominal em 2024?",
+    "sql": {
+      "entidades": "SELECT DISTINCT 'proposicao:' || a.proposicao_id FROM autorias a WHERE a.deputado_id = '220633'",
+      "valor": null
+    },
+    "gabarito": {
+      "entidades": [
+        "proposicao:2420577",
+        "proposicao:2422508",
+        "proposicao:2426833",
+        "proposicao:2428193",
+        "proposicao:2430507",
+        "proposicao:2430732",
+        "proposicao:2437336",
+        "proposicao:2437373",
+        "proposicao:2448544",
+        "proposicao:2448579",
+        "proposicao:2448947",
+        "proposicao:2452416",
+        "proposicao:2452417",
+        "proposicao:2452418",
+        "proposicao:2452419",
+        "proposicao:2457872",
+        "proposicao:2466891",
+        "proposicao:2476114",
+        "proposicao:2476120",
+        "proposicao:2476122",
+        "proposicao:2477875"
+      ]
+    }
+  },
+  {
+    "id": "p14",
+    "categoria": "autoria",
+    "com_identificador": false,
+    "texto": "Quem são os deputados autores da emenda de plenário EMP 747 ao PLP 68/2024?",
+    "sql": {
+      "entidades": "SELECT 'deputado:' || a.deputado_id FROM autorias a JOIN proposicoes p ON p.id = a.proposicao_id WHERE p.sigla = 'EMP 747 => PLP 68/2024'",
+      "valor": null
+    },
+    "gabarito": {
+      "entidades": [
+        "deputado:116379",
+        "deputado:178937",
+        "deputado:204472",
+        "deputado:220633",
+        "deputado:220706"
+      ]
+    }
+  },
+  {
+    "id": "p15",
+    "categoria": "agregacao",
+    "com_identificador": false,
+    "texto": "Qual deputado teve o maior total de despesas da cota parlamentar em 2024?",
+    "sql": {
+      "entidades": "SELECT 'deputado:' || deputado_id FROM despesas GROUP BY deputado_id ORDER BY SUM(valor_centavos) DESC LIMIT 1",
+      "valor": null
+    },
+    "gabarito": {
+      "entidades": [
+        "deputado:73486"
+      ]
+    }
+  },
+  {
+    "id": "p16",
+    "categoria": "agregacao",
+    "com_identificador": false,
+    "texto": "Qual o total, em reais, das despesas da cota parlamentar em 2024 dos deputados que estão hoje no NOVO? Conte todas as despesas da planilha da cota de 2024, qualquer que seja a data do documento.",
+    "sql": {
+      "entidades": null,
+      "valor": "SELECT SUM(x.valor_centavos) / 100.0 FROM despesas x JOIN deputados d ON d.id = x.deputado_id WHERE d.partido_atual = 'NOVO'"
+    },
+    "gabarito": {
+      "valor": {
+        "numero": 1033413.41
+      }
+    }
+  },
+  {
+    "id": "p17",
+    "categoria": "fornecedor",
+    "com_identificador": true,
+    "texto": "Qual fornecedor recebeu o maior valor das despesas do deputado deputado:220633 em 2024?",
+    "sql": {
+      "entidades": "SELECT 'fornecedor:' || fornecedor_id FROM despesas WHERE deputado_id = '220633' GROUP BY fornecedor_id ORDER BY SUM(valor_centavos) DESC LIMIT 1",
+      "valor": null
+    },
+    "gabarito": {
+      "entidades": [
+        "fornecedor:pj:49914912000168"
+      ]
+    }
+  },
+  {
+    "id": "p18",
+    "categoria": "fornecedor",
+    "com_identificador": false,
+    "texto": "Quantos deputados diferentes tiveram despesas com o fornecedor MNR Serviços Especializados LTDA em 2024?",
+    "sql": {
+      "entidades": null,
+      "valor": "SELECT COUNT(DISTINCT x.deputado_id) FROM despesas x JOIN fornecedores f ON f.id = x.fornecedor_id WHERE f.nome = 'MNR Serviços Especializados LTDA'"
+    },
+    "gabarito": {
+      "valor": {
+        "numero": 1
+      }
+    }
+  },
+  {
+    "id": "p19",
+    "categoria": "votacao",
+    "com_identificador": false,
+    "texto": "Em que data o plenário aprovou a Subemenda Substitutiva Global ao Projeto de Lei Complementar 68/2024?",
+    "sql": {
+      "entidades": null,
+      "valor": "SELECT substr(data, 1, 10) FROM votacoes WHERE orgao = 'PLEN' AND descricao LIKE 'Aprovada a Subemenda Substitutiva Global ao Projeto de Lei Complementar nº 68, de 2024%'"
+    },
+    "gabarito": {
+      "valor": {
+        "data": "2024-07-10"
+      }
+    }
+  },
+  {
+    "id": "p20",
+    "categoria": "contagem",
+    "com_identificador": true,
+    "texto": "Em quantas votações nominais de 2024 o deputado deputado:220633 votou?",
+    "sql": {
+      "entidades": null,
+      "valor": "SELECT COUNT(DISTINCT votacao_id) FROM votos WHERE deputado_id = '220633'"
+    },
+    "gabarito": {
+      "valor": {
+        "numero": 194
+      }
+    }
+  }
+]
