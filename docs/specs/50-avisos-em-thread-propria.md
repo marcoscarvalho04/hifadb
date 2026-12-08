@@ -39,7 +39,7 @@ gravar a posição no disco: o leitor de avisos não divide a thread com eles.
 1. `porta/src/avisos.rs`: `LeitorDeAvisos` e `PedidoDeAvisos` (inscrever, esperar, atraso, acordar, parar).
 2. `porta/src/leitores.rs`: tirar os avisos; `porta/src/decisor.rs`: acordar a thread `avisos`.
 3. `porta/src/lib.rs`: as duas threads, os dois canais, `/saude` e `parar`.
-4. `nucleo/src/avisos.rs`: `andar` e `confirmar`; `nucleo/tests/avisos_sem_confirmar.rs` (C6, C7).
+4. `nucleo/src/avisos.rs`: `andar` e `confirmar`; `nucleo/tests/avisos.rs` (C6, C7).
 5. Rodar `leitores_acordados` 50 vezes (C9).
 
 ## Perguntas em aberto
