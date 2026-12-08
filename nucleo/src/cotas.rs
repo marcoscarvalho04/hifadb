@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::io;
 
 use crate::acontecimento::{Acontecimento, Decisao};
-use crate::dominio::{AUTOR_DAS_COTAS, PROPOSITO_DAS_COTAS, Relacao, nomes_do_repasse};
+use crate::dominio::{AUTOR_DAS_COTAS, Dominio, PROPOSITO_DAS_COTAS, Relacao, nomes_do_repasse};
 use crate::ecossistema::{Ecossistema, indice_da_particao};
 use crate::valor::{TipoDeValor, Valor};
 
@@ -36,6 +36,11 @@ pub fn nomes(eco: &Ecossistema, entidade: &str, relacao: &str) -> io::Result<Vec
     if total == 0 {
         return Err(invalido(format!("a fonte {} não tem partições", r.dona)));
     }
+    Ok(nomes_em(entidade, n, total))
+}
+
+/// Os nomes das `n` cotas da entidade numa fonte de `total` partições (spec 40: a porta os calcula sem o ecossistema).
+pub fn nomes_em(entidade: &str, n: u32, total: u32) -> Vec<String> {
     let mut nomes = vec![entidade.to_string()];
     let mut usadas = HashSet::from([indice_da_particao(entidade, total)]);
     let mut j = 0u64;
@@ -48,7 +53,28 @@ pub fn nomes(eco: &Ecossistema, entidade: &str, relacao: &str) -> io::Result<Vec
             nomes.push(candidato);
         }
     }
-    Ok(nomes)
+    nomes
+}
+
+/// O papel âncora do acontecimento e a relação com cotas em que ele tem efeito, se houver (spec 40). O repasse e o
+/// recebimento da relação ficam de fora: eles já nomeiam a cota certa.
+pub fn da_ancora<'a>(
+    dominio: &'a Dominio,
+    acontecimento: &Acontecimento,
+) -> Option<(&'a str, &'a str)> {
+    let tipo = dominio.tipos.get(&acontecimento.tipo)?;
+    let efeito = tipo.efeitos.iter().find(|e| {
+        e.papel == tipo.ancora
+            && dominio
+                .relacoes
+                .get(&e.relacao)
+                .is_some_and(|r| r.cotas.is_some())
+    })?;
+    let (repasse, recebimento) = nomes_do_repasse(&efeito.relacao);
+    if tipo.nome == repasse || tipo.nome == recebimento {
+        return None;
+    }
+    Some((tipo.ancora.as_str(), efeito.relacao.as_str()))
 }
 
 fn unidade(r: &Relacao) -> String {

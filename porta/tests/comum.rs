@@ -72,6 +72,7 @@ impl Ambiente {
             replicas_exigidas: 0,
             arrendamento: None,
             nos: None,
+            limiar_de_cotas: 500,
         };
         ajustar(&mut configuracao);
         let porta = Porta::iniciar(configuracao.clone()).unwrap();

@@ -18,7 +18,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use nucleo::dominio::FONTE_DO_CARTORIO;
+use nucleo::cotas;
+use nucleo::dominio::{FONTE_DO_CARTORIO, PROPOSITO_DAS_COTAS};
 use nucleo::{
     Acontecimento, Cartorio, Decisao, Dominio, Encaminhador, Entrada, Inscricao, Interrupcao,
     Orcamento, Recusa, Resultado, Travessia, indice_da_particao, particao_do_acontecimento,
@@ -28,7 +29,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use arrendamento::{Arrendamento, Candidata, ConfiguracaoDeArrendamento};
-use decisor::{Abertura, INDISPONIVEL, INTERVALO_DOS_LEITORES, Ordem, Papel, PedidoDeFluxo};
+use decisor::{
+    Abertura, AcaoDeCotas, INDISPONIVEL, INTERVALO_DOS_LEITORES, Ordem, Papel, PedidoDeFluxo,
+};
 use http::{Falha, Pedido};
 use leitores::{Leitores, Leitura};
 use malha::Malha;
@@ -78,6 +81,13 @@ pub struct Configuracao {
     /// Com nós, esta porta decide só as partições que o mapa lhe dá e leva o resto ao nó dono (spec 25).
     #[serde(default)]
     pub nos: Option<Nos>,
+    /// Escritas por segundo a partir das quais uma entidade de relação com cotas aparece como quente (spec 40).
+    #[serde(default = "limiar_de_cotas_padrao")]
+    pub limiar_de_cotas: u64,
+}
+
+fn limiar_de_cotas_padrao() -> u64 {
+    500
 }
 
 /// O que cada conexão precisa saber.
@@ -101,6 +111,8 @@ struct Contexto {
     atraso_do_encaminhador: AtomicU64,
     /// Quantas das escritas dos participantes foram decididas numa partição só (spec 39).
     agrupamento: Agrupamento,
+    /// As entidades de relação com cotas mais escritas (spec 40).
+    quentes: Quentes,
     /// As conexões guardadas com os outros nós (spec 32).
     cliente: Arc<http::Cliente>,
     atendidas: Arc<Atendidas>,
@@ -155,6 +167,85 @@ impl Agrupamento {
             "fracao": fracao,
             "meta": META_DO_AGRUPAMENTO,
             "abaixo_da_meta": fracao.is_some_and(|f| f < META_DO_AGRUPAMENTO),
+        })
+    }
+}
+
+/// As escritas aceitas por entidade de relação com cotas, em janelas de 1 s (spec 40, ARQUITETURA 15, questão 2).
+struct Quentes {
+    limiar: u64,
+    janelas: Mutex<Janelas>,
+}
+
+struct Janelas {
+    inicio: Instant,
+    /// (entidade, relação) -> escritas aceitas na janela aberta.
+    aberta: HashMap<(String, String), u64>,
+    /// As que passaram do limiar na última janela fechada.
+    fechada: Vec<((String, String), u64)>,
+}
+
+const JANELA_DAS_QUENTES: Duration = Duration::from_secs(1);
+
+impl Quentes {
+    fn novas(limiar: u64) -> Quentes {
+        Quentes {
+            limiar,
+            janelas: Mutex::new(Janelas {
+                inicio: Instant::now(),
+                aberta: HashMap::new(),
+                fechada: Vec::new(),
+            }),
+        }
+    }
+
+    /// Fecha a janela aberta se ela já durou o bastante; uma janela que passou sem escrita nenhuma fecha vazia.
+    fn andar(&self) -> MutexGuard<'_, Janelas> {
+        let mut j = self
+            .janelas
+            .lock()
+            .expect("as janelas não ficam envenenadas");
+        let passou = j.inicio.elapsed();
+        if passou >= JANELA_DAS_QUENTES {
+            let aberta = std::mem::take(&mut j.aberta);
+            j.fechada = if passou < 2 * JANELA_DAS_QUENTES {
+                aberta
+                    .into_iter()
+                    .filter(|(_, n)| *n >= self.limiar)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            j.fechada.sort();
+            j.inicio = Instant::now();
+        }
+        j
+    }
+
+    fn contar(&self, dominio: &Dominio, lote: &[Acontecimento], decisoes: &[Decisao]) {
+        let mut j = self.andar();
+        for (acontecimento, decisao) in lote.iter().zip(decisoes) {
+            if !matches!(decisao, Decisao::Aceita { .. }) {
+                continue;
+            }
+            if let Some((papel, relacao)) = cotas::da_ancora(dominio, acontecimento)
+                && let Some(entidade) = acontecimento.papeis.get(papel)
+            {
+                *j.aberta
+                    .entry((entidade.clone(), relacao.to_string()))
+                    .or_default() += 1;
+            }
+        }
+    }
+
+    fn json(&self) -> Value {
+        let j = self.andar();
+        let por_segundo = |n: u64| n as f64 / JANELA_DAS_QUENTES.as_secs_f64();
+        json!({
+            "limiar": self.limiar,
+            "quentes": j.fechada.iter().map(|((entidade, relacao), n)| json!({
+                "entidade": entidade, "relacao": relacao, "escritas_por_segundo": por_segundo(*n),
+            })).collect::<Vec<_>>(),
         })
     }
 }
@@ -325,6 +416,7 @@ impl Porta {
             eu: std::sync::OnceLock::new(),
             atraso_do_encaminhador: AtomicU64::new(0),
             agrupamento: Agrupamento::default(),
+            quentes: Quentes::novas(configuracao.limiar_de_cotas),
             cliente,
             atendidas: Arc::clone(&atendidas),
         });
@@ -1032,12 +1124,14 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
         "/mapa",
         "/mover",
         "/receber",
+        "/cotas",
     ];
     if !rotas.contains(&pedido.caminho.as_str()) {
         return Err((404, erro("rota desconhecida")));
     }
     let quem = autenticar(pedido, contexto)?;
-    let escreve = matches!(pedido.caminho.as_str(), "/escrever" | "/lote");
+    let escreve = matches!(pedido.caminho.as_str(), "/escrever" | "/lote")
+        || (pedido.metodo == "POST" && pedido.caminho == "/cotas");
     if escreve && !contexto.decidindo.load(Ordering::SeqCst) {
         return Err((
             421,
@@ -1154,12 +1248,47 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
             saude["atraso"]["encaminhador"] =
                 json!(contexto.atraso_do_encaminhador.load(Ordering::SeqCst));
             saude["agrupamento"] = contexto.agrupamento.json();
+            saude["cotas"] = contexto.quentes.json();
             let mapa = contexto.mapa.atual();
             if !mapa.este().is_empty() {
                 saude["no"] = json!(mapa.este());
                 saude["versao_do_mapa"] = json!(mapa.versao());
             }
             Ok((200, saude))
+        }
+        ("GET", "/cotas") => {
+            quem.concedido(parametro(pedido, "proposito")?)?;
+            let (entidade, relacao) = onde_estao_as_cotas(pedido, contexto, &quem)?;
+            let (cotas, total) = pedir(ordens, |r| Ordem::LerCotas(entidade, relacao, r))?;
+            Ok((
+                200,
+                json!({
+                    "cotas": cotas.iter().map(|(e, v)| json!({"entidade": e, "valor": v})).collect::<Vec<_>>(),
+                    "total": total,
+                }),
+            ))
+        }
+        ("POST", "/cotas") => {
+            quem.concedido(PROPOSITO_DAS_COTAS)?;
+            let acao = match parametro(pedido, "acao")? {
+                "dividir" => AcaoDeCotas::Dividir,
+                "juntar" => AcaoDeCotas::Juntar,
+                "repor" => {
+                    AcaoDeCotas::Repor(parametro(pedido, "minimo")?.parse().map_err(|_| {
+                        (
+                            400,
+                            erro("minimo precisa ser um inteiro, em unidades da quantia"),
+                        )
+                    })?)
+                }
+                outra => return Err((400, erro(&format!("ação desconhecida: {outra}")))),
+            };
+            let (entidade, relacao) = onde_estao_as_cotas(pedido, contexto, &quem)?;
+            let decisoes = pedir(ordens, |r| Ordem::MexerCotas(acao, entidade, relacao, r))?;
+            Ok((
+                200,
+                Value::Array(decisoes.iter().map(decisao_json).collect()),
+            ))
         }
         ("GET", "/mapa") => {
             so_nos(&quem)?;
@@ -1243,6 +1372,41 @@ struct Recebimento {
     de: String,
     #[serde(default)]
     cancelar: bool,
+}
+
+/// A entidade e a relação de `/cotas`, quando as cotas todas são deste nó. A rota vai ao dono da entidade (a cota 0):
+/// o `Err` traz a resposta dele, ou a recusa (spec 40).
+fn onde_estao_as_cotas(
+    pedido: &Pedido,
+    contexto: &Contexto,
+    quem: &Quem,
+) -> Result<(String, String), Saida> {
+    let entidade = parametro(pedido, "entidade")?.to_string();
+    let relacao = parametro(pedido, "relacao")?.to_string();
+    let Some(n) = contexto
+        .dominio
+        .relacoes
+        .get(&relacao)
+        .and_then(|r| r.cotas)
+    else {
+        return Err((400, erro(&format!("{relacao} não declara cotas"))));
+    };
+    let particao = particao_da_leitura(contexto, &entidade, &relacao)?;
+    if let Some(saida) = em_outro_no(pedido, contexto, quem, &particao)? {
+        return Err(saida);
+    }
+    let mapa = contexto.mapa.atual();
+    let total = mapa.totais()[&particao.0];
+    for cota in cotas::nomes_em(&entidade, n, total) {
+        let dela = (particao.0.clone(), indice_da_particao(&cota, total));
+        if !mapa.local(&dela) {
+            return Err((
+                409,
+                json!({"erro": format!("a cota {cota} está no nó {}: as cotas precisam estar num nó só", mapa.dono(&dela))}),
+            ));
+        }
+    }
+    Ok((entidade, relacao))
 }
 
 fn so_nos(quem: &Quem) -> Result<(), Saida> {
@@ -1556,6 +1720,7 @@ fn escrever(
     let decisoes = decidir_nos_donos(contexto, &lote, matches!(quem, Quem::No))?;
     if matches!(quem, Quem::Participante(_)) {
         contexto.agrupamento.contar(contexto, &lote, &decisoes);
+        contexto.quentes.contar(&contexto.dominio, &lote, &decisoes);
     }
     Ok(decisoes.iter().map(decisao_json).collect())
 }

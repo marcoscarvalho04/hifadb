@@ -13,8 +13,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nucleo::{
-    Acontecimento, Decisao, Dominio, Ecossistema, Entrada, Opcoes, Valor, indice_da_particao,
-    particao_do_acontecimento,
+    Acontecimento, Decisao, Dominio, Ecossistema, Entrada, Opcoes, Valor, cotas,
+    indice_da_particao, particao_do_acontecimento,
 };
 
 use crate::leitores::Leitura;
@@ -60,7 +60,21 @@ pub enum Ordem {
         Instant,
         Resposta<Result<Option<Valor>, u64>>,
     ),
+    /// Entidade, relação: o valor de cada cota e o total (spec 40).
+    LerCotas(String, String, Resposta<Cotas>),
+    /// Divide, junta ou repõe as cotas da entidade: as decisões dos repasses (spec 40).
+    MexerCotas(AcaoDeCotas, String, String, Resposta<Vec<Decisao>>),
     Parar,
+}
+
+/// O valor de cada cota, na ordem, e o total.
+pub type Cotas = (Vec<(String, Option<Valor>)>, Option<Valor>);
+
+pub enum AcaoDeCotas {
+    Dividir,
+    Juntar,
+    /// O mínimo de cada cota, em unidades da quantia.
+    Repor(i64),
 }
 
 pub type ParticaoId = (String, u32);
@@ -252,17 +266,47 @@ impl Decisor {
             None => true,
         });
         if !escritas.is_empty() {
+            // A escrita numa entidade dividida em cotas vai por `cotas::escrever`, fora do lote (spec 40).
+            let nas_cotas: Vec<Vec<Option<(String, String)>>> = escritas
+                .iter()
+                .map(|(l, _)| l.iter().map(|a| self.nas_cotas(a)).collect())
+                .collect();
             let lote: Vec<Acontecimento> = escritas
                 .iter()
-                .flat_map(|(l, _)| l.iter().cloned())
+                .zip(&nas_cotas)
+                .flat_map(|((l, _), c)| {
+                    l.iter()
+                        .zip(c)
+                        .filter(|(_, c)| c.is_none())
+                        .map(|(a, _)| a.clone())
+                })
                 .collect();
             match self.eco.escrever_lote(&lote) {
                 Ok(decisoes) => {
                     registro_mudou = true;
                     let mut decisoes = decisoes.into_iter();
-                    for (l, resposta) in escritas {
-                        let suas: Vec<Decisao> = decisoes.by_ref().take(l.len()).collect();
-                        self.responder_escrita(suas, resposta);
+                    for ((l, resposta), cotas_do_lote) in escritas.into_iter().zip(nas_cotas) {
+                        let mut suas = Vec::with_capacity(l.len());
+                        let mut falha = None;
+                        for (a, c) in l.iter().zip(cotas_do_lote) {
+                            match c {
+                                None => suas.push(
+                                    decisoes.next().expect("uma decisão por escrita do lote"),
+                                ),
+                                Some((papel, relacao)) => {
+                                    match cotas::escrever(&mut self.eco, a, &papel, &relacao) {
+                                        Ok(decisao) => suas.push(decisao),
+                                        Err(e) => falha = Some(texto(e)),
+                                    }
+                                }
+                            }
+                        }
+                        match falha {
+                            Some(e) => {
+                                let _ = resposta.send(Err(e));
+                            }
+                            None => self.responder_escrita(suas, resposta),
+                        }
                     }
                 }
                 Err(e) => {
@@ -376,6 +420,20 @@ impl Decisor {
                     self.adotar(&locais);
                     let _ = r.send(Ok(()));
                 }
+                Ordem::LerCotas(entidade, relacao, r) => {
+                    let _ = r.send(self.ler_cotas(&entidade, &relacao));
+                }
+                Ordem::MexerCotas(acao, entidade, relacao, r) => {
+                    match self.mexer_cotas(&acao, &entidade, &relacao) {
+                        Ok(decisoes) => {
+                            registro_mudou = true;
+                            self.responder_escrita(decisoes, r);
+                        }
+                        Err(e) => {
+                            let _ = r.send(Err(e));
+                        }
+                    }
+                }
                 Ordem::Parar => parar = true,
             }
         }
@@ -414,6 +472,73 @@ impl Decisor {
     }
 
     /// Se a partição da entidade, na fonte dona da relação, está aberta aqui.
+    /// As cotas da entidade, se todas são decididas aqui.
+    fn cotas_daqui(&self, entidade: &str, relacao: &str) -> Result<Vec<String>, String> {
+        let nomes = cotas::nomes(&self.eco, entidade, relacao).map_err(texto)?;
+        let dona = &self.eco.dominio.relacoes[relacao].dona;
+        let total = self.eco.particoes_da_fonte(dona);
+        for nome in &nomes {
+            let particao = (dona.clone(), indice_da_particao(nome, total));
+            if !self.eco.tem_particao(&particao.0, particao.1)
+                || self.recebendo.contains(&particao)
+                || self.congeladas.contains(&particao)
+            {
+                return Err(format!(
+                    "{INDISPONIVEL}a cota {nome} não é decidida neste nó agora; repita"
+                ));
+            }
+        }
+        Ok(nomes)
+    }
+
+    /// O papel e a relação com que a escrita vai às cotas: a entidade do papel âncora está dividida, e todas as
+    /// cotas são decididas aqui. Dividida é ter outra cota com saldo.
+    fn nas_cotas(&self, acontecimento: &Acontecimento) -> Option<(String, String)> {
+        let (papel, relacao) = cotas::da_ancora(&self.eco.dominio, acontecimento)?;
+        let entidade = acontecimento.papeis.get(papel)?;
+        let nomes = self.cotas_daqui(entidade, relacao).ok()?;
+        let dividida = nomes[1..].iter().any(|c| {
+            !matches!(
+                self.eco.ler(c, relacao),
+                None | Some(Valor::Quantia { q: 0, .. })
+            )
+        });
+        dividida.then(|| (papel.to_string(), relacao.to_string()))
+    }
+
+    fn ler_cotas(&self, entidade: &str, relacao: &str) -> Result<Cotas, String> {
+        let nomes = self.cotas_daqui(entidade, relacao)?;
+        let total = cotas::total(&self.eco, entidade, relacao).map_err(texto)?;
+        let valores = nomes
+            .into_iter()
+            .map(|c| {
+                let valor = self.eco.ler(&c, relacao);
+                (c, valor)
+            })
+            .collect();
+        Ok((valores, total))
+    }
+
+    fn mexer_cotas(
+        &mut self,
+        acao: &AcaoDeCotas,
+        entidade: &str,
+        relacao: &str,
+    ) -> Result<Vec<Decisao>, String> {
+        if !self.pode_decidir() {
+            return Err(format!(
+                "{INDISPONIVEL}este processo não tem o arrendamento de decisor"
+            ));
+        }
+        self.cotas_daqui(entidade, relacao)?;
+        match acao {
+            AcaoDeCotas::Dividir => cotas::dividir(&mut self.eco, entidade, relacao),
+            AcaoDeCotas::Juntar => cotas::juntar(&mut self.eco, entidade, relacao),
+            AcaoDeCotas::Repor(minimo) => cotas::repor(&mut self.eco, entidade, relacao, *minimo),
+        }
+        .map_err(texto)
+    }
+
     fn aberta(&self, entidade: &str, relacao: &str) -> bool {
         let Some(dona) = self.eco.dominio.relacoes.get(relacao).map(|r| &r.dona) else {
             return false;
