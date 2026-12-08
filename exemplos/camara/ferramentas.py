@@ -60,9 +60,29 @@ def legivel(valor):
 
 
 class Ecossistema:
-    """A porta do ecossistema: `ler`, `por_que`, `atravessar`."""
+    """A porta do ecossistema: `buscar`, `ler`, `por_que`, `atravessar`."""
 
     definicoes = [
+        {
+            "name": "buscar",
+            "description": (
+                "Acha as entidades cujo valor vigente de uma relação de texto tem todas as palavras pedidas, sem "
+                "distinguir acento nem caixa (GET /buscar). Ex.: buscar('Acácio Favacho'), buscar('PLP 68/2024', "
+                "relacao='sigla'). `relacao` restringe a uma relação; `maximo` (padrão 50) limita os achados. Valor "
+                "igual ao texto vem primeiro."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "texto": {"type": "string"},
+                    "relacao": {"type": "string"},
+                    "maximo": {"type": "integer"},
+                },
+                "required": ["texto"],
+                "additionalProperties": False,
+            },
+            "strict": True,
+        },
         {
             "name": "ler",
             "description": "Lê o valor vigente de uma relação de uma entidade (GET /ler). Ex.: ler(deputado:220633, partido).",
@@ -137,7 +157,13 @@ class Ecossistema:
             return f"erro ao falar com a porta: {e}", True
 
     def _executar(self, nome: str, entrada: dict) -> tuple[str, bool]:
-        if nome in ("ler", "por_que"):
+        if nome == "buscar":
+            parametros = {"texto": entrada["texto"], "proposito": PROPOSITO}
+            for campo in ("relacao", "maximo"):
+                if entrada.get(campo):
+                    parametros[campo] = entrada[campo]
+            status, corpo = self._pedir("GET", f"/buscar?{urllib.parse.urlencode(parametros)}")
+        elif nome in ("ler", "por_que"):
             consulta = urllib.parse.urlencode(
                 {"entidade": entrada["entidade"], "relacao": entrada["relacao"], "proposito": PROPOSITO})
             caminho = "/ler" if nome == "ler" else "/por-que"

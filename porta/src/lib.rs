@@ -33,7 +33,7 @@ use decisor::{
     Abertura, AcaoDeCotas, INDISPONIVEL, INTERVALO_DOS_LEITORES, Ordem, Papel, PedidoDeFluxo,
 };
 use http::{Falha, Pedido};
-use leitores::{Leitores, Leitura};
+use leitores::{Buscado, Leitores, Leitura};
 use malha::Malha;
 use nos::{Mapa, No, Nos, ParticaoId, Vigente};
 
@@ -966,6 +966,7 @@ fn resultado_json(r: &Resultado) -> Value {
             Interrupcao::Entidades => "entidades",
         }),
         "ultimo_salto_completo": r.ultimo_salto_completo,
+        "origem_sem_ligacoes": r.origem_sem_ligacoes,
         "frescor": r.frescor.iter().map(|((fonte, indice), m)| json!({
             "fonte": fonte, "indice": indice, "posicao": m.posicao, "instante": m.instante,
         })).collect::<Vec<_>>(),
@@ -1167,6 +1168,7 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
         "/ler",
         "/por-que",
         "/atravessar",
+        "/buscar",
         "/inscrever",
         "/avisos",
         "/saude",
@@ -1265,6 +1267,20 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
             })?;
             Ok((200, resultado_json(&resultado)))
         }
+        ("GET", "/buscar") => {
+            let proposito = parametro(pedido, "proposito")?;
+            quem.concedido(proposito)?;
+            let buscado = Buscado {
+                texto: parametro(pedido, "texto")?.to_string(),
+                proposito: proposito.to_string(),
+                relacao: pedido.consulta.get("relacao").cloned(),
+                maximo: numero(pedido, "maximo", 50usize)?,
+            };
+            let (achados, cortado) = pedir(&contexto.leituras, |resposta| {
+                Leitura::Buscar(buscado, resposta)
+            })?;
+            Ok((200, json!({"achados": achados, "cortado": cortado})))
+        }
         ("POST", "/inscrever") => {
             let participante = quem.participante()?;
             let inscricao: Inscricao = corpo(pedido)?;
@@ -1291,8 +1307,9 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
         }
         ("GET", "/saude") => {
             let mut saude = pedir(ordens, Ordem::Saude)?;
-            let (vizinhanca, avisos) = pedir(&contexto.leituras, Leitura::Atrasos)?;
+            let (vizinhanca, avisos, busca) = pedir(&contexto.leituras, Leitura::Atrasos)?;
             saude["atraso"]["vizinhanca"] = json!(vizinhanca);
+            saude["atraso"]["busca"] = json!(busca);
             saude["atraso"]["avisos"] = json!(avisos);
             saude["atraso"]["encaminhador"] =
                 json!(contexto.atraso_do_encaminhador.load(Ordering::SeqCst));

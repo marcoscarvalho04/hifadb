@@ -6,6 +6,7 @@
 pub mod acontecimento;
 mod arquivos;
 pub mod avisos;
+pub mod busca;
 pub mod cartorio;
 pub mod colunar;
 pub mod consulta;
@@ -25,6 +26,7 @@ pub mod vizinhanca;
 
 pub use acontecimento::{Acontecimento, Decisao, Entrada, Recusa};
 pub use avisos::{Aviso, Avisos, Inscricao};
+pub use busca::{Achado, Busca};
 pub use cartorio::{Acordo, Cartorio};
 pub use colunar::{Agregado, Colunar, Linha, Totais};
 pub use consulta::{Interrupcao, Orcamento, Resultado, Travessia, atravessar};

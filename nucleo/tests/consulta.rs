@@ -217,3 +217,22 @@ fn detalhe_segue_a_lista_de_acontecimentos() {
         r.acontecimentos
     );
 }
+
+/// Spec 44, C11: a origem de que nada se sabe é dita, e a sensibilidade não vaza por aqui.
+#[test]
+fn spec44_c11_origem_sem_ligacoes() {
+    let (mundo, v) = mundo();
+    let de = |origem: &str, proposito: &str| {
+        let pedido = Travessia {
+            origem: origem.into(),
+            ..pedido_de(proposito, 1)
+        };
+        atravessar(&mundo.eco, &v, &pedido)
+            .unwrap()
+            .origem_sem_ligacoes
+    };
+    assert!(!de(MARIA, "atendimento"));
+    assert!(de("pessoa:Ninguem", "atendimento"));
+    assert!(de("pessoa:Ana", "atendimento"));
+    assert!(!de("pessoa:Ana", "medico"));
+}

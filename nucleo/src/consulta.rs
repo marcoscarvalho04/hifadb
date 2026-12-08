@@ -62,6 +62,8 @@ pub struct Resultado {
     pub detalhe: Vec<Entrada>,
     pub interrompida: Option<Interrupcao>,
     pub ultimo_salto_completo: u32,
+    /// Nenhum acontecimento que o propósito alcança cita a origem, em período nenhum: talvez ela não exista.
+    pub origem_sem_ligacoes: bool,
     /// Até onde a vizinhança usada tinha lido o fluxo.
     pub frescor: BTreeMap<(String, u32), Marca>,
 }
@@ -80,6 +82,10 @@ pub fn atravessar(
         ..Resultado::default()
     };
     resultado.entidades.insert(pedido.origem.clone(), 0);
+    resultado.origem_sem_ligacoes = !vizinhanca
+        .ligacoes_de(&pedido.origem, &Filtro::default())
+        .iter()
+        .any(|l| permitidas.is_some_and(|p| p.contains(&l.sensibilidade)));
     let filtro = Filtro {
         tipo: None,
         desde: pedido.desde,

@@ -609,6 +609,7 @@ O modelo lógico é um só. Fisicamente, as afirmações são guardadas em **pro
 | **Vizinhança** | Profundidade | Para cada entidade, suas ligações, nos dois sentidos | Declaradas na escrita; inferidas depois |
 | **Colunar por relação** | Análises e agregações | Afirmações da mesma relação juntas, comprimidas | Em segundo plano |
 | **Índice de significado** | Candidatos para inferência e busca por intenção | Proximidade de significado | Em segundo plano |
+| **Índice de palavras** | Achar uma entidade pelo nome (spec 44) | Palavra → `(entidade, relação)` do valor vigente de texto | Em segundo plano |
 
 | Perfil de uso | Projeções | Exemplo |
 |---|---|---|

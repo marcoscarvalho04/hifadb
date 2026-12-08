@@ -193,3 +193,17 @@ def test_c6_linhas_iguais_sao_duas_despesas(tmp_path):
     arquivo.write_text(json.dumps(linhas, ensure_ascii=False), encoding="utf-8")
     antes = fontes.montar(RECORTE).contagem()["despesa_declarada"]
     assert fontes.montar(pasta).contagem()["despesa_declarada"] == antes + 1
+
+
+def buscar(endereco, **parametros):
+    import urllib.parse
+
+    consulta = urllib.parse.urlencode({**parametros, "proposito": "consultar"})
+    status, corpo = carregar.Porta(endereco, "t-agente-camara").pedir("GET", f"/buscar?{consulta}")
+    assert status == 200, corpo
+    return corpo["achados"]
+
+
+def test_spec44_c12_acha_deputado_e_proposicao_pelo_nome(porta):
+    assert buscar(porta, texto="Acácio Favacho")[0]["entidade"] == "deputado:204379"
+    assert buscar(porta, texto="REQ 3015/2024", relacao="sigla")[0]["entidade"] == "proposicao:2452555"

@@ -79,8 +79,8 @@ def test_c13_sqlite_de_ponta_a_ponta(sqlite_do_recorte):
     assert e.acerto and e.chamadas[0]["ferramenta"] == "consultar_sql"
 
 
-def test_c3_ecossistema_so_tem_ler_por_que_e_atravessar():
-    assert [d["name"] for d in ferramentas.Ecossistema.definicoes] == ["ler", "por_que", "atravessar"]
+def test_c3_ecossistema_so_tem_buscar_ler_por_que_e_atravessar():
+    assert [d["name"] for d in ferramentas.Ecossistema.definicoes] == ["buscar", "ler", "por_que", "atravessar"]
     assert ferramentas.TOKEN == "t-agente-camara"
 
 
@@ -184,3 +184,9 @@ def test_c7_porta_fora_do_ar_volta_como_erro():
         endereco = f"127.0.0.1:{s.getsockname()[1]}"
     texto, erro = ferramentas.Ecossistema(endereco).executar("ler", {"entidade": SALLES, "relacao": "nome"})
     assert erro and "porta" in texto
+
+
+def test_spec44_c13_buscar_acha_pelo_nome_e_o_sistema_diz_isso(porta):  # noqa: F811
+    texto, erro = ferramentas.Ecossistema(porta).executar("buscar", {"texto": "Ricardo Salles"})
+    assert not erro and SALLES in texto
+    assert "use `buscar`" in agente.BASES["ecossistema"]

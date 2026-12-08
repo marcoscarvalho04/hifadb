@@ -1,0 +1,178 @@
+//! Spec 44-achar-pelo-nome, critérios C1 a C6 e C14.
+
+mod comum;
+
+use comum::*;
+use nucleo::{Busca, Ecossistema};
+use serde_json::{Value, json};
+
+const ANA: &str = "cliente:ana";
+const BIA: &str = "cliente:bia";
+
+fn tipo(nome: &str, relacao: &str, sensibilidade: &str) -> Value {
+    json!({"nome": nome, "fonte": "banco", "papeis": ["cliente"], "ancora": "cliente",
+           "permissao": {"texto": "Teste.", "autores": ["sistema:banco"], "proposito": "registrar"},
+           "efeitos": [{"papel": "cliente", "relacao": relacao, "operacao": "=", "campo": "v"}],
+           "sensibilidade": sensibilidade})
+}
+
+fn dominio() -> Value {
+    let rel = |nome: &str, pessoal: bool| json!({"nome": nome, "significado": nome, "tipo": "texto", "dona": "banco", "pessoal": pessoal});
+    json!({
+        "relacoes": [rel("nome", false), rel("apelido", false), rel("diagnostico", false), rel("documento", true)],
+        "tipos": [tipo("nomear", "nome", "comum"), tipo("apelidar", "apelido", "comum"),
+                  tipo("diagnosticar", "diagnostico", "saude"), tipo("documentar", "documento", "comum")],
+        "propositos": {"consultar": ["comum"], "medico": ["comum", "saude"]}
+    })
+}
+
+fn escrever(m: &mut Mundo, tipo: &str, cliente: &str, texto: &str) {
+    let d = m.escrever(json!({"tipo": tipo, "papeis": {"cliente": cliente},
+        "dados": {"v": {"t": "texto", "v": texto}}, "autor": "sistema:banco", "proposito": "registrar"}));
+    assert!(d.aceita(), "{d:?}");
+}
+
+fn achar(b: &Busca, texto: &str, proposito: &str) -> Vec<(String, String)> {
+    b.buscar(texto, proposito, None, 50)
+        .0
+        .into_iter()
+        .map(|a| (a.entidade, a.relacao))
+        .collect()
+}
+
+fn processada(eco: &Ecossistema) -> Busca {
+    let mut b = Busca::abrir(eco).unwrap();
+    b.processar_pendentes(eco, usize::MAX).unwrap();
+    b
+}
+
+#[test]
+fn c1_acha_por_todas_as_palavras_sem_acento_nem_caixa() {
+    let mut m = Mundo::com_dominio(dominio(), 100_000);
+    escrever(&mut m, "nomear", ANA, "Acácio Favacho");
+    escrever(&mut m, "nomear", BIA, "Acácio Lima");
+    let b = processada(&m.eco);
+    assert_eq!(
+        achar(&b, "acacio FAVACHO", "consultar"),
+        [(ANA.into(), "nome".into())]
+    );
+    assert_eq!(achar(&b, "acácio", "consultar").len(), 2);
+    assert!(achar(&b, "acacio souza", "consultar").is_empty());
+}
+
+#[test]
+fn c2_valor_antigo_deixa_de_achar() {
+    let mut m = Mundo::com_dominio(dominio(), 100_000);
+    escrever(&mut m, "apelidar", ANA, "Tuca");
+    escrever(&mut m, "apelidar", ANA, "Nina");
+    let b = processada(&m.eco);
+    assert!(achar(&b, "tuca", "consultar").is_empty());
+    assert_eq!(
+        achar(&b, "nina", "consultar"),
+        [(ANA.into(), "apelido".into())]
+    );
+}
+
+#[test]
+fn c3_sensibilidade_fora_do_proposito_nao_aparece() {
+    let mut m = Mundo::com_dominio(dominio(), 100_000);
+    escrever(&mut m, "diagnosticar", ANA, "asma leve");
+    let b = processada(&m.eco);
+    assert!(achar(&b, "asma", "consultar").is_empty());
+    assert_eq!(achar(&b, "asma", "medico").len(), 1);
+}
+
+#[test]
+fn c4_relacao_pessoal_nao_entra() {
+    let mut m = Mundo::com_dominio(dominio(), 100_000);
+    escrever(&mut m, "documentar", ANA, "cofre:cliente:ana/1");
+    let b = processada(&m.eco);
+    assert!(achar(&b, "cofre", "consultar").is_empty());
+    assert!(achar(&b, "ana", "consultar").is_empty());
+}
+
+#[test]
+fn c5_sobrevive_a_fechar_e_abrir() {
+    let mut m = Mundo::com_dominio(dominio(), 100_000);
+    escrever(&mut m, "nomear", ANA, "Ana Souza");
+    escrever(&mut m, "nomear", ANA, "Ana Lima");
+    drop(processada(&m.eco));
+    m.reiniciar();
+    let b = Busca::abrir(&m.eco).unwrap();
+    assert_eq!(b.atraso(&m.eco), 0);
+    assert_eq!(achar(&b, "lima", "consultar").len(), 1);
+    assert!(achar(&b, "souza", "consultar").is_empty());
+}
+
+#[test]
+fn c6_igual_primeiro_depois_menos_palavras_depois_entidade() {
+    let mut m = Mundo::com_dominio(dominio(), 100_000);
+    escrever(
+        &mut m,
+        "nomear",
+        "cliente:c",
+        "MNR Serviços Especializados de Limpeza LTDA",
+    );
+    escrever(&mut m, "nomear", "cliente:b", "MNR Serviços");
+    escrever(&mut m, "nomear", "cliente:a", "MNR Serviços Gerais");
+    escrever(&mut m, "apelidar", "cliente:d", "MNR Serviços Gerais");
+    let b = processada(&m.eco);
+    let ordem: Vec<String> = achar(&b, "mnr servicos", "consultar")
+        .into_iter()
+        .map(|(e, _)| e)
+        .collect();
+    assert_eq!(ordem, ["cliente:b", "cliente:a", "cliente:d", "cliente:c"]);
+    let (um, cortado) = b.buscar("mnr", "consultar", None, 1);
+    assert!(cortado && um.len() == 1);
+    assert!(
+        b.buscar("mnr", "consultar", Some("apelido"), 50)
+            .0
+            .iter()
+            .all(|a| a.relacao == "apelido")
+    );
+}
+
+#[test]
+fn c14_titular_esquecido_some_da_busca() {
+    let diretorio = std::env::temp_dir().join(format!("nucleo-spec44-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&diretorio);
+    let particoes =
+        std::collections::BTreeMap::from([("banco".to_string(), 2), ("cofre".to_string(), 1)]);
+    let mut relogio = 0;
+    let mut eco = Ecossistema::abrir(
+        &diretorio,
+        nucleo::Dominio::de_json(&dominio().to_string()).unwrap(),
+        particoes,
+        Box::new(move || {
+            relogio += 1;
+            relogio
+        }),
+        nucleo::Opcoes::default(),
+    )
+    .unwrap();
+    let mut escrever = |a: Value| {
+        let a: nucleo::Acontecimento = serde_json::from_value(a).unwrap();
+        assert!(eco.escrever(&a).unwrap().aceita());
+    };
+    for (tipo, cliente, texto) in [
+        ("nomear", ANA, "Ana Souza"),
+        ("apelidar", ANA, "Aninha"),
+        ("nomear", BIA, "Bia Souza"),
+    ] {
+        escrever(json!({"tipo": tipo, "papeis": {"cliente": cliente},
+            "dados": {"v": {"t": "texto", "v": texto}}, "autor": "sistema:banco", "proposito": "registrar"}));
+    }
+    escrever(
+        json!({"tipo": "titular_esquecido", "papeis": {"titular": ANA},
+        "dados": {"finalidades": {"t": "texto", "v": "todas"}, "base": {"t": "texto", "v": "pedido"}},
+        "autor": "sistema:cofre", "proposito": "esquecer"}),
+    );
+    let b = processada(&eco);
+    assert_eq!(
+        achar(&b, "souza", "consultar"),
+        [(BIA.into(), "nome".into())]
+    );
+    assert!(achar(&b, "aninha", "consultar").is_empty());
+    drop(eco);
+    let _ = std::fs::remove_dir_all(&diretorio);
+}
