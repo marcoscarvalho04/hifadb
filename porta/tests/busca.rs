@@ -219,3 +219,22 @@ fn spec48_c5_c9_com_na_busca_e_origens_na_travessia() {
     let (status, _) = pedir(&mut c, json!({"proposito": "consultar"}));
     assert_eq!(status, 400);
 }
+
+/// Spec 48, C9: `origem` e `origens` juntas valem como uma lista só, sem repetir.
+#[test]
+fn spec48_c9_origem_e_origens_juntas() {
+    let (_a, mut c) = povoar();
+    let corpo = json!({"origem": "cliente:1", "origens": ["cliente:1", "cliente:3"], "proposito": "consultar",
+                       "saltos": 1});
+    let prazo = Instant::now() + Duration::from_secs(10);
+    loop {
+        let (status, r) = c.pedir("POST", "/atravessar", Some("t-banco"), Some(&corpo));
+        assert_eq!(status, 200, "{r}");
+        if r["acontecimentos"].as_array().unwrap().len() == 2 {
+            assert_eq!(r["entidades"], json!({"cliente:1": 0, "cliente:3": 0}));
+            break;
+        }
+        assert!(Instant::now() < prazo, "{r}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}

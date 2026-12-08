@@ -187,3 +187,28 @@ fn c8_origens_sem_ligacoes() {
     let r = atravessar(&m.eco, &v, &travessia(&["votacao:8", "votacao:9"])).unwrap();
     assert!(r.origem_sem_ligacoes);
 }
+
+/// C7: o voto de a na votação 1 cita as duas origens (votacao:1 e deputado:a); ele é atravessado, listado e contado
+/// uma vez só.
+#[test]
+fn c7_acontecimento_que_cita_duas_origens_conta_uma_vez() {
+    let (m, v, _) = mundo();
+    let mut t = travessia(&["votacao:1", "deputado:a"]);
+    t.detalhe = true;
+    let r = atravessar(&m.eco, &v, &t).unwrap();
+    let ids: Vec<&String> = r.acontecimentos.iter().collect();
+    let unicos: std::collections::HashSet<&String> = ids.iter().copied().collect();
+    assert_eq!(ids.len(), unicos.len());
+    assert_eq!(
+        r.acontecimentos.len(),
+        2,
+        "votos de a e b na 1; o de a cita as duas origens"
+    );
+    assert_eq!(r.detalhe.len(), 2);
+    let grupos: Vec<(&str, u64)> = r
+        .grupos
+        .iter()
+        .map(|g| (g.chave.as_str(), g.contagem))
+        .collect();
+    assert_eq!(grupos, [("deputado:a", 1), ("deputado:b", 1)]);
+}
