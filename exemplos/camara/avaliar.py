@@ -2,6 +2,7 @@
 
 Uso: uv run --group agente python exemplos/camara/avaliar.py [--base ecossistema|sqlite|ambas] [--perguntas p01,p02]
        [--rodada nome] [--relatorio docs/medicoes/<data>-agente.md] [--endereco 127.0.0.1:7400]
+       [--anterior <rodada>]   (põe as execuções do ecossistema daquela rodada ao lado, para comparar; spec 47)
 
 A porta precisa estar no ar com a carga da spec 42, e `dados/camara/camara.sqlite` montado.
 """
@@ -42,6 +43,20 @@ def rodar(cliente, bases: dict, perguntas: list[dict], pasta: Path, paralelo: in
         return list(executor.map(uma, tarefas))
 
 
+def anteriores(rodada: str, perguntas: list[dict]) -> list[agente.Execucao]:
+    """As execuções do ecossistema de uma rodada anterior, como a base `ecossistema (<rodada>)`."""
+    pasta = RAIZ / "dados" / "camara" / "rodadas" / rodada
+    saida = []
+    for p in perguntas:
+        arquivo = pasta / f"ecossistema-{p['id']}.json"
+        if arquivo.exists():
+            dados = json.loads(arquivo.read_text(encoding="utf-8"))
+            dados.pop("transcricao", None)
+            dados["base"] = f"ecossistema ({rodada})"
+            saida.append(agente.Execucao(**dados))
+    return saida
+
+
 def relatorio(execucoes: list[agente.Execucao], perguntas: list[dict], rodada: str) -> str:
     por_id = {p["id"]: p for p in perguntas}
     bases = sorted({e.base for e in execucoes})
@@ -59,6 +74,8 @@ def relatorio(execucoes: list[agente.Execucao], perguntas: list[dict], rodada: s
     ]
     for b in bases:
         es = [e for e in execucoes if e.base == b]
+        if not es:
+            continue
         entrada = sum(e.tokens_de_entrada + e.tokens_lidos_do_cache + e.tokens_gravados_no_cache for e in es)
         linhas.append(
             f"| {b} | {sum(e.acerto for e in es)}/{len(es)} | {sum(len(e.chamadas) for e in es) / len(es):.1f} | "
@@ -99,6 +116,7 @@ def main():
     args.add_argument("--rodada", default=datetime.now().strftime("%Y%m%d-%H%M%S"))
     args.add_argument("--relatorio", type=Path)
     args.add_argument("--endereco", default="127.0.0.1:7400")
+    args.add_argument("--anterior")
     a = args.parse_args()
     perguntas = json.loads((Path(__file__).resolve().parent / "perguntas.json").read_text(encoding="utf-8"))
     if a.perguntas:
@@ -111,6 +129,8 @@ def main():
         bases["sqlite"] = Sqlite(RAIZ / "dados" / "camara" / "camara.sqlite")
     pasta = RAIZ / "dados" / "camara" / "rodadas" / a.rodada
     execucoes = rodar(agente.cliente(), bases, perguntas, pasta)
+    if a.anterior:
+        execucoes += anteriores(a.anterior, perguntas)
     texto = relatorio(execucoes, perguntas, a.rodada)
     (pasta / "relatorio.md").write_text(texto, encoding="utf-8")
     if a.relatorio:

@@ -84,6 +84,25 @@ PERGUNTAS = [
            "'Aprovada a Subemenda Substitutiva Global ao Projeto de Lei Complementar nº 68, de 2024%'", "data"),
     ("p20", "contagem", True, "Em quantas votações nominais de 2024 o deputado deputado:220633 votou?",
      None, f"SELECT COUNT(DISTINCT votacao_id) FROM votos WHERE deputado_id = '{SALLES}'", "numero"),
+    # Spec 47: o tempo do mundo e o cruzamento de fontes.
+    ("p21", "historico_mundo", True, "Em que partido estava o deputado deputado:220633 em 1º de julho de 2024?",
+     f"SELECT 'partido:' || partido FROM filiacoes WHERE deputado_id = '{SALLES}' AND data <= '2024-07-01' "
+     "ORDER BY data DESC LIMIT 1", None, None),
+    ("p22", "entre_fontes", False,
+     "Entre os deputados que estão hoje no NOVO, qual votou em mais votações nominais em 2024?",
+     "SELECT 'deputado:' || d.id FROM deputados d JOIN votos v ON v.deputado_id = d.id WHERE d.partido_atual = 'NOVO' "
+     "GROUP BY d.id ORDER BY COUNT(DISTINCT v.votacao_id) DESC LIMIT 1", None, None),
+    ("p23", "entre_fontes", False,
+     "Qual é o partido atual do deputado que mais gastou, em 2024, com o fornecedor MNR Serviços Especializados LTDA?",
+     "SELECT 'partido:' || d.partido_atual FROM despesas x JOIN fornecedores f ON f.id = x.fornecedor_id "
+     "JOIN deputados d ON d.id = x.deputado_id WHERE f.nome = 'MNR Serviços Especializados LTDA' "
+     "GROUP BY d.id ORDER BY SUM(x.valor_centavos) DESC LIMIT 1", None, None),
+    ("p24", "entre_fontes", True,
+     "De quantos fornecedores diferentes o deputado deputado:220633 declarou despesas da cota parlamentar em 2024?",
+     None, f"SELECT COUNT(DISTINCT fornecedor_id) FROM despesas WHERE deputado_id = '{SALLES}'", "numero"),
+    ("p25", "historico_mundo", True,
+     "Por qual partido o deputado deputado:220633 votou na votação votacao:2444417-7?",
+     f"SELECT 'partido:' || partido FROM votos WHERE deputado_id = '{SALLES}' AND votacao_id = '2444417-7'", None, None),
 ]
 
 

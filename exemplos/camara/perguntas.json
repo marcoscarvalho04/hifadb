@@ -355,5 +355,80 @@
         "numero": 194
       }
     }
+  },
+  {
+    "id": "p21",
+    "categoria": "historico_mundo",
+    "com_identificador": true,
+    "texto": "Em que partido estava o deputado deputado:220633 em 1º de julho de 2024?",
+    "sql": {
+      "entidades": "SELECT 'partido:' || partido FROM filiacoes WHERE deputado_id = '220633' AND data <= '2024-07-01' ORDER BY data DESC LIMIT 1",
+      "valor": null
+    },
+    "gabarito": {
+      "entidades": [
+        "partido:PL"
+      ]
+    }
+  },
+  {
+    "id": "p22",
+    "categoria": "entre_fontes",
+    "com_identificador": false,
+    "texto": "Entre os deputados que estão hoje no NOVO, qual votou em mais votações nominais em 2024?",
+    "sql": {
+      "entidades": "SELECT 'deputado:' || d.id FROM deputados d JOIN votos v ON v.deputado_id = d.id WHERE d.partido_atual = 'NOVO' GROUP BY d.id ORDER BY COUNT(DISTINCT v.votacao_id) DESC LIMIT 1",
+      "valor": null
+    },
+    "gabarito": {
+      "entidades": [
+        "deputado:204365"
+      ]
+    }
+  },
+  {
+    "id": "p23",
+    "categoria": "entre_fontes",
+    "com_identificador": false,
+    "texto": "Qual é o partido atual do deputado que mais gastou, em 2024, com o fornecedor MNR Serviços Especializados LTDA?",
+    "sql": {
+      "entidades": "SELECT 'partido:' || d.partido_atual FROM despesas x JOIN fornecedores f ON f.id = x.fornecedor_id JOIN deputados d ON d.id = x.deputado_id WHERE f.nome = 'MNR Serviços Especializados LTDA' GROUP BY d.id ORDER BY SUM(x.valor_centavos) DESC LIMIT 1",
+      "valor": null
+    },
+    "gabarito": {
+      "entidades": [
+        "partido:NOVO"
+      ]
+    }
+  },
+  {
+    "id": "p24",
+    "categoria": "entre_fontes",
+    "com_identificador": true,
+    "texto": "De quantos fornecedores diferentes o deputado deputado:220633 declarou despesas da cota parlamentar em 2024?",
+    "sql": {
+      "entidades": null,
+      "valor": "SELECT COUNT(DISTINCT fornecedor_id) FROM despesas WHERE deputado_id = '220633'"
+    },
+    "gabarito": {
+      "valor": {
+        "numero": 72
+      }
+    }
+  },
+  {
+    "id": "p25",
+    "categoria": "historico_mundo",
+    "com_identificador": true,
+    "texto": "Por qual partido o deputado deputado:220633 votou na votação votacao:2444417-7?",
+    "sql": {
+      "entidades": "SELECT 'partido:' || partido FROM votos WHERE deputado_id = '220633' AND votacao_id = '2444417-7'",
+      "valor": null
+    },
+    "gabarito": {
+      "entidades": [
+        "partido:PL"
+      ]
+    }
   }
 ]

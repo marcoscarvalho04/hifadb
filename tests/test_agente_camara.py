@@ -151,12 +151,12 @@ def test_c10_execucao_gravada_com_tokens_tempo_e_transcricao(sqlite_do_recorte, 
 
 
 def test_c1_c2_vinte_perguntas_metade_com_identificador():
-    p = json.loads((RAIZ / "exemplos" / "camara" / "perguntas.json").read_text(encoding="utf-8"))
+    p = json.loads((RAIZ / "exemplos" / "camara" / "perguntas.json").read_text(encoding="utf-8"))[:20]
     assert len(p) == 20 and sum(x["com_identificador"] for x in p) == 10
     for x in p:
         assert x["categoria"] and (x["sql"]["entidades"] or x["sql"]["valor"]) and x["gabarito"]
         assert ("deputado:" in x["texto"] or "votacao:" in x["texto"]) == x["com_identificador"]
-    assert [x[0] for x in gerador.PERGUNTAS] == [x["id"] for x in p]
+    assert [x[0] for x in gerador.PERGUNTAS][:20] == [x["id"] for x in p]
 
 
 def test_c11_c12_relatorio_por_base_categoria_e_identificador():
@@ -201,3 +201,41 @@ def test_spec45_c14_atravessar_expoe_filtros_e_agrupamento():
 def test_spec46_c15_agregar_e_o_sistema_diz_quando_usar():
     assert "agregar" in [d["name"] for d in ferramentas.Ecossistema.definicoes]
     assert "use `agregar`" in agente.BASES["ecossistema"]
+
+
+def test_spec47_c1_c2_cinco_novas_e_as_vinte_de_antes_iguais():
+    import subprocess
+
+    p = json.loads((RAIZ / "exemplos" / "camara" / "perguntas.json").read_text(encoding="utf-8"))
+    assert [x["id"] for x in p] == [f"p{i:02d}" for i in range(1, 26)]
+    antes = subprocess.run(["git", "show", "a6da27f:exemplos/camara/perguntas.json"], cwd=RAIZ, capture_output=True,
+                           check=True).stdout
+    assert json.loads(antes) == p[:20]
+    novas = p[20:]
+    assert sorted(x["categoria"] for x in novas) == ["entre_fontes"] * 3 + ["historico_mundo"] * 2
+    for x in novas:
+        assert x["gabarito"] and (x["sql"]["entidades"] or x["sql"]["valor"])
+        assert ("deputado:" in x["texto"] or "votacao:" in x["texto"]) == x["com_identificador"]
+
+
+def test_spec47_c3_rodada_anterior_entra_como_coluna(tmp_path, monkeypatch):
+    monkeypatch.setattr(avaliar, "RAIZ", tmp_path)
+    pasta = tmp_path / "dados" / "camara" / "rodadas" / "velha"
+    agente.gravar(agente.Execucao(pergunta="t01", base="ecossistema", acerto=False, segundos=9.0), pasta)
+    p = [{"id": "t01", "categoria": "pontual", "com_identificador": True},
+         {"id": "t02", "categoria": "pontual", "com_identificador": True}]
+    velhas = avaliar.anteriores("velha", p)
+    assert [e.base for e in velhas] == ["ecossistema (velha)"]
+    novas = [agente.Execucao(pergunta=i, base="ecossistema", acerto=True, segundos=1.0) for i in ("t01", "t02")]
+    texto = avaliar.relatorio(novas + velhas, p, "nova")
+    assert "| ecossistema (velha) | 0/1 |" in texto and "| ecossistema | 2/2 |" in texto
+    assert "| t02 | pontual | sim | ✅ 0 ch., 1 s | — |" in texto
+
+
+def test_spec47_c5_mesmo_modelo_esforco_limites_e_sistema_do_sqlite():
+    assert (agente.MODELO, agente.ESFORCO, agente.MAXIMO_DE_CHAMADAS, ferramentas.LIMITE) ==         ("claude-sonnet-5-5", "medium", 25, 20_000)
+    import subprocess
+
+    antes = subprocess.run(["git", "show", "a6da27f:exemplos/camara/agente.py"], cwd=RAIZ, capture_output=True,
+                           check=True, text=True, encoding="utf-8").stdout
+    assert agente.BASES["sqlite"] in antes
