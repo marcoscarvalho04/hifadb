@@ -207,3 +207,20 @@ def buscar(endereco, **parametros):
 def test_spec44_c12_acha_deputado_e_proposicao_pelo_nome(porta):
     assert buscar(porta, texto="Acácio Favacho")[0]["entidade"] == "deputado:204379"
     assert buscar(porta, texto="REQ 3015/2024", relacao="sigla")[0]["entidade"] == "proposicao:2452555"
+
+
+def atravessar(endereco, **pedido):
+    status, corpo = carregar.Porta(endereco, "t-agente-camara").pedir(
+        "POST", "/atravessar", {"proposito": "consultar", "saltos": 1, **pedido})
+    assert status == 200, corpo
+    return corpo
+
+
+def test_spec45_c13_voto_de_um_deputado_e_contagem_por_voto(porta, carga):
+    r = atravessar(porta, origem=VOTACAO, com=SALLES, detalhe=True)
+    assert [e["tipo"] for e in r["detalhe"]] == ["voto_registrado"]
+    assert r["detalhe"][0]["papeis"]["deputado"] == SALLES
+    r = atravessar(porta, origem=VOTACAO, tipos=["voto_registrado"], agrupar_por="dado:voto")
+    votos = sum(1 for a in carga.acontecimentos
+                if a["tipo"] == "voto_registrado" and a["papeis"]["votacao"] == VOTACAO)
+    assert votos > 100 and sum(g["contagem"] for g in r["grupos"]) == votos

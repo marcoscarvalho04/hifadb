@@ -113,8 +113,14 @@ class Ecossistema:
             "description": (
                 "Busca em largura a partir de uma entidade, pelos acontecimentos que a citam, até `saltos` de distância "
                 "(POST /atravessar). Devolve as entidades alcançadas (com o salto) e os acontecimentos atravessados; com "
-                "`detalhe`, as entradas completas desses acontecimentos (tipo, papéis, dados). `acontecimentos` limita "
-                "quantos vêm listados; `entidades` limita quantas são alcançadas."
+                "`detalhe`, as entradas completas desses acontecimentos (tipo, papéis, dados). `tipos`: só "
+                "acontecimentos desses tipos. `com`: só acontecimentos que também citam essa entidade (o voto de um "
+                "deputado numa votação: origem a votação, com o deputado). `acontecimentos` é o tamanho da página e "
+                "`pular` quantos atravessados pular; a resposta traz `proximo` quando há mais. `agrupar_por` "
+                "('papel:<papel>' ou 'dado:<dado>') devolve `grupos` com a contagem de todos os atravessados por "
+                "entidade no papel ou por valor do dado, e `somar` ('<dado quantia>') soma esse dado em cada grupo; "
+                "os grupos vêm do maior para o menor, até `maximo_de_grupos` (padrão 100). `entidades` limita quantas "
+                "entidades são alcançadas."
             ),
             "input_schema": {
                 "type": "object",
@@ -122,7 +128,13 @@ class Ecossistema:
                     "origem": {"type": "string"},
                     "saltos": {"type": "integer"},
                     "detalhe": {"type": "boolean"},
+                    "tipos": {"type": "array", "items": {"type": "string"}},
+                    "com": {"type": "string"},
                     "acontecimentos": {"type": "integer"},
+                    "pular": {"type": "integer"},
+                    "agrupar_por": {"type": "string"},
+                    "somar": {"type": "string"},
+                    "maximo_de_grupos": {"type": "integer"},
                     "entidades": {"type": "integer"},
                 },
                 "required": ["origem", "saltos", "detalhe"],
@@ -171,7 +183,8 @@ class Ecossistema:
         elif nome == "atravessar":
             pedido = {"origem": entrada["origem"], "proposito": PROPOSITO, "saltos": entrada["saltos"],
                       "detalhe": entrada["detalhe"]}
-            for campo in ("acontecimentos", "entidades"):
+            for campo in ("tipos", "com", "acontecimentos", "pular", "agrupar_por", "somar", "maximo_de_grupos",
+                          "entidades"):
                 if entrada.get(campo):
                     pedido[campo] = entrada[campo]
             status, corpo = self._pedir("POST", "/atravessar", pedido)

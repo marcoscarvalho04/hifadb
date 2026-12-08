@@ -21,9 +21,9 @@ use std::time::{Duration, Instant};
 use nucleo::cotas;
 use nucleo::dominio::{FONTE_DO_CARTORIO, PROPOSITO_DAS_COTAS};
 use nucleo::{
-    Acontecimento, Cartorio, Decisao, Dominio, Encaminhador, Entrada, Inscricao, Interrupcao,
-    Orcamento, Recusa, Resultado, Travessia, indice_da_particao, particao_do_acontecimento,
-    particoes_dos_pedidos,
+    Acontecimento, Cartorio, Chave, Decisao, Dominio, Encaminhador, Entrada, Inscricao,
+    Interrupcao, Orcamento, Recusa, Resultado, Travessia, indice_da_particao,
+    particao_do_acontecimento, particoes_dos_pedidos,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -967,6 +967,11 @@ fn resultado_json(r: &Resultado) -> Value {
         }),
         "ultimo_salto_completo": r.ultimo_salto_completo,
         "origem_sem_ligacoes": r.origem_sem_ligacoes,
+        "proximo": r.proximo,
+        "grupos": r.grupos.iter().map(|g| json!({
+            "chave": g.chave, "contagem": g.contagem, "soma": g.soma,
+        })).collect::<Vec<_>>(),
+        "grupos_cortados": r.grupos_cortados,
         "frescor": r.frescor.iter().map(|((fonte, indice), m)| json!({
             "fonte": fonte, "indice": indice, "posicao": m.posicao, "instante": m.instante,
         })).collect::<Vec<_>>(),
@@ -985,6 +990,36 @@ struct PedidoDeTravessia {
     ate: Option<i64>,
     #[serde(default)]
     detalhe: bool,
+    #[serde(default)]
+    tipos: Vec<String>,
+    com: Option<String>,
+    #[serde(default)]
+    pular: usize,
+    /// `papel:<p>` ou `dado:<d>` (spec 45).
+    agrupar_por: Option<String>,
+    somar: Option<String>,
+    #[serde(default)]
+    maximo_de_grupos: usize,
+}
+
+fn agrupamento(
+    por: Option<String>,
+    somar: Option<String>,
+) -> Result<Option<nucleo::Agrupamento>, Saida> {
+    let Some(por) = por else {
+        return Ok(None);
+    };
+    let chave = if let Some(p) = por.strip_prefix("papel:") {
+        Chave::Papel(p.to_string())
+    } else if let Some(d) = por.strip_prefix("dado:") {
+        Chave::Dado(d.to_string())
+    } else {
+        return Err((
+            400,
+            erro("agrupar_por tem a forma papel:<papel> ou dado:<dado>"),
+        ));
+    };
+    Ok(Some(nucleo::Agrupamento { por: chave, somar }))
 }
 
 fn rotear(pedido: &Pedido, contexto: &Contexto) -> Saida {
@@ -1261,6 +1296,11 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
                 desde: p.desde,
                 ate: p.ate,
                 detalhe: p.detalhe,
+                tipos: p.tipos,
+                com: p.com,
+                pular: p.pular,
+                agrupar: agrupamento(p.agrupar_por, p.somar)?,
+                maximo_de_grupos: p.maximo_de_grupos,
             };
             let resultado = pedir(&contexto.leituras, |resposta| {
                 Leitura::Atravessar(travessia, resposta)

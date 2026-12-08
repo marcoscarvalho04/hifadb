@@ -29,7 +29,9 @@ pub use avisos::{Aviso, Avisos, Inscricao};
 pub use busca::{Achado, Busca};
 pub use cartorio::{Acordo, Cartorio};
 pub use colunar::{Agregado, Colunar, Linha, Totais};
-pub use consulta::{Interrupcao, Orcamento, Resultado, Travessia, atravessar};
+pub use consulta::{
+    Agrupamento, Chave, Grupo, Interrupcao, Orcamento, Resultado, Travessia, atravessar,
+};
 pub use dominio::Dominio;
 pub use ecossistema::{
     Ecossistema, Opcoes, Relogio, indice_da_particao, particao_do_acontecimento,

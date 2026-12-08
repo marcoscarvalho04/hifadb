@@ -190,3 +190,9 @@ def test_spec44_c13_buscar_acha_pelo_nome_e_o_sistema_diz_isso(porta):  # noqa: 
     texto, erro = ferramentas.Ecossistema(porta).executar("buscar", {"texto": "Ricardo Salles"})
     assert not erro and SALLES in texto
     assert "use `buscar`" in agente.BASES["ecossistema"]
+
+
+def test_spec45_c14_atravessar_expoe_filtros_e_agrupamento():
+    atravessar = next(d for d in ferramentas.Ecossistema.definicoes if d["name"] == "atravessar")
+    assert {"tipos", "com", "pular", "agrupar_por", "somar"} <= set(atravessar["input_schema"]["properties"])
+    assert "`agrupar_por`" in agente.BASES["ecossistema"] and "`com`" in agente.BASES["ecossistema"]

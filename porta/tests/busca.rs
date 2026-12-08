@@ -158,3 +158,39 @@ fn c11_travessia_diz_quando_a_origem_nao_tem_ligacoes() {
     }
     assert_eq!(travessia(&mut c, "cliente:Acácio Favacho"), json!(true));
 }
+
+/// Spec 45, C12: os campos novos da travessia pela porta, e o 400 de `agrupar_por` sem forma.
+#[test]
+fn spec45_c12_travessia_seletiva_pela_porta() {
+    let (_a, mut c) = povoar();
+    let prazo = Instant::now() + Duration::from_secs(10);
+    let pedir = |c: &mut Cliente, corpo: Value| {
+        c.pedir("POST", "/atravessar", Some("t-banco"), Some(&corpo))
+    };
+    let corpo = json!({"origem": "cliente:1", "proposito": "consultar", "saltos": 1, "tipos": ["nomear"],
+                       "com": "cliente:1", "pular": 0, "agrupar_por": "papel:cliente", "maximo_de_grupos": 5,
+                       "acontecimentos": 10});
+    loop {
+        let (status, r) = pedir(&mut c, corpo.clone());
+        assert_eq!(status, 200, "{r}");
+        if r["grupos"] == json!([{"chave": "cliente:1", "contagem": 1, "soma": {}}]) {
+            assert_eq!(r["proximo"], Value::Null);
+            assert_eq!(r["grupos_cortados"], json!(false));
+            break;
+        }
+        assert!(Instant::now() < prazo, "{r}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let (status, r) = pedir(
+        &mut c,
+        json!({"origem": "cliente:1", "proposito": "consultar", "agrupar_por": "cliente"}),
+    );
+    assert_eq!(status, 400);
+    assert!(
+        r["erro"]
+            .as_str()
+            .unwrap()
+            .contains("papel:<papel> ou dado:<dado>"),
+        "{r}"
+    );
+}

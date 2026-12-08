@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use crate::acontecimento::Entrada;
 use crate::fluxo::Marca;
+use crate::valor::Valor;
 use crate::vista::Vista;
 use crate::vizinhanca::{Filtro, Vizinhanca};
 
@@ -43,6 +44,39 @@ pub struct Travessia {
     pub ate: Option<i64>,
     /// Trazer as entradas dos acontecimentos atravessados (o degrau do detalhe bruto).
     pub detalhe: bool,
+    /// Só acontecimentos destes tipos (vazio é todos).
+    pub tipos: Vec<String>,
+    /// Só acontecimentos que também citam esta entidade.
+    pub com: Option<String>,
+    /// Quantos atravessados a lista pula: a página começa depois deles.
+    pub pular: usize,
+    pub agrupar: Option<Agrupamento>,
+    /// Quantos grupos vêm, no máximo (0 é o padrão, 100).
+    pub maximo_de_grupos: usize,
+}
+
+/// Pelo que agrupar os atravessados (spec 45).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Chave {
+    /// A entidade no papel (ou na referência dos dados) com esse nome.
+    Papel(String),
+    /// O valor do dado com esse nome.
+    Dado(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Agrupamento {
+    pub por: Chave,
+    /// O dado quantia a somar em cada grupo.
+    pub somar: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Grupo {
+    pub chave: String,
+    pub contagem: u64,
+    /// Unidade -> soma.
+    pub soma: BTreeMap<String, i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,8 +98,62 @@ pub struct Resultado {
     pub ultimo_salto_completo: u32,
     /// Nenhum acontecimento que o propósito alcança cita a origem, em período nenhum: talvez ela não exista.
     pub origem_sem_ligacoes: bool,
+    /// O `pular` da página seguinte, quando há mais atravessados que a página.
+    pub proximo: Option<usize>,
+    /// Com `agrupar`: os grupos em ordem, até `maximo_de_grupos`.
+    pub grupos: Vec<Grupo>,
+    pub grupos_cortados: bool,
     /// Até onde a vizinhança usada tinha lido o fluxo.
     pub frescor: BTreeMap<(String, u32), Marca>,
+}
+
+/// A chave de um valor num grupo: texto e referência como estão, o resto como número ou booleano.
+fn chave_do_valor(valor: &Valor) -> Option<String> {
+    Some(match valor {
+        Valor::Texto { v } | Valor::Referencia { v } => v.clone(),
+        Valor::Booleano { v } => v.to_string(),
+        Valor::Instante { v } => v.to_string(),
+        Valor::Quantia { q, u } => format!("{q} {u}"),
+        Valor::Registro { .. } => return None,
+    })
+}
+
+fn agrupar(grupos: &mut BTreeMap<String, Grupo>, agrupamento: &Agrupamento, entrada: &Entrada) {
+    let chave = match &agrupamento.por {
+        Chave::Papel(p) => entrada.ligacoes().remove(p),
+        Chave::Dado(d) => entrada.dados.get(d).and_then(chave_do_valor),
+    };
+    let Some(chave) = chave else {
+        return;
+    };
+    let grupo = grupos.entry(chave.clone()).or_insert_with(|| Grupo {
+        chave,
+        ..Grupo::default()
+    });
+    grupo.contagem += 1;
+    if let Some(d) = &agrupamento.somar
+        && let Some(Valor::Quantia { q, u }) = entrada.dados.get(d)
+    {
+        *grupo.soma.entry(u.clone()).or_default() += q;
+    }
+}
+
+/// Os grupos em ordem: pela maior soma (com `somar`) ou pela maior contagem; empate pela chave.
+fn ordenar(grupos: BTreeMap<String, Grupo>, somar: bool, maximo: usize) -> (Vec<Grupo>, bool) {
+    let mut lista: Vec<Grupo> = grupos.into_values().collect();
+    let maior = |g: &Grupo| g.soma.values().copied().max().unwrap_or(0);
+    lista.sort_by(|a, b| {
+        let peso = if somar {
+            maior(b).cmp(&maior(a))
+        } else {
+            std::cmp::Ordering::Equal
+        };
+        peso.then(b.contagem.cmp(&a.contagem))
+            .then(a.chave.cmp(&b.chave))
+    });
+    let cortados = lista.len() > maximo;
+    lista.truncate(maximo);
+    (lista, cortados)
 }
 
 /// Busca em largura por hiperarcos: de uma entidade, pelos acontecimentos que a citam, às outras entidades deles.
@@ -91,21 +179,72 @@ pub fn atravessar(
         desde: pedido.desde,
         ate: pedido.ate,
     };
+    // `com`: os acontecimentos que citam a entidade, pela vizinhança, antes de ler qualquer entrada.
+    let citam_com: Option<HashSet<String>> = pedido.com.as_ref().map(|com| {
+        vizinhanca
+            .ligacoes_de(com, &filtro)
+            .into_iter()
+            .map(|l| l.acontecimento)
+            .collect()
+    });
+    let mut tipos = pedido.tipos.clone();
+    tipos.sort();
+    tipos.dedup();
+    let ligacoes_de = |entidade: &str| -> Vec<crate::vizinhanca::Ligacao> {
+        if tipos.is_empty() {
+            return vizinhanca.ligacoes_de(entidade, &filtro);
+        }
+        tipos
+            .iter()
+            .flat_map(|t| {
+                let f = Filtro {
+                    tipo: Some(t.clone()),
+                    ..filtro.clone()
+                };
+                vizinhanca.ligacoes_de(entidade, &f)
+            })
+            .collect()
+    };
+    let mut grupos: BTreeMap<String, Grupo> = BTreeMap::new();
+    let mut vistos = 0usize;
+    let maximo_de_grupos = if pedido.maximo_de_grupos == 0 {
+        100
+    } else {
+        pedido.maximo_de_grupos
+    };
+    let fechar = |resultado: &mut Resultado, grupos: BTreeMap<String, Grupo>, vistos: usize| {
+        let fim_da_pagina = pedido.pular + orcamento.acontecimentos;
+        if vistos > fim_da_pagina {
+            resultado.proximo = Some(fim_da_pagina);
+        }
+        if let Some(a) = &pedido.agrupar {
+            (resultado.grupos, resultado.grupos_cortados) =
+                ordenar(grupos, a.somar.is_some(), maximo_de_grupos);
+        }
+    };
     let mut atravessados = HashSet::new();
     let mut fronteira = vec![pedido.origem.clone()];
     for salto in 1..=orcamento.saltos {
         if inicio.elapsed() >= orcamento.tempo {
             resultado.interrompida = Some(Interrupcao::Tempo);
+            fechar(&mut resultado, grupos, vistos);
             return Ok(resultado);
         }
         let mut proxima = Vec::new();
         for entidade in &fronteira {
-            for ligacao in vizinhanca.ligacoes_de(entidade, &filtro) {
+            for ligacao in ligacoes_de(entidade) {
                 if inicio.elapsed() >= orcamento.tempo {
                     resultado.interrompida = Some(Interrupcao::Tempo);
+                    fechar(&mut resultado, grupos, vistos);
                     return Ok(resultado);
                 }
                 if !permitidas.is_some_and(|p| p.contains(&ligacao.sensibilidade)) {
+                    continue;
+                }
+                if citam_com
+                    .as_ref()
+                    .is_some_and(|c| !c.contains(&ligacao.acontecimento))
+                {
                     continue;
                 }
                 if !atravessados.insert(ligacao.acontecimento.clone()) {
@@ -114,14 +253,21 @@ pub fn atravessar(
                 let Some(entrada) = eco.entrada(&ligacao.acontecimento)? else {
                     continue;
                 };
-                // O detalhe acompanha a lista: o mesmo limite, e entra antes de qualquer interrupção.
-                if resultado.acontecimentos.len() < orcamento.acontecimentos {
-                    resultado.acontecimentos.push(entrada.id.clone());
-                    if pedido.detalhe {
-                        resultado.detalhe.push(entrada.clone());
+                vistos += 1;
+                if let Some(a) = &pedido.agrupar {
+                    agrupar(&mut grupos, a, &entrada);
+                }
+                // A página: depois dos `pular` primeiros, até `acontecimentos`. O detalhe acompanha a lista, e entra
+                // antes de qualquer interrupção.
+                if vistos > pedido.pular {
+                    if resultado.acontecimentos.len() < orcamento.acontecimentos {
+                        resultado.acontecimentos.push(entrada.id.clone());
+                        if pedido.detalhe {
+                            resultado.detalhe.push(entrada.clone());
+                        }
+                    } else {
+                        resultado.acontecimentos_cortados = true;
                     }
-                } else {
-                    resultado.acontecimentos_cortados = true;
                 }
                 for vizinha in entrada.ligacoes().into_values() {
                     if resultado.entidades.contains_key(&vizinha) {
@@ -129,6 +275,7 @@ pub fn atravessar(
                     }
                     if resultado.entidades.len() >= orcamento.entidades {
                         resultado.interrompida = Some(Interrupcao::Entidades);
+                        fechar(&mut resultado, grupos, vistos);
                         return Ok(resultado);
                     }
                     resultado.entidades.insert(vizinha.clone(), salto);
@@ -142,5 +289,6 @@ pub fn atravessar(
         }
         fronteira = proxima;
     }
+    fechar(&mut resultado, grupos, vistos);
     Ok(resultado)
 }
