@@ -216,3 +216,48 @@ pub fn captura_da_compra() -> Value {
     json!({"tipo": "captura", "papeis": {"cartao": CARTAO, "reserva": RESERVA}, "dados": {"valor": brl(1800)},
            "autor": "sistema:autorizador", "proposito": "capturar_pagamento", "chave": "compra:1/captura"})
 }
+
+// ---------- a loja: o pedido pede reserva de estoque ao produto ----------
+
+pub fn un(q: i64) -> Value {
+    json!({"t": "quantia", "q": q, "u": "un"})
+}
+
+pub fn permissao(autor: &str, proposito: &str) -> Value {
+    json!({"texto": "Declarada no teste.", "autores": [autor], "proposito": proposito})
+}
+
+/// O domínio do compromisso interno (spec 14): o pedido pede reserva de estoque ao produto.
+pub fn dominio_da_loja() -> Value {
+    json!({
+        "propositos": {"atendimento": ["comum"]},
+        "relacoes": [
+            {"nome": "estoque", "significado": "Unidades disponíveis", "tipo": {"quantia": "un"}, "dona": "loja",
+             "invariantes": [{"nome": "estoque_nunca_negativo", "texto": "Estoque não fica negativo.",
+                              "comparacao": ">=", "limite": un(0)}]},
+            {"nome": "recusado_por", "significado": "Regra que recusou o pedido", "tipo": "texto", "dona": "loja"},
+            {"nome": "confirmado_por", "significado": "Reserva que confirmou o pedido", "tipo": "texto", "dona": "loja"}
+        ],
+        "tipos": [
+            {"nome": "abastecimento", "fonte": "loja", "papeis": ["produto"], "ancora": "produto",
+             "permissao": permissao("sistema:estoque", "abastecer"),
+             "efeitos": [{"papel": "produto", "relacao": "estoque", "operacao": "+=", "campo": "quantidade"}]},
+            {"nome": "pedido_feito", "fonte": "loja", "papeis": ["pedido", "produto"], "ancora": "pedido",
+             "permissao": permissao("sistema:checkout", "vender"),
+             "pedidos": [
+                 {"tipo": "reserva_de_estoque", "papeis": {"produto": "produto", "pedido": "pedido"},
+                  "dados": {"quantidade": "quantidade"}, "proposito": "reservar_estoque",
+                  "ao_recusar": "pedido_sem_estoque", "ao_aceitar": "pedido_confirmado"}
+             ]},
+            {"nome": "reserva_de_estoque", "fonte": "loja", "papeis": ["produto", "pedido"], "ancora": "produto",
+             "permissao": permissao("fonte:loja", "reservar_estoque"),
+             "efeitos": [{"papel": "produto", "relacao": "estoque", "operacao": "-=", "campo": "quantidade"}]},
+            {"nome": "pedido_sem_estoque", "fonte": "loja", "papeis": ["pedido"], "ancora": "pedido",
+             "permissao": permissao("fonte:loja", "responder_pedido"),
+             "efeitos": [{"papel": "pedido", "relacao": "recusado_por", "operacao": "=", "campo": "regra"}]},
+            {"nome": "pedido_confirmado", "fonte": "loja", "papeis": ["pedido"], "ancora": "pedido",
+             "permissao": permissao("fonte:loja", "responder_pedido"),
+             "efeitos": [{"papel": "pedido", "relacao": "confirmado_por", "operacao": "=", "campo": "aceito"}]}
+        ]
+    })
+}

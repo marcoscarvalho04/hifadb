@@ -22,6 +22,7 @@ use nucleo::dominio::FONTE_DO_CARTORIO;
 use nucleo::{
     Acontecimento, Cartorio, Decisao, Dominio, Encaminhador, Entrada, Inscricao, Interrupcao,
     Orcamento, Recusa, Resultado, Travessia, indice_da_particao, particao_do_acontecimento,
+    particoes_dos_pedidos,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -98,9 +99,63 @@ struct Contexto {
     eu: std::sync::OnceLock<std::sync::Weak<Contexto>>,
     /// O que o encaminhador ainda não leu, contado pela thread dele a cada volta.
     atraso_do_encaminhador: AtomicU64,
+    /// Quantas das escritas dos participantes foram decididas numa partição só (spec 39).
+    agrupamento: Agrupamento,
     /// As conexões guardadas com os outros nós (spec 32).
     cliente: Arc<http::Cliente>,
     atendidas: Arc<Atendidas>,
+}
+
+/// Os contadores do agrupamento desde que o nó subiu (spec 39, ARQUITETURA 15, questão 1).
+#[derive(Default)]
+struct Agrupamento {
+    aceitas: AtomicU64,
+    numa_particao: AtomicU64,
+    recusadas_por_particao_unica: AtomicU64,
+}
+
+/// A meta da ARQUITETURA (3.5): mais de 90% das escritas decididas numa partição só.
+const META_DO_AGRUPAMENTO: f64 = 0.9;
+
+impl Agrupamento {
+    /// Conta as decisões de um lote de participante: a escrita aceita é numa partição só quando todo pedido dela vai à
+    /// partição da âncora.
+    fn contar(&self, contexto: &Contexto, lote: &[Acontecimento], decisoes: &[Decisao]) {
+        let mapa = contexto.mapa.atual();
+        for (acontecimento, decisao) in lote.iter().zip(decisoes) {
+            match decisao {
+                Decisao::Aceita { .. } => {
+                    self.aceitas.fetch_add(1, Ordering::Relaxed);
+                    let ancora =
+                        particao_do_acontecimento(&contexto.dominio, mapa.totais(), acontecimento);
+                    let pedidos =
+                        particoes_dos_pedidos(&contexto.dominio, mapa.totais(), acontecimento);
+                    if ancora.is_ok_and(|a| pedidos.iter().all(|p| *p == a)) {
+                        self.numa_particao.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+                Decisao::Recusada(recusa) if recusa.regra == "particao_unica" => {
+                    self.recusadas_por_particao_unica
+                        .fetch_add(1, Ordering::Relaxed);
+                }
+                Decisao::Recusada(_) => {}
+            }
+        }
+    }
+
+    fn json(&self) -> Value {
+        let aceitas = self.aceitas.load(Ordering::Relaxed);
+        let numa_particao = self.numa_particao.load(Ordering::Relaxed);
+        let fracao = (aceitas > 0).then(|| numa_particao as f64 / aceitas as f64);
+        json!({
+            "aceitas": aceitas,
+            "numa_particao": numa_particao,
+            "recusadas_por_particao_unica": self.recusadas_por_particao_unica.load(Ordering::Relaxed),
+            "fracao": fracao,
+            "meta": META_DO_AGRUPAMENTO,
+            "abaixo_da_meta": fracao.is_some_and(|f| f < META_DO_AGRUPAMENTO),
+        })
+    }
 }
 
 /// As conexões que este nó atende. Ao parar, ele as fecha: um nó parado não responde mais por uma conexão que outro
@@ -268,6 +323,7 @@ impl Porta {
             parando: Arc::clone(&parando),
             eu: std::sync::OnceLock::new(),
             atraso_do_encaminhador: AtomicU64::new(0),
+            agrupamento: Agrupamento::default(),
             cliente,
             atendidas: Arc::clone(&atendidas),
         });
@@ -1096,6 +1152,7 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
             saude["atraso"]["avisos"] = json!(avisos);
             saude["atraso"]["encaminhador"] =
                 json!(contexto.atraso_do_encaminhador.load(Ordering::SeqCst));
+            saude["agrupamento"] = contexto.agrupamento.json();
             let mapa = contexto.mapa.atual();
             if !mapa.este().is_empty() {
                 saude["no"] = json!(mapa.este());
@@ -1496,6 +1553,9 @@ fn escrever(
         ));
     }
     let decisoes = decidir_nos_donos(contexto, &lote, matches!(quem, Quem::No))?;
+    if matches!(quem, Quem::Participante(_)) {
+        contexto.agrupamento.contar(contexto, &lote, &decisoes);
+    }
     Ok(decisoes.iter().map(decisao_json).collect())
 }
 

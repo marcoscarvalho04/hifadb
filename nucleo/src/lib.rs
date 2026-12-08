@@ -31,6 +31,7 @@ pub use consulta::{Interrupcao, Orcamento, Resultado, Travessia, atravessar};
 pub use dominio::Dominio;
 pub use ecossistema::{
     Ecossistema, Opcoes, Relogio, indice_da_particao, particao_do_acontecimento,
+    particoes_dos_pedidos,
 };
 pub use encaminhador::Encaminhador;
 pub use fluxo::{Leitor, Marca};
