@@ -158,6 +158,11 @@ estoque do fone X = 10.000
 Isso vale para todo estado **somável**: estoques, limites, saldos de conta corporativa, contadores. A divisão em cotas
 é decidida por entidade e pode ser ligada e desligada conforme a demanda.
 
+Pela porta (spec 40), o operador divide, junta e repõe com `POST /cotas`, e `GET /cotas` dá o saldo de cada cota e o
+total. Uma entidade está dividida quando outra cota dela tem saldo; a escrita de quem participa vai então às cotas,
+sem mudar nada do lado dele. O `/saude` aponta as entidades que passam de `limiar_de_cotas` escritas por segundo. Por
+ora as cotas de uma entidade ficam todas num nó.
+
 ---
 
 ## 4. O registro é o banco
@@ -412,11 +417,11 @@ As cinco questões que ficaram abertas no desenho, com a resposta escolhida pelo
    id da entidade: `reserva:R1@cartao:4411` fica na partição de `cartao:4411` (seção 3.5). **O agrupamento é fixo**,
    porque está no id e o id não muda. Quando o padrão de uso muda e o agrupamento deixa de ser bom, o que não agrupa
    segue por compromisso interno. A porta mede a fração das escritas decididas numa partição só e a mostra, para que
-   o operador veja quando ela cai abaixo da meta de 90%.
+   o operador veja quando ela cai abaixo da meta de 90% (spec 39, `agrupamento` no `/saude`).
 2. **Quando dividir em cotas.** O domínio declara quais relações somáveis admitem cotas (spec 16). **Quem liga,
    desliga e rebalanceia é o operador**, pela porta. A porta mede as escritas por segundo de cada entidade dessas
    relações e aponta as que passam de um limiar. Não há decisão automática que possa oscilar. O desequilíbrio entre
-   cotas custa tentativas a mais, e não recusas, porque a escrita numa cota esgotada tenta as outras.
+   cotas custa tentativas a mais, e não recusas, porque a escrita numa cota esgotada tenta as outras (spec 40).
 3. **Troca de decisor.** A réplica só decide depois de tomar uma época nova por arrendamento num lugar de criação
    exclusiva (specs 29 e 33). Quem perdeu a época para de decidir quando o arrendamento vence e não volta sozinho.
    Entre regiões, o lugar do arrendamento é um balde multirregional: é configuração, e não código.

@@ -151,3 +151,15 @@ e o orçamento padrão é o da decisão 6. Duas pedem spec:
 |---|---|---|
 | 39-medir-agrupamento | A porta mede e mostra a fração das escritas decididas numa partição só (meta de 90%) | 38 |
 | 40-cotas-pela-porta | Dividir, juntar e repor cotas pela porta; entidades acima de um limiar de escritas/s apontadas no `/saude` | 39 |
+
+### Decisões tomadas sem gate (quarta volta)
+
+1. **A fração do agrupamento conta desde que o nó subiu** (spec 39). Não há janela: quem quer a fração recente subtrai
+   duas leituras. Pedido a outra fonte, ou de partição que não se sabe, conta como outra partição.
+2. **As cotas de uma entidade ficam num nó só** (spec 40). A escrita numa entidade dividida usa `cotas::escrever` do
+   núcleo, que confere a chave em cada cota antes de tentar; com as cotas em nós diferentes, essa conferência pediria
+   uma ida a cada nó. Com uma cota em outro nó, `POST /cotas` responde 409.
+3. **Dividida não é estado gravado** (spec 40). Uma entidade está dividida quando outra cota dela tem saldo diferente
+   de zero; depois de juntar, ela volta sozinha à escrita comum.
+4. **O sinal das quentes usa janelas de 1 s e limiar de 500 escritas/s por omissão** (spec 40). O limiar vem da
+   configuração (`limiar_de_cotas`).
