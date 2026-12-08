@@ -150,7 +150,7 @@ fn c14_titular_esquecido_some_da_busca() {
         nucleo::Opcoes::default(),
     )
     .unwrap();
-    let mut escrever = |a: Value| {
+    let escrever = |eco: &mut Ecossistema, a: Value| {
         let a: nucleo::Acontecimento = serde_json::from_value(a).unwrap();
         assert!(eco.escrever(&a).unwrap().aceita());
     };
@@ -159,20 +159,34 @@ fn c14_titular_esquecido_some_da_busca() {
         ("apelidar", ANA, "Aninha"),
         ("nomear", BIA, "Bia Souza"),
     ] {
-        escrever(json!({"tipo": tipo, "papeis": {"cliente": cliente},
-            "dados": {"v": {"t": "texto", "v": texto}}, "autor": "sistema:banco", "proposito": "registrar"}));
+        escrever(
+            &mut eco,
+            json!({"tipo": tipo, "papeis": {"cliente": cliente},
+            "dados": {"v": {"t": "texto", "v": texto}}, "autor": "sistema:banco", "proposito": "registrar"}),
+        );
     }
     escrever(
+        &mut eco,
         json!({"tipo": "titular_esquecido", "papeis": {"titular": ANA},
         "dados": {"finalidades": {"t": "texto", "v": "todas"}, "base": {"t": "texto", "v": "pedido"}},
         "autor": "sistema:cofre", "proposito": "esquecer"}),
     );
-    let b = processada(&eco);
+    let mut b = processada(&eco);
     assert_eq!(
         achar(&b, "souza", "consultar"),
         [(BIA.into(), "nome".into())]
     );
     assert!(achar(&b, "aninha", "consultar").is_empty());
+    // Um valor do titular lido depois do esquecimento (outra partição pode entregá-lo depois) também não entra.
+    escrever(
+        &mut eco,
+        json!({"tipo": "apelidar", "papeis": {"cliente": ANA},
+        "dados": {"v": {"t": "texto", "v": "Aninha"}}, "autor": "sistema:banco", "proposito": "registrar"}),
+    );
+    b.processar_pendentes(&eco, usize::MAX).unwrap();
+    assert!(achar(&b, "aninha", "consultar").is_empty());
+    drop(b);
+    assert!(achar(&processada(&eco), "aninha", "consultar").is_empty());
     drop(eco);
     let _ = std::fs::remove_dir_all(&diretorio);
 }

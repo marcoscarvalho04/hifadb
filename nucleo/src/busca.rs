@@ -46,6 +46,8 @@ pub struct Busca {
     indexadas: HashSet<String>,
     propositos: HashMap<String, HashSet<String>>,
     vigentes: HashMap<(String, String), Vigente>,
+    /// Titulares esquecidos: um valor deles lido depois do esquecimento (de outra partição) também não entra.
+    esquecidos: HashSet<String>,
     por_palavra: HashMap<String, HashSet<(String, String)>>,
 }
 
@@ -102,6 +104,7 @@ impl Busca {
                 .collect(),
             propositos: dominio.propositos.clone(),
             vigentes: HashMap::new(),
+            esquecidos: HashSet::new(),
             por_palavra: HashMap::new(),
         };
         cortar_linha_incompleta(&caminho)?;
@@ -174,7 +177,11 @@ impl Busca {
     }
 
     fn aplicar(&mut self, linha: Linha) {
+        if self.esquecidos.contains(&linha.entidade) {
+            return;
+        }
         let Some(valor) = linha.valor else {
+            self.esquecidos.insert(linha.entidade.clone());
             let chaves: Vec<(String, String)> = self
                 .vigentes
                 .keys()
