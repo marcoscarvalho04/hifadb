@@ -222,19 +222,26 @@ impl Quentes {
         j
     }
 
+    /// O lote sem escrita aceita em relação com cotas não toma o lock.
     fn contar(&self, dominio: &Dominio, lote: &[Acontecimento], decisoes: &[Decisao]) {
+        let contadas: Vec<(String, String)> = lote
+            .iter()
+            .zip(decisoes)
+            .filter(|(_, decisao)| matches!(decisao, Decisao::Aceita { .. }))
+            .filter_map(|(acontecimento, _)| {
+                let (papel, relacao) = cotas::da_ancora(dominio, acontecimento)?;
+                Some((
+                    acontecimento.papeis.get(papel)?.clone(),
+                    relacao.to_string(),
+                ))
+            })
+            .collect();
+        if contadas.is_empty() {
+            return;
+        }
         let mut j = self.andar();
-        for (acontecimento, decisao) in lote.iter().zip(decisoes) {
-            if !matches!(decisao, Decisao::Aceita { .. }) {
-                continue;
-            }
-            if let Some((papel, relacao)) = cotas::da_ancora(dominio, acontecimento)
-                && let Some(entidade) = acontecimento.papeis.get(papel)
-            {
-                *j.aberta
-                    .entry((entidade.clone(), relacao.to_string()))
-                    .or_default() += 1;
-            }
+        for chave in contadas {
+            *j.aberta.entry(chave).or_default() += 1;
         }
     }
 

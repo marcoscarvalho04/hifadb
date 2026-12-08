@@ -164,6 +164,8 @@ struct Decisor {
     congeladas: BTreeSet<ParticaoId>,
     /// Até onde o destino de cada partição que sai já tem: o `desde` do último pedido de fluxo dele.
     copias: BTreeMap<ParticaoId, u64>,
+    /// Se alguma relação do domínio declara cotas: sem nenhuma, a escrita nem procura cotas (spec 40).
+    ha_cotas: bool,
 }
 
 fn texto(e: io::Error) -> String {
@@ -183,6 +185,11 @@ pub fn rodar(abertura: Abertura, ordens: Receiver<Ordem>, pronto: Sender<Result<
     let decisor = (|| -> io::Result<Decisor> {
         let papel = abertura.papel.clone();
         let totais = abertura.particoes.clone();
+        let ha_cotas = abertura
+            .dominio
+            .relacoes
+            .values()
+            .any(|r| r.cotas.is_some());
         let eco = Ecossistema::abrir_parte(
             &abertura.diretorio,
             abertura.dominio,
@@ -203,6 +210,7 @@ pub fn rodar(abertura: Abertura, ordens: Receiver<Ordem>, pronto: Sender<Result<
             recebendo: BTreeSet::new(),
             congeladas: BTreeSet::new(),
             copias: BTreeMap::new(),
+            ha_cotas,
         })
     })();
     let mut decisor = match decisor {
@@ -494,6 +502,9 @@ impl Decisor {
     /// O papel e a relação com que a escrita vai às cotas: a entidade do papel âncora está dividida, e todas as
     /// cotas são decididas aqui. Dividida é ter outra cota com saldo.
     fn nas_cotas(&self, acontecimento: &Acontecimento) -> Option<(String, String)> {
+        if !self.ha_cotas {
+            return None;
+        }
         let (papel, relacao) = cotas::da_ancora(&self.eco.dominio, acontecimento)?;
         let entidade = acontecimento.papeis.get(papel)?;
         let nomes = self.cotas_daqui(entidade, relacao).ok()?;
