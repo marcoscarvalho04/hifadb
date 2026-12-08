@@ -235,6 +235,18 @@ impl Busca {
         relacao: Option<&str>,
         maximo: usize,
     ) -> (Vec<Achado>, bool) {
+        self.buscar_onde(texto, proposito, relacao, maximo, &|_| true)
+    }
+
+    /// Como `buscar`, só com as entidades que `aceita` deixa passar; o máximo conta só essas (spec 48).
+    pub fn buscar_onde(
+        &self,
+        texto: &str,
+        proposito: &str,
+        relacao: Option<&str>,
+        maximo: usize,
+        aceita: &dyn Fn(&str) -> bool,
+    ) -> (Vec<Achado>, bool) {
         let pedidas = palavras(texto);
         let alcancadas = self.propositos.get(proposito);
         let mut conjuntos: Vec<&HashSet<(String, String)>> = Vec::new();
@@ -254,7 +266,8 @@ impl Busca {
                 continue;
             }
             let vigente = &self.vigentes[chave];
-            if !alcancadas.is_some_and(|a| a.contains(&vigente.sensibilidade)) {
+            if !alcancadas.is_some_and(|a| a.contains(&vigente.sensibilidade)) || !aceita(&chave.0)
+            {
                 continue;
             }
             let igual = vigente.palavras == pedidas;

@@ -68,14 +68,16 @@ class Ecossistema:
             "description": (
                 "Acha as entidades cujo valor vigente de uma relação de texto tem todas as palavras pedidas, sem "
                 "distinguir acento nem caixa (GET /buscar). Ex.: buscar('Acácio Favacho'), buscar('PLP 68/2024', "
-                "relacao='sigla'). `relacao` restringe a uma relação; `maximo` (padrão 50) limita os achados. Valor "
-                "igual ao texto vem primeiro."
+                "relacao='sigla'). `relacao` restringe a uma relação; `com` restringe às entidades que aparecem num "
+                "acontecimento junto dessa (as votações de uma proposição: com='proposicao:<id>'); `maximo` (padrão "
+                "50) limita os achados. Valor igual ao texto vem primeiro."
             ),
             "input_schema": {
                 "type": "object",
                 "properties": {
                     "texto": {"type": "string"},
                     "relacao": {"type": "string"},
+                    "com": {"type": "string"},
                     "maximo": {"type": "integer"},
                 },
                 "required": ["texto"],
@@ -111,8 +113,10 @@ class Ecossistema:
         {
             "name": "atravessar",
             "description": (
-                "Busca em largura a partir de uma entidade, pelos acontecimentos que a citam, até `saltos` de distância "
-                "(POST /atravessar). Devolve as entidades alcançadas (com o salto) e os acontecimentos atravessados; com "
+                "Busca em largura a partir de uma entidade (`origem`) ou de várias de uma vez (`origens`), pelos "
+                "acontecimentos que as citam, até `saltos` de distância (POST /atravessar). Com várias origens, cada "
+                "acontecimento conta uma vez, e `agrupar_por` dá o resultado de todas numa chamada só. "
+                "Devolve as entidades alcançadas (com o salto) e os acontecimentos atravessados; com "
                 "`detalhe`, as entradas completas desses acontecimentos (tipo, papéis, dados). `tipos`: só "
                 "acontecimentos desses tipos. `com`: só acontecimentos que também citam essa entidade (o voto de um "
                 "deputado numa votação: origem a votação, com o deputado). `acontecimentos` é o tamanho da página e "
@@ -126,6 +130,7 @@ class Ecossistema:
                 "type": "object",
                 "properties": {
                     "origem": {"type": "string"},
+                    "origens": {"type": "array", "items": {"type": "string"}},
                     "saltos": {"type": "integer"},
                     "detalhe": {"type": "boolean"},
                     "tipos": {"type": "array", "items": {"type": "string"}},
@@ -137,7 +142,7 @@ class Ecossistema:
                     "maximo_de_grupos": {"type": "integer"},
                     "entidades": {"type": "integer"},
                 },
-                "required": ["origem", "saltos", "detalhe"],
+                "required": ["saltos", "detalhe"],
                 "additionalProperties": False,
             },
             "strict": True,
@@ -196,7 +201,7 @@ class Ecossistema:
     def _executar(self, nome: str, entrada: dict) -> tuple[str, bool]:
         if nome == "buscar":
             parametros = {"texto": entrada["texto"], "proposito": PROPOSITO}
-            for campo in ("relacao", "maximo"):
+            for campo in ("relacao", "com", "maximo"):
                 if entrada.get(campo):
                     parametros[campo] = entrada[campo]
             status, corpo = self._pedir("GET", f"/buscar?{urllib.parse.urlencode(parametros)}")
@@ -212,9 +217,8 @@ class Ecossistema:
             caminho = "/ler" if nome == "ler" else "/por-que"
             status, corpo = self._pedir("GET", f"{caminho}?{consulta}")
         elif nome == "atravessar":
-            pedido = {"origem": entrada["origem"], "proposito": PROPOSITO, "saltos": entrada["saltos"],
-                      "detalhe": entrada["detalhe"]}
-            for campo in ("tipos", "com", "acontecimentos", "pular", "agrupar_por", "somar", "maximo_de_grupos",
+            pedido = {"proposito": PROPOSITO, "saltos": entrada["saltos"], "detalhe": entrada["detalhe"]}
+            for campo in ("origem", "origens", "tipos", "com", "acontecimentos", "pular", "agrupar_por", "somar", "maximo_de_grupos",
                           "entidades"):
                 if entrada.get(campo):
                     pedido[campo] = entrada[campo]

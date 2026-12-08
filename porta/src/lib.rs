@@ -967,6 +967,7 @@ fn resultado_json(r: &Resultado) -> Value {
         }),
         "ultimo_salto_completo": r.ultimo_salto_completo,
         "origem_sem_ligacoes": r.origem_sem_ligacoes,
+        "origens_sem_ligacoes": r.origens_sem_ligacoes,
         "proximo": r.proximo,
         "grupos": r.grupos.iter().map(|g| json!({
             "chave": g.chave, "contagem": g.contagem, "soma": g.soma,
@@ -980,7 +981,10 @@ fn resultado_json(r: &Resultado) -> Value {
 
 #[derive(Deserialize)]
 struct PedidoDeTravessia {
-    origem: String,
+    origem: Option<String>,
+    /// Mais origens (spec 48).
+    #[serde(default)]
+    origens: Vec<String>,
     proposito: String,
     saltos: Option<u32>,
     tempo_ms: Option<u64>,
@@ -1285,8 +1289,12 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
             let p: PedidoDeTravessia = corpo(pedido)?;
             quem.concedido(&p.proposito)?;
             let padrao = Orcamento::default();
+            if p.origem.is_none() && p.origens.is_empty() {
+                return Err((400, erro("falta a origem: origem ou origens")));
+            }
             let travessia = Travessia {
-                origem: p.origem,
+                origem: p.origem.unwrap_or_default(),
+                origens: p.origens,
                 proposito: p.proposito,
                 orcamento: Orcamento {
                     tempo: p.tempo_ms.map_or(padrao.tempo, Duration::from_millis),
@@ -1316,6 +1324,7 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
                 proposito: proposito.to_string(),
                 relacao: pedido.consulta.get("relacao").cloned(),
                 maximo: numero(pedido, "maximo", 50usize)?,
+                com: pedido.consulta.get("com").cloned(),
             };
             let (achados, cortado) = pedir(&contexto.leituras, |resposta| {
                 Leitura::Buscar(buscado, resposta)

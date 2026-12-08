@@ -239,3 +239,10 @@ def test_spec47_c5_mesmo_modelo_esforco_limites_e_sistema_do_sqlite():
     antes = subprocess.run(["git", "show", "a6da27f:exemplos/camara/agente.py"], cwd=RAIZ, capture_output=True,
                            check=True, text=True, encoding="utf-8").stdout
     assert agente.BASES["sqlite"] in antes
+
+
+def test_spec48_c11_com_e_origens_expostos():
+    por_nome = {d["name"]: d for d in ferramentas.Ecossistema.definicoes}
+    assert "com" in por_nome["buscar"]["input_schema"]["properties"]
+    assert "origens" in por_nome["atravessar"]["input_schema"]["properties"]
+    assert "`origens`" in agente.BASES["ecossistema"] and "`buscar` com `com`" in agente.BASES["ecossistema"]

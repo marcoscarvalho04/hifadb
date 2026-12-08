@@ -243,3 +243,13 @@ def test_spec46_c14_partido_na_colunar_e_salles_trocou(porta):
     assert salles[0]["contagem"] == 2
     assert salles[0]["ultimo"] == {"t": "referencia", "v": "partido:NOVO"}
     assert corpo["entidades"][0]["contagem"] >= 2
+
+
+def test_spec48_c10_varias_origens_numa_chamada(porta, carga):
+    from collections import Counter
+
+    votos = Counter(a["papeis"]["deputado"] for a in carga.acontecimentos if a["tipo"] == "voto_registrado")
+    dois = sorted(d for d, n in votos.items() if n == 4)[:2]
+    assert len(dois) == 2
+    r = atravessar(porta, origens=dois, tipos=["voto_registrado"], agrupar_por="papel:deputado")
+    assert {g["chave"]: g["contagem"] for g in r["grupos"]} == {dois[0]: 4, dois[1]: 4}

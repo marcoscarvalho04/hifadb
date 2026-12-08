@@ -49,7 +49,10 @@ entidade, ordenado, filtrado e somado). Para achar uma entidade de que você só
 parta do identificador e navegue pelas ligações. Uma entidade pode ter milhares de acontecimentos (uma votação tem
 centenas de votos): em vez de trazer tudo, filtre a travessia por `tipos` e por `com`, conte e some com `agrupar_por` e
 `somar`, e só traga o `detalhe` do que precisa ler, página por página. Para rankings e totais sobre muitas entidades
-(quem gastou mais, quem trocou de partido, quanto somam os deputados de um partido), use `agregar`.
+(quem gastou mais, quem trocou de partido, quanto somam os deputados de um partido), use `agregar`. Quando a pergunta
+é sobre várias entidades de uma vez (os deputados de um partido, as proposições de um autor), atravesse a partir de
+todas com `origens` e agrupe, em vez de uma chamada por entidade; para achar, entre as coisas ligadas a uma entidade,
+a que tem certas palavras (a votação em primeiro turno de uma proposição), use `buscar` com `com`.
 
 Relações que `ler` e `por_que` conhecem: nome, uf, partido (de deputado); total_de_despesas (de deputado, em centavos
 de BRL); sigla, ementa (de proposição); descricao_da_votacao, data_da_votacao, orgao_da_votacao (de votação);

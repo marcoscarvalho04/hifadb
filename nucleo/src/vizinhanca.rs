@@ -204,6 +204,29 @@ impl Vizinhanca {
         resultado
     }
 
+    /// O predicado "aparece num acontecimento junto de `com`", pelas ligações que as sensibilidades `alcancadas`
+    /// permitem, sem ler entrada nenhuma (spec 48).
+    pub fn junto_de<'a>(
+        &'a self,
+        com: &str,
+        alcancadas: Option<&'a HashSet<String>>,
+    ) -> impl Fn(&str) -> bool + 'a {
+        let permitida = move |l: &Ligacao| alcancadas.is_some_and(|a| a.contains(&l.sensibilidade));
+        let de_com: HashSet<String> = self
+            .ligacoes_de(com, &Filtro::default())
+            .into_iter()
+            .filter(|l| permitida(l))
+            .map(|l| l.acontecimento)
+            .collect();
+        move |entidade: &str| {
+            !de_com.is_empty()
+                && self
+                    .ligacoes_de(entidade, &Filtro::default())
+                    .iter()
+                    .any(|l| permitida(l) && de_com.contains(&l.acontecimento))
+        }
+    }
+
     /// Quantas ligações as consultas examinaram (spec 12, C10).
     pub fn ligacoes_examinadas(&self) -> u64 {
         self.examinadas.get()

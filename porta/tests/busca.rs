@@ -194,3 +194,28 @@ fn spec45_c12_travessia_seletiva_pela_porta() {
         "{r}"
     );
 }
+
+/// Spec 48, C5 e C9: `com` na busca e `origens` na travessia, pela porta.
+#[test]
+fn spec48_c5_c9_com_na_busca_e_origens_na_travessia() {
+    let (_a, mut c) = povoar();
+    // Cada acontecimento só cita um cliente: nenhum outro aparece junto de cliente:1.
+    let (status, r) = buscar(&mut c, "texto=acacio&com=cliente:1");
+    assert_eq!(status, 200, "{r}");
+    assert_eq!(
+        r["achados"],
+        json!([{"entidade": "cliente:1", "relacao": "nome", "valor": "Acácio Favacho"}])
+    );
+    let pedir = |c: &mut Cliente, corpo: Value| {
+        c.pedir("POST", "/atravessar", Some("t-banco"), Some(&corpo))
+    };
+    let (status, r) = pedir(
+        &mut c,
+        json!({"origens": ["cliente:1", "cliente:2", "cliente:9"], "proposito": "consultar", "saltos": 1}),
+    );
+    assert_eq!(status, 200, "{r}");
+    assert_eq!(r["origens_sem_ligacoes"], json!(["cliente:9"]));
+    assert_eq!(r["acontecimentos"].as_array().unwrap().len(), 2);
+    let (status, _) = pedir(&mut c, json!({"proposito": "consultar"}));
+    assert_eq!(status, 400);
+}

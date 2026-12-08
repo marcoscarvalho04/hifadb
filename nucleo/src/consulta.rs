@@ -37,6 +37,8 @@ impl Default for Orcamento {
 #[derive(Clone, Debug, Default)]
 pub struct Travessia {
     pub origem: String,
+    /// Mais origens, além de `origem` (spec 48); todas no salto 0.
+    pub origens: Vec<String>,
     pub proposito: String,
     pub orcamento: Orcamento,
     /// Só ligações com instante dentro do período, limites incluídos.
@@ -98,6 +100,8 @@ pub struct Resultado {
     pub ultimo_salto_completo: u32,
     /// Nenhum acontecimento que o propósito alcança cita a origem, em período nenhum: talvez ela não exista.
     pub origem_sem_ligacoes: bool,
+    /// As origens que nenhum acontecimento alcançável pelo propósito cita.
+    pub origens_sem_ligacoes: Vec<String>,
     /// O `pular` da página seguinte, quando há mais atravessados que a página.
     pub proximo: Option<usize>,
     /// Com `agrupar`: os grupos em ordem, até `maximo_de_grupos`.
@@ -157,11 +161,23 @@ pub fn atravessar(
         frescor: vizinhanca.frescor().clone(),
         ..Resultado::default()
     };
-    resultado.entidades.insert(pedido.origem.clone(), 0);
-    resultado.origem_sem_ligacoes = !vizinhanca
-        .ligacoes_de(&pedido.origem, &Filtro::default())
-        .iter()
-        .any(|l| permitidas.is_some_and(|p| p.contains(&l.sensibilidade)));
+    let mut origens: Vec<String> = Vec::new();
+    for o in std::iter::once(&pedido.origem).chain(&pedido.origens) {
+        if !o.is_empty() && !origens.contains(o) {
+            origens.push(o.clone());
+        }
+    }
+    for o in &origens {
+        resultado.entidades.insert(o.clone(), 0);
+        let citada = vizinhanca
+            .ligacoes_de(o, &Filtro::default())
+            .iter()
+            .any(|l| permitidas.is_some_and(|p| p.contains(&l.sensibilidade)));
+        if !citada {
+            resultado.origens_sem_ligacoes.push(o.clone());
+        }
+    }
+    resultado.origem_sem_ligacoes = resultado.origens_sem_ligacoes.len() == origens.len();
     let filtro = Filtro {
         tipo: None,
         desde: pedido.desde,
@@ -211,7 +227,7 @@ pub fn atravessar(
         }
     };
     let mut atravessados = HashSet::new();
-    let mut fronteira = vec![pedido.origem.clone()];
+    let mut fronteira = origens;
     for salto in 1..=orcamento.saltos {
         if inicio.elapsed() >= orcamento.tempo {
             resultado.interrompida = Some(Interrupcao::Tempo);

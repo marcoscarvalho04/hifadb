@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use nucleo::{
     Achado, Aviso, Avisos, Busca, Colunar, Inscricao, PorEntidade, Ranking, Resultado, Travessia,
-    Vizinhanca, atravessar,
+    Vista, Vizinhanca, atravessar,
 };
 
 use crate::decisor::{INTERVALO_DOS_LEITORES, Resposta};
@@ -47,6 +47,8 @@ pub struct Buscado {
     pub proposito: String,
     pub relacao: Option<String>,
     pub maximo: usize,
+    /// Só entidades que aparecem num acontecimento junto desta (spec 48).
+    pub com: Option<String>,
 }
 
 /// O que as leituras de uma volta pedem.
@@ -138,12 +140,26 @@ impl Leitores {
                     self.esperando.push((nome, desde, maximo, prazo, r));
                 }
                 Leitura::Buscar(b, r) => {
-                    let _ = r.send(Ok(self.busca.buscar(
-                        &b.texto,
-                        &b.proposito,
-                        b.relacao.as_deref(),
-                        b.maximo,
-                    )));
+                    let resposta = match &b.com {
+                        None => self.busca.buscar(
+                            &b.texto,
+                            &b.proposito,
+                            b.relacao.as_deref(),
+                            b.maximo,
+                        ),
+                        Some(com) => {
+                            let alcancadas = self.malha.dominio().propositos.get(&b.proposito);
+                            let aceita = self.vizinhanca.junto_de(com, alcancadas);
+                            self.busca.buscar_onde(
+                                &b.texto,
+                                &b.proposito,
+                                b.relacao.as_deref(),
+                                b.maximo,
+                                &aceita,
+                            )
+                        }
+                    };
+                    let _ = r.send(Ok(resposta));
                 }
                 Leitura::Agregar(pedido, r) => {
                     let _ = r.send(self.colunar.por_entidade(&pedido).map_err(texto));
