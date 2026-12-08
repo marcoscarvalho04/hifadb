@@ -47,6 +47,12 @@ travessia com `tipos`, `com`, páginas e grupos, e `/agregar` sobre a projeção
 chamadas por pergunta contra 2,3. Ainda custa mais achar uma votação pela descrição e atravessar a partir de muitas
 entidades ([medição](medicoes/2026-12-08-agente-2.md)).
 
+Nas specs 48 e 49, a busca passou a se restringir ao que está ligado a uma entidade (`com`), a travessia a partir de
+várias origens, a filtrar por valor de dado (`onde`, `exceto`) e, agrupando, a mandar só os grupos. Na quarta rodada,
+o ecossistema fez 25/25 com 2,2 chamadas por pergunta, as mesmas do SQLite, e US$ 0,54 contra US$ 0,31. O que ainda
+pesa é achar uma votação pela descrição: a busca exige todas as palavras
+([medição](medicoes/2026-12-08-agente-4.md)).
+
 ## A ordem
 
 | Spec | O que entrega | Fecha | Depende de |
