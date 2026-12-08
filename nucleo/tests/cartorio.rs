@@ -222,6 +222,29 @@ fn c6_passo_depois_de_desfeito_diverge() {
     assert_eq!(m.situacao(), texto("divergente"));
 }
 
+/// O pedido foi aceito antes da expiração, mas o cartório só o lê depois dela: entre nós, o passo de outra máquina chega
+/// atrasado. Ele não diverge: o acordo continua desfeito, e o pedido é compensado.
+#[test]
+fn c6_passo_anterior_lido_depois_de_desfeito_e_compensado() {
+    let mut m = Mundo::novo(true);
+    m.escrever(reserva(1800));
+    let antes_da_expiracao = m.agora.get();
+    m.expirar();
+    m.processar();
+    assert_eq!(m.situacao(), texto("desfeito"));
+    // O relógio do outro nó: o pedido tem instante anterior ao da expiração.
+    let depois = m.agora.get();
+    m.agora.set(antes_da_expiracao);
+    assert!(m.escrever(pedido()));
+    m.agora.set(depois);
+    m.processar();
+    assert_eq!(m.situacao(), texto("desfeito"));
+    assert_eq!(
+        m.eco.ler(PEDIDO, "pedido_vigente"),
+        Some(Valor::Booleano { v: false })
+    );
+}
+
 #[test]
 fn c7_cartorio_so_escreve_no_que_e_seu_ou_pede_ao_dono() {
     let mut m = Mundo::novo(true);

@@ -17,7 +17,9 @@ use serde_json::{Value, json};
 use varios_nos::*;
 
 const TOTAIS: [(&str, u32); 2] = [("banco", 1), ("marketplace", 1)];
-const DURACAO_MS: u64 = 600;
+/// A duração do arrendamento de `implantacao/config`, como em `replica.rs`: com 600 ms, uma máquina carregada atrasava
+/// a renovação além da folga, e o nó B se depunha no meio do teste.
+const DURACAO_MS: u64 = 2_000;
 
 struct Pasta(PathBuf);
 

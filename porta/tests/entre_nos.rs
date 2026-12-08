@@ -84,8 +84,10 @@ fn c1_no_mudo_nao_segura_as_escritas_locais() {
                        "dados": {"quantidade": un(1)}, "autor": "sistema:checkout", "proposito": "vender"});
     let (status, corpo) = escrever(&a, "t-checkout", &outro);
     assert_eq!(status, 200, "{corpo}");
+    // Preso ao nó mudo, a escrita esperaria a espera por outro nó (40 s); 5 s separam os dois casos mesmo com a
+    // máquina carregada.
     assert!(
-        inicio.elapsed() < Duration::from_secs(1),
+        inicio.elapsed() < Duration::from_secs(5),
         "{:?}",
         inicio.elapsed()
     );
@@ -196,7 +198,8 @@ fn c8_fluxo_com_token_dos_nos_traz_entradas_e_total() {
         None,
     );
     assert_eq!(status, 200, "{corpo}");
-    assert_eq!(corpo["total"], json!(1));
+    // A resposta ao pedido (`pedido_confirmado`) cai na mesma partição e pode já ter chegado.
+    assert!(corpo["total"].as_u64().unwrap() >= 1, "{corpo}");
     assert_eq!(corpo["entradas"][0]["tipo"], json!("pedido_feito"));
 }
 

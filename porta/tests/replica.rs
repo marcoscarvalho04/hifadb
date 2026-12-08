@@ -12,7 +12,9 @@ use porta::arrendamento::{Candidata, ConfiguracaoDeArrendamento};
 use porta::{Configuracao, Origem, Participante, Porta};
 use serde_json::{Value, json};
 
-const DURACAO_MS: u64 = 600;
+/// A duração do arrendamento de `implantacao/config`. Com 600 ms, uma máquina carregada atrasava a renovação além da
+/// folga, e o decisor se depunha no meio do teste, como deve: o prazo curto testava a máquina, e não a troca.
+const DURACAO_MS: u64 = 2_000;
 
 struct Pasta(PathBuf);
 

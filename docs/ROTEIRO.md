@@ -168,3 +168,10 @@ e o orçamento padrão é o da decisão 6. Duas pedem spec:
    pela porta.
 6. **A segunda região da rodada é `us-east1`** (spec 41). Com as duas regiões nos EUA, o balde `US` sobrevive à perda
    de qualquer uma delas, como pede a resposta da questão 3 (ARQUITETURA 15).
+7. **Um passo lido depois do desfazimento, mas anterior a ele, não diverge** (pendências, depois da spec 41). Entre
+   nós, o pedido de outra máquina pode chegar ao cartório depois da expiração da reserva, tendo sido aceito antes dela.
+   Pela ordem dos instantes ele já estava feito quando o acordo se desfez: o acordo continua `desfeito`, e a
+   compensação sai de novo com ele (as chaves de idempotência evitam segundo efeito). `divergente` fica para o passo
+   aceito depois do desfazimento (spec 15, C6). Os testes de arrendamento passaram a usar 2 s em vez de 600 ms, e os
+   endereços dos testes entre nós saem de uma faixa fora das portas efêmeras: sob carga, os prazos curtos depunham o
+   decisor e uma porta efêmera solta podia ser tomada antes de o nó subir.

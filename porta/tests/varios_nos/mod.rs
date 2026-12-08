@@ -6,7 +6,7 @@ use std::fs;
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -18,12 +18,19 @@ use crate::comum::*;
 
 pub const TOKEN_DOS_NOS: &str = "t-nos";
 
+/// Um endereço para um nó subir depois. A porta vem de uma faixa fora das efêmeras: uma porta efêmera solta aqui
+/// podia ser tomada pela conexão de saída de outro teste antes de o nó subir (AddrInUse). Cada processo de teste começa
+/// num ponto da faixa tirado do seu pid, e a porta só é dada se ainda dá para abri-la.
 pub fn endereco_livre() -> String {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .to_string()
+    static PROXIMA: AtomicU32 = AtomicU32::new(0);
+    let inicio = 20_000 + (std::process::id() % 400) * 50;
+    loop {
+        let porta = 20_000 + (inicio - 20_000 + PROXIMA.fetch_add(1, Ordering::SeqCst)) % 20_000;
+        let endereco = format!("127.0.0.1:{porta}");
+        if TcpListener::bind(&endereco).is_ok() {
+            return endereco;
+        }
+    }
 }
 
 pub fn participante(nome: &str) -> Participante {

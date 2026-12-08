@@ -41,6 +41,9 @@ pub struct Acordo {
     pub gravacoes: u32,
     pub inicio: i64,
     pub compensado: bool,
+    /// O instante do que desfez o acordo. Um passo de antes dele, lido depois, não diverge: é compensado.
+    #[serde(default)]
+    pub desfeito_em: Option<i64>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -152,7 +155,7 @@ impl Cartorio {
                 instante,
             },
         );
-        desfazer(a);
+        desfazer(a, instante);
         self.gravar(eco)
     }
 
@@ -199,6 +202,7 @@ impl Cartorio {
                 gravacoes: 0,
                 inicio: instante,
                 compensado: false,
+                desfeito_em: None,
             })
     }
 
@@ -266,7 +270,16 @@ impl Cartorio {
             instante: entrada.instante,
         };
         a.passos.insert(nome.into(), passo.clone());
-        a.situacao = if a.situacao == DESFEITO || a.situacao == DIVERGENTE {
+        // Entre nós, o passo de outra máquina pode chegar depois do que desfez o acordo, tendo acontecido antes. Pela
+        // ordem dos instantes ele é um passo já feito quando o acordo se desfez: as compensações saem de novo, agora
+        // com ele, e as chaves de idempotência fazem as que já saíram não terem segundo efeito.
+        let anterior_ao_desfazimento = a.situacao == DESFEITO
+            && a.desfeito_em
+                .is_some_and(|desfeito| entrada.instante < desfeito);
+        a.situacao = if anterior_ao_desfazimento {
+            a.compensado = false;
+            DESFEITO.into()
+        } else if a.situacao == DESFEITO || a.situacao == DIVERGENTE {
             DIVERGENTE.into()
         } else if a.passos.len() == total && a.passos.values().all(|p| p.aceito) {
             CONFIRMADO.into()
@@ -292,7 +305,7 @@ impl Cartorio {
         }
         for acordo in desfeitos {
             if let Some(a) = self.estado.acordos.get_mut(&acordo) {
-                desfazer(a);
+                desfazer(a, entrada.instante);
             }
         }
     }
@@ -331,10 +344,12 @@ impl Cartorio {
     }
 }
 
-/// Recusado ou desfeito por um acontecimento da parte: o acordo se desfaz, a menos que já seja divergente.
-fn desfazer(acordo: &mut Acordo) {
+/// Recusado ou desfeito por um acontecimento da parte, no `instante`: o acordo se desfaz, a menos que já seja
+/// divergente.
+fn desfazer(acordo: &mut Acordo, instante: i64) {
     if acordo.situacao != DIVERGENTE {
         acordo.situacao = DESFEITO.into();
+        acordo.desfeito_em = Some(acordo.desfeito_em.map_or(instante, |d| d.min(instante)));
     }
 }
 
