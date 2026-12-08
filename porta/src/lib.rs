@@ -22,7 +22,7 @@ use nucleo::cotas;
 use nucleo::dominio::{FONTE_DO_CARTORIO, PROPOSITO_DAS_COTAS};
 use nucleo::{
     Acontecimento, Cartorio, Chave, Decisao, Dominio, Encaminhador, Entrada, Inscricao,
-    Interrupcao, Orcamento, Recusa, Resultado, Travessia, indice_da_particao,
+    Interrupcao, Orcamento, PorEntidade, Recusa, Resultado, Travessia, indice_da_particao,
     particao_do_acontecimento, particoes_dos_pedidos,
 };
 use serde::Deserialize;
@@ -1204,6 +1204,7 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
         "/por-que",
         "/atravessar",
         "/buscar",
+        "/agregar",
         "/inscrever",
         "/avisos",
         "/saude",
@@ -1321,6 +1322,66 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
             })?;
             Ok((200, json!({"achados": achados, "cortado": cortado})))
         }
+        ("GET", "/agregar") => {
+            let proposito = parametro(pedido, "proposito")?;
+            quem.concedido(proposito)?;
+            let relacao = parametro(pedido, "relacao")?;
+            if !contexto
+                .dominio
+                .relacoes
+                .get(relacao)
+                .is_some_and(|r| r.colunar())
+            {
+                return Err((
+                    400,
+                    erro(&format!(
+                        "a relação {relacao} não está na projeção colunar: só as de perfil de uso quente_pontual ou historico_analitico"
+                    )),
+                ));
+            }
+            let ordem = match pedido.consulta.get("ordem").map(String::as_str) {
+                None | Some("entidade") => nucleo::Ordem::Entidade,
+                Some("valor") => nucleo::Ordem::Valor,
+                Some("contagem") => nucleo::Ordem::Contagem,
+                Some(_) => return Err((400, erro("ordem é entidade, valor ou contagem"))),
+            };
+            let instante = |nome: &str| -> Result<Option<i64>, Saida> {
+                pedido
+                    .consulta
+                    .get(nome)
+                    .map(|v| {
+                        v.parse()
+                            .map_err(|_| (400, erro(&format!("{nome} não é número"))))
+                    })
+                    .transpose()
+            };
+            let por_entidade = PorEntidade {
+                relacao: relacao.to_string(),
+                proposito: proposito.to_string(),
+                desde: instante("desde")?,
+                ate: instante("ate")?,
+                valor: pedido.consulta.get("valor").cloned(),
+                entidades: pedido
+                    .consulta
+                    .get("entidades")
+                    .map(|e| e.split(',').map(|s| s.trim().to_string()).collect()),
+                ordem,
+                maximo: numero(pedido, "maximo", 50usize)?,
+            };
+            let r = pedir(&contexto.leituras, |resposta| {
+                Leitura::Agregar(por_entidade, resposta)
+            })?;
+            Ok((
+                200,
+                json!({
+                    "entidades": r.entidades.iter().map(|v| json!({
+                        "entidade": v.entidade, "ultimo": v.ultimo, "contagem": v.contagem, "instante": v.instante,
+                    })).collect::<Vec<_>>(),
+                    "cortado": r.cortado,
+                    "total": {"entidades": r.total_de_entidades, "soma": r.soma},
+                }),
+            ))
+        }
         ("POST", "/inscrever") => {
             let participante = quem.participante()?;
             let inscricao: Inscricao = corpo(pedido)?;
@@ -1347,10 +1408,11 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
         }
         ("GET", "/saude") => {
             let mut saude = pedir(ordens, Ordem::Saude)?;
-            let (vizinhanca, avisos, busca) = pedir(&contexto.leituras, Leitura::Atrasos)?;
-            saude["atraso"]["vizinhanca"] = json!(vizinhanca);
-            saude["atraso"]["busca"] = json!(busca);
-            saude["atraso"]["avisos"] = json!(avisos);
+            let atrasos = pedir(&contexto.leituras, Leitura::Atrasos)?;
+            saude["atraso"]["vizinhanca"] = json!(atrasos.vizinhanca);
+            saude["atraso"]["busca"] = json!(atrasos.busca);
+            saude["atraso"]["colunar"] = json!(atrasos.colunar);
+            saude["atraso"]["avisos"] = json!(atrasos.avisos);
             saude["atraso"]["encaminhador"] =
                 json!(contexto.atraso_do_encaminhador.load(Ordering::SeqCst));
             saude["agrupamento"] = contexto.agrupamento.json();

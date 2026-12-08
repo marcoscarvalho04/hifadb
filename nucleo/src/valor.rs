@@ -25,6 +25,18 @@ impl Valor {
         }
     }
 
+    /// O valor como chave de grupo ou de filtro: texto e referência como estão, booleano `true`/`false`, instante como
+    /// número, quantia como número e unidade (`1500 BRL`). Registro não tem chave.
+    pub fn chave(&self) -> Option<String> {
+        Some(match self {
+            Valor::Texto { v } | Valor::Referencia { v } => v.clone(),
+            Valor::Booleano { v } => v.to_string(),
+            Valor::Instante { v } => v.to_string(),
+            Valor::Quantia { q, u } => format!("{q} {u}"),
+            Valor::Registro { .. } => return None,
+        })
+    }
+
     pub fn nome_do_tipo(&self) -> String {
         match self {
             Valor::Quantia { u, .. } => format!("quantia({u})"),

@@ -7,7 +7,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Instant;
 
 use nucleo::{
-    Achado, Aviso, Avisos, Busca, Inscricao, Resultado, Travessia, Vizinhanca, atravessar,
+    Achado, Aviso, Avisos, Busca, Colunar, Inscricao, PorEntidade, Ranking, Resultado, Travessia,
+    Vizinhanca, atravessar,
 };
 
 use crate::decisor::{INTERVALO_DOS_LEITORES, Resposta};
@@ -23,11 +24,21 @@ pub enum Leitura {
     Avisos(String, u64, usize, Instant, Resposta<Vec<Aviso>>),
     /// Texto, propósito, relação, máximo: os achados e se havia mais (spec 44).
     Buscar(Buscado, Resposta<(Vec<Achado>, bool)>),
-    /// O que a vizinhança, os avisos e a busca ainda não leram.
-    Atrasos(Resposta<(u64, u64, u64)>),
+    /// O agregado por entidade de uma relação, da projeção colunar (spec 46).
+    Agregar(PorEntidade, Resposta<Ranking>),
+    /// O que a vizinhança, os avisos, a busca e a colunar ainda não leram.
+    Atrasos(Resposta<Atrasos>),
     /// O decisor sincronizou escritas ou aplicou fluxo: os leitores andam já, sem esperar o intervalo (spec 35).
     Acordar,
     Parar,
+}
+
+/// O que cada leitor ainda não leu.
+pub struct Atrasos {
+    pub vizinhanca: u64,
+    pub avisos: u64,
+    pub busca: u64,
+    pub colunar: u64,
 }
 
 /// Um pedido de busca: texto, propósito, relação e máximo.
@@ -53,6 +64,7 @@ pub struct Leitores {
     vizinhanca: Vizinhanca,
     avisos: Avisos,
     busca: Busca,
+    colunar: Colunar,
     esperando: Vec<Espera>,
 }
 
@@ -67,6 +79,7 @@ impl Leitores {
             vizinhanca: Vizinhanca::abrir(&malha, PARTES_DA_VIZINHANCA)?,
             avisos: Avisos::abrir(&malha)?,
             busca: Busca::abrir(&malha)?,
+            colunar: Colunar::abrir(&malha)?,
             malha,
             esperando: Vec::new(),
         })
@@ -91,6 +104,7 @@ impl Leitores {
                 let _ = self.avisos.processar_pendentes(&self.malha, 10_000);
                 let _ = self.vizinhanca.processar_pendentes(&self.malha, 10_000);
                 let _ = self.busca.processar_pendentes(&self.malha, 10_000);
+                let _ = self.colunar.processar_pendentes(&self.malha, 10_000);
                 ultima_volta = Some(Instant::now());
             } else if acordar && self.avisos.tem_inscritos() {
                 // A escrita acorda só os avisos, e só com alguém inscrito: cada volta de um leitor grava no disco
@@ -131,12 +145,16 @@ impl Leitores {
                         b.maximo,
                     )));
                 }
+                Leitura::Agregar(pedido, r) => {
+                    let _ = r.send(self.colunar.por_entidade(&pedido).map_err(texto));
+                }
                 Leitura::Atrasos(r) => {
-                    let _ = r.send(Ok((
-                        self.vizinhanca.atraso(&self.malha),
-                        self.avisos.atraso(&self.malha),
-                        self.busca.atraso(&self.malha),
-                    )));
+                    let _ = r.send(Ok(Atrasos {
+                        vizinhanca: self.vizinhanca.atraso(&self.malha),
+                        avisos: self.avisos.atraso(&self.malha),
+                        busca: self.busca.atraso(&self.malha),
+                        colunar: self.colunar.atraso(&self.malha),
+                    }));
                 }
                 Leitura::Acordar => pedidos.acordar = true,
                 Leitura::Parar => pedidos.parar = true,

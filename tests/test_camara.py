@@ -224,3 +224,22 @@ def test_spec45_c13_voto_de_um_deputado_e_contagem_por_voto(porta, carga):
     votos = sum(1 for a in carga.acontecimentos
                 if a["tipo"] == "voto_registrado" and a["papeis"]["votacao"] == VOTACAO)
     assert votos > 100 and sum(g["contagem"] for g in r["grupos"]) == votos
+
+
+def test_spec46_c14_partido_na_colunar_e_salles_trocou(porta):
+    import urllib.parse
+
+    consulta = urllib.parse.urlencode({"relacao": "partido", "ordem": "contagem", "maximo": 500,
+                                       "proposito": "consultar"})
+    prazo = time.monotonic() + 30
+    while True:
+        status, corpo = carregar.Porta(porta, "t-agente-camara").pedir("GET", f"/agregar?{consulta}")
+        assert status == 200, corpo
+        salles = [e for e in corpo["entidades"] if e["entidade"] == SALLES]
+        if salles:
+            break
+        assert time.monotonic() < prazo, corpo
+        time.sleep(0.2)
+    assert salles[0]["contagem"] == 2
+    assert salles[0]["ultimo"] == {"t": "referencia", "v": "partido:NOVO"}
+    assert corpo["entidades"][0]["contagem"] >= 2

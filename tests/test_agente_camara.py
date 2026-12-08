@@ -80,7 +80,7 @@ def test_c13_sqlite_de_ponta_a_ponta(sqlite_do_recorte):
 
 
 def test_c3_ecossistema_so_tem_buscar_ler_por_que_e_atravessar():
-    assert [d["name"] for d in ferramentas.Ecossistema.definicoes] == ["buscar", "ler", "por_que", "atravessar"]
+    assert [d["name"] for d in ferramentas.Ecossistema.definicoes] == ["buscar", "ler", "por_que", "atravessar", "agregar"]
     assert ferramentas.TOKEN == "t-agente-camara"
 
 
@@ -196,3 +196,8 @@ def test_spec45_c14_atravessar_expoe_filtros_e_agrupamento():
     atravessar = next(d for d in ferramentas.Ecossistema.definicoes if d["name"] == "atravessar")
     assert {"tipos", "com", "pular", "agrupar_por", "somar"} <= set(atravessar["input_schema"]["properties"])
     assert "`agrupar_por`" in agente.BASES["ecossistema"] and "`com`" in agente.BASES["ecossistema"]
+
+
+def test_spec46_c15_agregar_e_o_sistema_diz_quando_usar():
+    assert "agregar" in [d["name"] for d in ferramentas.Ecossistema.definicoes]
+    assert "use `agregar`" in agente.BASES["ecossistema"]

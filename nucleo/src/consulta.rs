@@ -107,21 +107,10 @@ pub struct Resultado {
     pub frescor: BTreeMap<(String, u32), Marca>,
 }
 
-/// A chave de um valor num grupo: texto e referência como estão, o resto como número ou booleano.
-fn chave_do_valor(valor: &Valor) -> Option<String> {
-    Some(match valor {
-        Valor::Texto { v } | Valor::Referencia { v } => v.clone(),
-        Valor::Booleano { v } => v.to_string(),
-        Valor::Instante { v } => v.to_string(),
-        Valor::Quantia { q, u } => format!("{q} {u}"),
-        Valor::Registro { .. } => return None,
-    })
-}
-
 fn agrupar(grupos: &mut BTreeMap<String, Grupo>, agrupamento: &Agrupamento, entrada: &Entrada) {
     let chave = match &agrupamento.por {
         Chave::Papel(p) => entrada.ligacoes().remove(p),
-        Chave::Dado(d) => entrada.dados.get(d).and_then(chave_do_valor),
+        Chave::Dado(d) => entrada.dados.get(d).and_then(Valor::chave),
     };
     let Some(chave) = chave else {
         return;

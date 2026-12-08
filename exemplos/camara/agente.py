@@ -44,10 +44,12 @@ BASES = {
 Os dados estão num banco de acontecimentos que você consulta por estas ferramentas: `buscar` (as entidades cujo
 valor de texto, como nome, sigla ou descrição, tem as palavras pedidas), `ler` (o valor vigente de uma relação de uma
 entidade), `por_que` (o acontecimento que produziu esse valor) e `atravessar` (as entidades e os acontecimentos
-ligados a uma entidade, a até N saltos). Para achar uma entidade de que você só sabe o nome, use `buscar`; depois,
+ligados a uma entidade, a até N saltos) e `agregar` (o último valor de partido ou total_de_despesas de cada
+entidade, ordenado, filtrado e somado). Para achar uma entidade de que você só sabe o nome, use `buscar`; depois,
 parta do identificador e navegue pelas ligações. Uma entidade pode ter milhares de acontecimentos (uma votação tem
 centenas de votos): em vez de trazer tudo, filtre a travessia por `tipos` e por `com`, conte e some com `agrupar_por` e
-`somar`, e só traga o `detalhe` do que precisa ler, página por página.
+`somar`, e só traga o `detalhe` do que precisa ler, página por página. Para rankings e totais sobre muitas entidades
+(quem gastou mais, quem trocou de partido, quanto somam os deputados de um partido), use `agregar`.
 
 Relações que `ler` e `por_que` conhecem: nome, uf, partido (de deputado); total_de_despesas (de deputado, em centavos
 de BRL); sigla, ementa (de proposição); descricao_da_votacao, data_da_votacao, orgao_da_votacao (de votação);

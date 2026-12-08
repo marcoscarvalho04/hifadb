@@ -10,14 +10,14 @@
   "relacoes": [
     {"nome": "nome", "significado": "Nome parlamentar do deputado", "tipo": "texto", "dona": "cadastro"},
     {"nome": "uf", "significado": "Unidade da federação pela qual o deputado foi eleito", "tipo": "texto", "dona": "cadastro"},
-    {"nome": "partido", "significado": "Partido em que o deputado está filiado agora", "tipo": {"referencia": "partido"}, "dona": "cadastro"},
+    {"nome": "partido", "significado": "Partido em que o deputado está filiado agora", "tipo": {"referencia": "partido"}, "dona": "cadastro", "perfil_de_uso": "historico_analitico"},
     {"nome": "sigla", "significado": "Tipo, número e ano da proposição, como PL 2597/2024", "tipo": "texto", "dona": "legislativo"},
     {"nome": "ementa", "significado": "Resumo oficial do que a proposição propõe", "tipo": "texto", "dona": "legislativo", "perfil_de_uso": "textual"},
     {"nome": "descricao_da_votacao", "significado": "O que foi votado e o resultado, nas palavras da Câmara", "tipo": "texto", "dona": "legislativo"},
     {"nome": "data_da_votacao", "significado": "Quando a votação aconteceu", "tipo": "instante", "dona": "legislativo"},
     {"nome": "orgao_da_votacao", "significado": "Sigla do órgão onde a votação aconteceu, como PLEN ou CCJC", "tipo": "texto", "dona": "legislativo"},
     {"nome": "nome_do_fornecedor", "significado": "Nome do fornecedor de uma despesa da cota parlamentar", "tipo": "texto", "dona": "despesas"},
-    {"nome": "total_de_despesas", "significado": "Soma das despesas líquidas da cota parlamentar do deputado em 2024", "tipo": {"quantia": "BRL"}, "dona": "despesas"}
+    {"nome": "total_de_despesas", "significado": "Soma das despesas líquidas da cota parlamentar do deputado em 2024", "tipo": {"quantia": "BRL"}, "dona": "despesas", "perfil_de_uso": "quente_pontual"}
   ],
   "tipos": [
     {

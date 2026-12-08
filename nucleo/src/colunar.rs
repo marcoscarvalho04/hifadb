@@ -12,10 +12,10 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::acontecimento::Entrada;
-use crate::ecossistema::Ecossistema;
 use crate::fluxo::{Leitor, Marca};
 use crate::segmentos::gravar_atomicamente;
 use crate::valor::Valor;
+use crate::vista::Vista;
 
 const DIA: i64 = 86_400_000;
 
@@ -40,6 +40,51 @@ pub struct Totais {
 pub struct Agregado {
     pub contagem: u64,
     pub por_unidade: BTreeMap<String, Totais>,
+}
+
+/// Em que ordem as entidades de um agregado por entidade vêm (spec 46).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Ordem {
+    #[default]
+    Entidade,
+    /// Do maior último valor quantia para o menor.
+    Valor,
+    /// Da maior contagem para a menor.
+    Contagem,
+}
+
+/// O agregado por entidade de uma relação: o que se quer.
+#[derive(Clone, Debug, Default)]
+pub struct PorEntidade {
+    pub relacao: String,
+    pub proposito: String,
+    pub desde: Option<i64>,
+    pub ate: Option<i64>,
+    /// Só as entidades cujo último valor tem esta chave (`Valor::chave`).
+    pub valor: Option<String>,
+    /// Só estas entidades.
+    pub entidades: Option<BTreeSet<String>>,
+    pub ordem: Ordem,
+    pub maximo: usize,
+}
+
+/// Uma entidade no agregado: o último valor, quantas afirmações e o instante da última.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Vigente {
+    pub entidade: String,
+    pub ultimo: Valor,
+    pub contagem: u64,
+    pub instante: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Ranking {
+    pub entidades: Vec<Vigente>,
+    pub cortado: bool,
+    /// Quantas entidades passaram nos filtros, também as que ficaram fora do máximo.
+    pub total_de_entidades: u64,
+    /// Unidade -> soma dos últimos valores quantia das entidades que passaram nos filtros.
+    pub soma: BTreeMap<String, i64>,
 }
 
 /// Uma quantia vira `[q, unidade]`; o resto fica como `Valor`.
@@ -187,7 +232,7 @@ pub struct Colunar {
 }
 
 impl Colunar {
-    pub fn abrir(eco: &Ecossistema) -> io::Result<Colunar> {
+    pub fn abrir(eco: &(impl Vista + ?Sized)) -> io::Result<Colunar> {
         let diretorio = eco.diretorio().join("colunar");
         fs::create_dir_all(&diretorio)?;
         let caminho = diretorio.join("estado.json");
@@ -200,9 +245,9 @@ impl Colunar {
             leitor: Leitor::abrir(eco, "colunar")?,
             diretorio,
             estado,
-            propositos: eco.dominio.propositos.clone(),
+            propositos: eco.dominio().propositos.clone(),
             colunares: eco
-                .dominio
+                .dominio()
                 .relacoes
                 .values()
                 .filter(|r| r.colunar())
@@ -216,7 +261,7 @@ impl Colunar {
         self.leitor.frescor()
     }
 
-    pub fn atraso(&self, eco: &Ecossistema) -> u64 {
+    pub fn atraso(&self, eco: &(impl Vista + ?Sized)) -> u64 {
         self.leitor.atraso(eco)
     }
 
@@ -226,7 +271,11 @@ impl Colunar {
     }
 
     /// Lê até `maximo` entradas por partição, grava os segmentos tocados e só então confirma a posição.
-    pub fn processar_pendentes(&mut self, eco: &Ecossistema, maximo: usize) -> io::Result<u64> {
+    pub fn processar_pendentes(
+        &mut self,
+        eco: &(impl Vista + ?Sized),
+        maximo: usize,
+    ) -> io::Result<u64> {
         let mut entradas = Vec::new();
         let colunares = &self.colunares;
         let resultado = self
@@ -396,6 +445,81 @@ impl Colunar {
             }
         }
         Ok(linhas)
+    }
+
+    /// Se a relação está na projeção (perfil `quente_pontual` ou `historico_analitico`).
+    pub fn tem(&self, relacao: &str) -> bool {
+        self.colunares.contains(relacao)
+    }
+
+    /// Por entidade, o último valor da relação e quantas afirmações ela teve, filtrado, ordenado e somado. Um titular
+    /// esquecido virou anônimo e não entra.
+    pub fn por_entidade(&self, pedido: &PorEntidade) -> io::Result<Ranking> {
+        let (desde, ate) = (
+            pedido.desde.unwrap_or(i64::MIN),
+            pedido.ate.unwrap_or(i64::MAX),
+        );
+        let mut vigentes: BTreeMap<String, Vigente> = BTreeMap::new();
+        for linha in self.linhas(&pedido.relacao, &pedido.proposito, desde, ate)? {
+            if linha.entidade.starts_with("anonimo:") {
+                continue;
+            }
+            match vigentes.get_mut(&linha.entidade) {
+                Some(v) => {
+                    v.contagem += 1;
+                    if linha.instante >= v.instante {
+                        v.instante = linha.instante;
+                        v.ultimo = linha.valor;
+                    }
+                }
+                None => {
+                    vigentes.insert(
+                        linha.entidade.clone(),
+                        Vigente {
+                            entidade: linha.entidade,
+                            ultimo: linha.valor,
+                            contagem: 1,
+                            instante: linha.instante,
+                        },
+                    );
+                }
+            }
+        }
+        let mut lista: Vec<Vigente> = vigentes
+            .into_values()
+            .filter(|v| {
+                pedido
+                    .entidades
+                    .as_ref()
+                    .is_none_or(|e| e.contains(&v.entidade))
+                    && pedido
+                        .valor
+                        .as_ref()
+                        .is_none_or(|valor| v.ultimo.chave().as_ref() == Some(valor))
+            })
+            .collect();
+        let mut ranking = Ranking {
+            total_de_entidades: lista.len() as u64,
+            ..Ranking::default()
+        };
+        for v in &lista {
+            if let Valor::Quantia { q, u } = &v.ultimo {
+                *ranking.soma.entry(u.clone()).or_default() += q;
+            }
+        }
+        let quantia = |v: &Vigente| match v.ultimo {
+            Valor::Quantia { q, .. } => q,
+            _ => i64::MIN,
+        };
+        match pedido.ordem {
+            Ordem::Entidade => {}
+            Ordem::Valor => lista.sort_by_key(|v| std::cmp::Reverse(quantia(v))),
+            Ordem::Contagem => lista.sort_by_key(|v| std::cmp::Reverse(v.contagem)),
+        }
+        ranking.cortado = lista.len() > pedido.maximo;
+        lista.truncate(pedido.maximo);
+        ranking.entidades = lista;
+        Ok(ranking)
     }
 
     /// Contagem do período e, por unidade, soma, mínimo e máximo das quantias.

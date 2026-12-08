@@ -60,7 +60,7 @@ def legivel(valor):
 
 
 class Ecossistema:
-    """A porta do ecossistema: `buscar`, `ler`, `por_que`, `atravessar`."""
+    """A porta do ecossistema: `buscar`, `ler`, `por_que`, `atravessar`, `agregar`."""
 
     definicoes = [
         {
@@ -144,6 +144,31 @@ class Ecossistema:
         },
     ]
 
+    definicoes.append({
+        "name": "agregar",
+        "description": (
+            "Agrega uma relação sobre todas as entidades que a têm (GET /agregar): para cada entidade, o último valor, "
+            "quantas vezes ele foi afirmado (`contagem`: 2 ou mais quer dizer que mudou) e quando; e o `total` "
+            "(quantas entidades e a soma dos últimos valores quantia). Só para as relações partido e "
+            "total_de_despesas. `ordem`: 'valor' (maior quantia primeiro), 'contagem' (mais mudanças primeiro) ou "
+            "'entidade'. `valor`: só entidades cujo último valor é esse (ex.: 'partido:NOVO'). `entidades`: só essas, "
+            "separadas por vírgula. `maximo` (padrão 50) limita a lista, não o total."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "relacao": {"type": "string"},
+                "ordem": {"type": "string", "enum": ["entidade", "valor", "contagem"]},
+                "valor": {"type": "string"},
+                "entidades": {"type": "string"},
+                "maximo": {"type": "integer"},
+            },
+            "required": ["relacao"],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    })
+
     def __init__(self, endereco: str):
         import http.client
 
@@ -175,6 +200,12 @@ class Ecossistema:
                 if entrada.get(campo):
                     parametros[campo] = entrada[campo]
             status, corpo = self._pedir("GET", f"/buscar?{urllib.parse.urlencode(parametros)}")
+        elif nome == "agregar":
+            parametros = {"relacao": entrada["relacao"], "proposito": PROPOSITO}
+            for campo in ("ordem", "valor", "entidades", "maximo"):
+                if entrada.get(campo):
+                    parametros[campo] = entrada[campo]
+            status, corpo = self._pedir("GET", f"/agregar?{urllib.parse.urlencode(parametros)}")
         elif nome in ("ler", "por_que"):
             consulta = urllib.parse.urlencode(
                 {"entidade": entrada["entidade"], "relacao": entrada["relacao"], "proposito": PROPOSITO})

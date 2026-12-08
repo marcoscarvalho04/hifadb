@@ -542,3 +542,132 @@ fn c13_valor_que_cita_esquecido_depois_do_esquecimento() {
     sem_titular_nos_segmentos(&m);
     assert_eq!(linhas(&c, "indicado_por", "analise").len(), 2);
 }
+
+// ---------- spec 46: agregado por entidade ----------
+
+fn por_entidade(
+    c: &Colunar,
+    relacao: &str,
+    ajustar: impl FnOnce(&mut nucleo::PorEntidade),
+) -> nucleo::Ranking {
+    let mut pedido = nucleo::PorEntidade {
+        relacao: relacao.into(),
+        proposito: "analise".into(),
+        maximo: 50,
+        ..nucleo::PorEntidade::default()
+    };
+    ajustar(&mut pedido);
+    c.por_entidade(&pedido).unwrap()
+}
+
+fn nomes(r: &nucleo::Ranking) -> Vec<&str> {
+    r.entidades.iter().map(|v| v.entidade.as_str()).collect()
+}
+
+const CIA: &str = "cliente:cia";
+
+fn tres_clientes() -> (Mundo, Colunar) {
+    let mut m = Mundo::novo();
+    m.compra(ANA, 10);
+    m.compra(BIA, 20);
+    m.compra(ANA, 30);
+    m.compra(CIA, 25);
+    let mut c = m.colunar();
+    m.processar(&mut c);
+    (m, c)
+}
+
+#[test]
+fn spec46_c3_ultimo_contagem_e_instante_por_entidade() {
+    let (_m, c) = tres_clientes();
+    let r = por_entidade(&c, "valor_da_compra", |_| {});
+    assert_eq!(nomes(&r), [ANA, BIA, CIA]);
+    let ana = &r.entidades[0];
+    assert_eq!(
+        (ana.ultimo.clone(), ana.contagem),
+        (Valor::quantia(30, "BRL"), 2)
+    );
+    assert!(ana.instante > r.entidades[1].instante);
+}
+
+#[test]
+fn spec46_c4_total_conta_tambem_quem_ficou_fora_do_maximo() {
+    let (_m, c) = tres_clientes();
+    let r = por_entidade(&c, "valor_da_compra", |p| p.maximo = 1);
+    assert_eq!(r.entidades.len(), 1);
+    assert!(r.cortado);
+    assert_eq!(r.total_de_entidades, 3);
+    assert_eq!(r.soma["BRL"], 30 + 20 + 25);
+}
+
+#[test]
+fn spec46_c5_ordem_pelo_valor() {
+    let (_m, c) = tres_clientes();
+    let r = por_entidade(&c, "valor_da_compra", |p| p.ordem = nucleo::Ordem::Valor);
+    assert_eq!(nomes(&r), [ANA, CIA, BIA]);
+}
+
+#[test]
+fn spec46_c6_ordem_pela_contagem_empate_pela_entidade() {
+    let (_m, c) = tres_clientes();
+    let r = por_entidade(&c, "valor_da_compra", |p| p.ordem = nucleo::Ordem::Contagem);
+    assert_eq!(nomes(&r), [ANA, BIA, CIA]);
+}
+
+#[test]
+fn spec46_c7_filtro_pelo_ultimo_valor() {
+    let mut m = Mundo::novo();
+    m.escrever("indicar", ANA, json!({"t": "texto", "v": BIA}));
+    m.escrever("indicar", CIA, json!({"t": "texto", "v": ANA}));
+    m.escrever("indicar", CIA, json!({"t": "texto", "v": BIA}));
+    let mut c = m.colunar();
+    m.processar(&mut c);
+    let r = por_entidade(&c, "indicado_por", |p| p.valor = Some(BIA.into()));
+    assert_eq!(nomes(&r), [ANA, CIA]);
+    let r = por_entidade(&c, "indicado_por", |p| p.valor = Some(ANA.into()));
+    assert!(r.entidades.is_empty());
+}
+
+#[test]
+fn spec46_c8_so_as_entidades_pedidas() {
+    let (_m, c) = tres_clientes();
+    let r = por_entidade(&c, "valor_da_compra", |p| {
+        p.entidades = Some([BIA.to_string(), CIA.to_string()].into());
+    });
+    assert_eq!(nomes(&r), [BIA, CIA]);
+    assert_eq!(r.soma["BRL"], 45);
+}
+
+#[test]
+fn spec46_c10_sensibilidade_fora_do_proposito_nao_entra() {
+    let mut m = Mundo::novo();
+    m.escrever(
+        "consulta",
+        ANA,
+        json!({"t": "quantia", "q": 900, "u": "BRL"}),
+    );
+    let mut c = m.colunar();
+    m.processar(&mut c);
+    let r = por_entidade(&c, "gasto_medico", |_| {});
+    assert!(r.entidades.is_empty() && r.soma.is_empty() && r.total_de_entidades == 0);
+    let r = por_entidade(&c, "gasto_medico", |p| p.proposito = "medico".into());
+    assert_eq!(nomes(&r), [ANA]);
+}
+
+#[test]
+fn spec46_c11_esquecido_nao_aparece() {
+    let mut m = Mundo::novo();
+    m.compra(TITULAR, 100);
+    m.compra(ANA, 5);
+    let mut c = m.colunar();
+    m.processar(&mut c);
+    m.esquecer(TITULAR);
+    m.processar(&mut c);
+    let r = por_entidade(&c, "valor_da_compra", |_| {});
+    assert_eq!(nomes(&r), [ANA]);
+    assert!(
+        r.entidades
+            .iter()
+            .all(|v| !v.entidade.starts_with("anonimo:"))
+    );
+}

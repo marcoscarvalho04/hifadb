@@ -28,7 +28,7 @@ pub use acontecimento::{Acontecimento, Decisao, Entrada, Recusa};
 pub use avisos::{Aviso, Avisos, Inscricao};
 pub use busca::{Achado, Busca};
 pub use cartorio::{Acordo, Cartorio};
-pub use colunar::{Agregado, Colunar, Linha, Totais};
+pub use colunar::{Agregado, Colunar, Linha, Ordem, PorEntidade, Ranking, Totais, Vigente};
 pub use consulta::{
     Agrupamento, Chave, Grupo, Interrupcao, Orcamento, Resultado, Travessia, atravessar,
 };
