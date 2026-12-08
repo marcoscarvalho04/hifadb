@@ -45,19 +45,19 @@ pub fn indice_da_particao(entidade: &str, total: u32) -> u32 {
     crc32fast::hash(chave_de_agrupamento(entidade).as_bytes()) % total
 }
 
-/// As partições a que o acontecimento faz pedidos: a da âncora de cada tipo pedido, na fonte dele (spec 39). Um pedido
-/// sem a entidade da âncora, ou a uma fonte sem partições, fica de fora: ele não chega a partição nenhuma.
+/// As partições a que o acontecimento faz pedidos: a da âncora de cada tipo pedido, na fonte dele (spec 39). `None` é
+/// o pedido cuja partição não se sabe: sem a entidade da âncora, ou a uma fonte sem partições neste ecossistema.
 pub fn particoes_dos_pedidos(
     dominio: &Dominio,
     totais: &BTreeMap<String, u32>,
     acontecimento: &Acontecimento,
-) -> Vec<(String, u32)> {
+) -> Vec<Option<(String, u32)>> {
     let Some(tipo) = dominio.tipos.get(&acontecimento.tipo) else {
         return Vec::new();
     };
     tipo.pedidos
         .iter()
-        .filter_map(|pedido| {
+        .map(|pedido| {
             let alvo = dominio.tipos.get(&pedido.tipo)?;
             let origem = pedido.papeis.get(&alvo.ancora)?;
             let entidade = acontecimento.papeis.get(origem)?;

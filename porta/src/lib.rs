@@ -130,7 +130,8 @@ impl Agrupamento {
                         particao_do_acontecimento(&contexto.dominio, mapa.totais(), acontecimento);
                     let pedidos =
                         particoes_dos_pedidos(&contexto.dominio, mapa.totais(), acontecimento);
-                    if ancora.is_ok_and(|a| pedidos.iter().all(|p| *p == a)) {
+                    // Um pedido de partição que não se sabe não conta como a mesma.
+                    if ancora.is_ok_and(|a| pedidos.iter().all(|p| p.as_ref() == Some(&a))) {
                         self.numa_particao.fetch_add(1, Ordering::Relaxed);
                     }
                 }

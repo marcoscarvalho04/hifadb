@@ -24,7 +24,8 @@ o uso é medido, não corrigido sozinho.
 - **A partição de um pedido** é a da âncora do tipo pedido: a entidade do papel de origem que o pedido dá a ela, na
   fonte do tipo pedido. Uma função do núcleo, ao lado de `particao_do_acontecimento`, devolve as partições dos pedidos
   de um acontecimento. Uma escrita é "numa partição só" quando todas são a partição da âncora dela, ou quando não há
-  pedido. Pedido a outra fonte conta como outra partição.
+  pedido. Pedido a outra fonte conta como outra partição, e o pedido cuja partição não se sabe (sem a entidade da
+  âncora, ou a uma fonte sem partições) também.
 - **Quem conta** é a rota `/escrever` e `/lote` do nó em que o participante escreveu, depois das decisões. Escrita de
   outro nó (token dos nós) e as do encaminhador não contam.
 - **Os contadores** valem desde que o nó subiu e não são gravados. `fracao` é `numa_particao / aceitas`, nula com zero

@@ -191,3 +191,65 @@ fn c9_fracao_e_abaixo_da_meta() {
     assert_eq!(g["fracao"], 1.0, "{g}");
     assert_eq!(g["abaixo_da_meta"], false, "{g}");
 }
+
+/// A loja e um depósito, outra fonte: o envio pede entrada no depósito.
+fn dominio_com_deposito() -> Value {
+    let mut d = dominio();
+    d["relacoes"].as_array_mut().unwrap().push(json!(
+        {"nome": "no_deposito", "significado": "Unidades no depósito", "tipo": {"quantia": "un"}, "dona": "deposito"}
+    ));
+    let tipos = d["tipos"].as_array_mut().unwrap();
+    tipos.push(json!(
+        {"nome": "entrada_no_deposito", "fonte": "deposito", "papeis": ["produto"], "ancora": "produto",
+         "permissao": permissao("fonte:loja", "guardar"),
+         "efeitos": [{"papel": "produto", "relacao": "no_deposito", "operacao": "+=", "campo": "quantidade"}]}
+    ));
+    tipos.push(json!(
+        {"nome": "envio", "fonte": "loja", "papeis": ["produto"], "ancora": "produto",
+         "permissao": permissao("sistema:estoque", "abastecer"),
+         "pedidos": [{"tipo": "entrada_no_deposito", "papeis": {"produto": "produto"},
+                      "dados": {"quantidade": "quantidade"}, "proposito": "guardar"}]}
+    ));
+    d
+}
+
+#[test]
+fn c3_pedido_a_outra_fonte_nao_e_numa_particao() {
+    let a = no(
+        "a",
+        &dominio_com_deposito(),
+        &[("loja", 1), ("deposito", 1)],
+        &[("a", &endereco_livre(), &["loja/p0", "deposito/p0"])],
+    );
+    let envio = json!({"tipo": "envio", "papeis": {"produto": "produto:1"},
+                       "dados": {"quantidade": un(1)}, "autor": "sistema:estoque", "proposito": "abastecer"});
+    aceita(escrever(&a, "t-estoque", &envio));
+    let g = agrupamento(&a);
+    assert_eq!(
+        (g["aceitas"].clone(), g["numa_particao"].clone()),
+        (json!(1), json!(0)),
+        "{g}"
+    );
+}
+
+#[test]
+fn c9_lote_conta_cada_escrita() {
+    let a = um_no();
+    let produto = produto_longe();
+    let lote = json!([
+        {"tipo": "abastecimento", "papeis": {"produto": produto}, "dados": {"quantidade": un(5)},
+         "autor": "sistema:estoque", "proposito": "abastecer"},
+        {"tipo": "abastecimento", "papeis": {"produto": PRODUTO_PERTO}, "dados": {"quantidade": un(5)},
+         "autor": "sistema:estoque", "proposito": "abastecer"}
+    ]);
+    let (status, corpo) = a
+        .cliente()
+        .pedir("POST", "/lote", Some("t-estoque"), Some(&lote));
+    assert_eq!(status, 200, "{corpo}");
+    let g = agrupamento(&a);
+    assert_eq!(
+        (g["aceitas"].clone(), g["fracao"].clone()),
+        (json!(2), json!(1.0)),
+        "{g}"
+    );
+}
