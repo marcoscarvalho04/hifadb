@@ -146,10 +146,9 @@ fn ordenar(grupos: BTreeMap<String, Grupo>, somar: bool, maximo: usize) -> (Vec<
         let peso = if somar {
             maior(b).cmp(&maior(a))
         } else {
-            std::cmp::Ordering::Equal
+            b.contagem.cmp(&a.contagem)
         };
-        peso.then(b.contagem.cmp(&a.contagem))
-            .then(a.chave.cmp(&b.chave))
+        peso.then(a.chave.cmp(&b.chave))
     });
     let cortados = lista.len() > maximo;
     lista.truncate(maximo);

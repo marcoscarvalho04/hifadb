@@ -297,3 +297,31 @@ fn c11_maximo_de_grupos() {
     );
     assert!(!r.grupos_cortados);
 }
+
+/// Com `somar`, soma empatada desempata pela chave, não pela contagem.
+#[test]
+fn c9_com_somar_empate_pela_chave() {
+    let mut m = Mundo::com_dominio(dominio(), 100_000);
+    for (forn, valor) in [("a", 30), ("z", 10), ("z", 20)] {
+        escrever(
+            &mut m,
+            "despesa",
+            json!({"deputado": "deputado:d", "fornecedor": format!("fornecedor:{forn}")}),
+            json!({"valor": brl_(valor)}),
+        );
+    }
+    let mut v = Vizinhanca::abrir(&m.eco, 2).unwrap();
+    v.processar_pendentes(&m.eco, usize::MAX).unwrap();
+    let r = rodar(
+        &m,
+        &v,
+        &Travessia {
+            agrupar: por(Chave::Papel("fornecedor".into()), Some("valor")),
+            ..travessia("deputado:d")
+        },
+    );
+    assert_eq!(
+        chaves(&r.grupos),
+        [("fornecedor:a", 1), ("fornecedor:z", 2)]
+    );
+}
