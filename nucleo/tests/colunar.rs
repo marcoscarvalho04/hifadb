@@ -609,9 +609,27 @@ fn spec46_c5_ordem_pelo_valor() {
 
 #[test]
 fn spec46_c6_ordem_pela_contagem_empate_pela_entidade() {
-    let (_m, c) = tres_clientes();
+    let (mut m, mut c) = tres_clientes();
+    // CIA passa a ter mais afirmações que ANA: a ordem por contagem deixa de ser a da entidade.
+    m.compra(CIA, 1);
+    m.compra(CIA, 2);
+    m.processar(&mut c);
     let r = por_entidade(&c, "valor_da_compra", |p| p.ordem = nucleo::Ordem::Contagem);
-    assert_eq!(nomes(&r), [ANA, BIA, CIA]);
+    assert_eq!(nomes(&r), [CIA, ANA, BIA]);
+    let contagens: Vec<u64> = r.entidades.iter().map(|v| v.contagem).collect();
+    assert_eq!(contagens, [3, 2, 1]);
+    m.compra(BIA, 3);
+    m.processar(&mut c);
+    let r = por_entidade(&c, "valor_da_compra", |p| p.ordem = nucleo::Ordem::Contagem);
+    assert_eq!(
+        nomes(&r),
+        [CIA, ANA, BIA],
+        "empate de ANA e BIA (2 e 2) pela entidade"
+    );
+    assert_eq!(
+        nomes(&por_entidade(&c, "valor_da_compra", |_| {})),
+        [ANA, BIA, CIA]
+    );
 }
 
 #[test]
