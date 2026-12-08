@@ -13,7 +13,7 @@ Fica fora do roteiro, como etapa posterior e mecânica (seção 14): pôr cada p
 
 ## Onde estamos
 
-Specs 01–33 fechadas, cada uma com veredito independente em `docs/specs/`. O ecossistema do diagrama roda em Rust:
+Specs 01–41 fechadas, cada uma com veredito independente em `docs/specs/`. O ecossistema do diagrama roda em Rust:
 
 - **Núcleo:** decisão, escrita em lote, segmentos, fotografias, índices e camadas.
 - **Leitores do fluxo:** vizinhança, avisos, encaminhador, cartório, inferência, colunar e esquecimento.
@@ -30,6 +30,10 @@ diferentes (spec 29).
 Os números estão na ARQUITETURA, seção 12, e o que eles pedem está na lista de lá. Os nós já foram medidos em máquinas
 separadas, no GCP (spec 31), as conexões entre eles ficam mantidas (spec 32), e a réplica de um nó assume de outra
 máquina, com o arrendamento num balde do GCS (spec 33). Uma partição já muda de nó sem parar nenhum (spec 38).
+
+Depois das questões da seção 15 (quarta volta): o agrupamento das escritas numa partição é medido (spec 39), as cotas
+de uma entidade quente se dividem e se juntam pela porta (spec 40), e a réplica de um nó pode ficar em outra região,
+com a residência das partições conferida (spec 41).
 
 ## A ordem
 
