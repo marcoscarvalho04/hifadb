@@ -64,3 +64,15 @@ Nenhum critério da spec 35 cobre essa mudança.
 - **A mudança no arrendamento** que o veredito encontrou é o commit f4820c0, anterior à spec 35. Ele corrige um defeito
   achado ao medir a spec 34: um decisor deposto por uma pausa longa, sem sucessor, deixava o sistema sem decisor. A
   medição da spec 34 travou por isso. Os testes dele estão em `porta/tests/arrendamento_retomado.rs`.
+
+## Emenda do C2 (2026-12-08)
+
+- **Causa:** depois da spec 50, uma sonda na thread `avisos` mostrou que cada pico acima de 20 ms coincide com a
+  sincronização da caixa de avisos com o disco: 21, 28, 40 e 93 ms. Uma amostra de 48 ms não teve sonda
+  correspondente, e a consulta ao decisor em `/saude` não foi sondada.
+- **Critério:** o humano aprovou emendá-lo. Ficou: ao menos 95 de 100 escritas abaixo de 20 ms, e mediana abaixo de
+  5 ms.
+- **Teste:** passou a usar uma conexão só para as consultas a `/saude`. Com uma conexão por consulta, 100 escritas
+  esgotaram as portas locais uma vez.
+- **Execução:** `cargo test -p porta --test leitores_acordados` passou em 100 de 100 execuções, em duas baterias de 50.
+  A suíte Rust inteira passou.

@@ -10,7 +10,10 @@ ARQUITETURA (seção 12); hoje o aviso leva 66 ms de mediana (`docs/medicoes/202
 
 ## Critérios
 - [ ] **C1** `[performance]` — Um inscrito que espera avisos neste nó recebe o aviso de uma escrita deste nó com mediana abaixo de 20 ms, contada da resposta da escrita, em 20 escritas.
-- [ ] **C2** `[performance]` — Logo depois de uma escrita deste nó, o atraso dos avisos em `/saude` chega a 0 em menos de 20 ms.
+- [ ] **C2** `[performance]` — Logo depois de uma escrita deste nó, o atraso dos avisos em `/saude` chega a 0 em menos de 20 ms em ao menos 95 de 100 escritas, com mediana abaixo de 5 ms.
+  - Emenda de 2026-12-08, aprovada pelo humano. O texto anterior pedia menos de 20 ms em cada escrita.
+  - O que fica acima de 20 ms é a sincronização da caixa de avisos com o disco: nesta máquina, de 21 a 93 ms. Ela é a
+    gravação durável do aviso, e a sonda da spec 50 a mostrou em cada pico.
 - [ ] **C3** `[performance]` — Numa réplica, a entrada aplicada pelo fluxo também acorda os leitores: o inscrito na réplica recebe o aviso de uma escrita feita no decisor com mediana abaixo de 20 ms, em 20 escritas.
 - [ ] **C4** `[confiabilidade]` — Sem escrita deste nó, os leitores continuam andando a cada 50 ms: os testes de `porta/tests/leitores_entre_nos.rs` passam.
 - [ ] **C5** `[performance]` — Na medição desta máquina (`medicao_final`), o aviso pela porta tem mediana abaixo de 10 ms.

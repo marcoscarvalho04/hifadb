@@ -10,6 +10,8 @@ use porta::{Configuracao, Origem, Participante};
 use serde_json::json;
 
 const ESCRITAS: usize = 20;
+/// O C2 conta escritas abaixo de 20 ms: com 100, cinco picos do disco cabem e uma volta de 50 ms não.
+const ESCRITAS_DO_C2: usize = 100;
 
 /// Os testes deste arquivo medem milissegundos: rodam um de cada vez, para um não medir o disco ocupado pelas
 /// escritas sincronizadas do outro.
@@ -93,12 +95,14 @@ fn c2_atraso_dos_avisos_zera_em_menos_de_20_ms() {
     let _vez = sozinho();
     let a = Ambiente::novo();
     inscrever(&a);
-    let amostras: Vec<Duration> = (1..=ESCRITAS as i64)
+    // Uma conexão só para as consultas: uma por consulta esgota as portas locais em 100 escritas.
+    let mut saude_de = a.cliente();
+    let amostras: Vec<Duration> = (1..=ESCRITAS_DO_C2 as i64)
         .map(|reais| {
             emitir(&a, reais);
             let inicio = Instant::now();
             loop {
-                let (_, saude) = a.cliente().pedir("GET", "/saude", Some("t-risco"), None);
+                let (_, saude) = saude_de.pedir("GET", "/saude", Some("t-risco"), None);
                 if saude["atraso"]["avisos"] == json!(0) {
                     return inicio.elapsed();
                 }
@@ -106,9 +110,21 @@ fn c2_atraso_dos_avisos_zera_em_menos_de_20_ms() {
             }
         })
         .collect();
-    // Cada escrita, e não só a mediana: o critério vale para cada uma.
-    let maior = amostras.iter().max().unwrap();
-    assert!(*maior < Duration::from_millis(20), "{amostras:?}");
+    // Emenda de 2026-12-08: ao menos 95 de 100 abaixo de 20 ms, e mediana abaixo de 5 ms. O que passa disso é a
+    // sincronização da caixa de avisos com o disco, que no Windows às vezes leva de 20 a 130 ms; se o aviso voltasse
+    // a esperar a volta de 50 ms, a maioria passaria de 20 ms.
+    let abaixo = amostras
+        .iter()
+        .filter(|d| **d < Duration::from_millis(20))
+        .count();
+    assert!(
+        abaixo >= 95,
+        "{abaixo} de {ESCRITAS_DO_C2} abaixo de 20 ms: {amostras:?}"
+    );
+    assert!(
+        mediana(amostras.clone()) < Duration::from_millis(5),
+        "{amostras:?}"
+    );
 }
 
 #[test]
