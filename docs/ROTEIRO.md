@@ -66,6 +66,11 @@ pesa é achar uma votação pela descrição: a busca exige todas as palavras
    - O texto anterior pedia menos de 20 ms em cada escrita.
    - O que passa de 20 ms é a sincronização da caixa de avisos com o disco: de 21 a 93 ms nesta máquina.
    - Números confirmados pelo humano em 2026-12-08.
+3. **O custo a mais do ecossistema frente ao SQLite é aceito** (2026-12-09).
+   - Na quinta rodada, o ecossistema custou US$ 0,56 contra 0,33 do SQLite.
+   - A diferença é o texto das ferramentas e do sistema: cerca de 6 mil tokens a mais por turno.
+   - É esse texto que ensina o agente a usar `com`, `origens`, `onde` e `faltaram`; o humano o aceita pelo contexto
+     mais rico.
 
 ## A ordem
 
