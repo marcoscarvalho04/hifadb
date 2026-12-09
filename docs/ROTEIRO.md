@@ -53,6 +53,20 @@ o ecossistema fez 25/25 com 2,2 chamadas por pergunta, as mesmas do SQLite, e US
 pesa é achar uma votação pela descrição: a busca exige todas as palavras
 ([medição](medicoes/2026-12-08-agente-4.md)).
 
+### Decisões da quinta e sexta voltas
+
+1. **O leitor de avisos grava a posição na volta de 50 ms, e não a cada escrita** (spec 50).
+   - Acordado por uma escrita, ele grava e sincroniza os avisos, e a posição anda só em memória.
+   - Numa queda, o trecho é relido, e a caixa descarta o que já tem pela chave (acontecimento, entidade, relação).
+   - O custo é reler um trecho curto ao reiniciar. A posição gravada nunca passa à frente dos avisos gravados.
+   - A vizinhança, a busca e a colunar continuam gravando a posição a cada volta, porque reler um trecho nelas não é
+     idempotente.
+   - Aprovada pelo humano em 2026-12-08.
+2. **O C2 da spec 35 mede 95 de 100 escritas abaixo de 20 ms, com mediana abaixo de 5 ms.**
+   - O texto anterior pedia menos de 20 ms em cada escrita.
+   - O que passa de 20 ms é a sincronização da caixa de avisos com o disco: de 21 a 93 ms nesta máquina.
+   - Números confirmados pelo humano em 2026-12-08.
+
 ## A ordem
 
 | Spec | O que entrega | Fecha | Depende de |
