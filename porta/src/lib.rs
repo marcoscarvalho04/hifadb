@@ -1368,7 +1368,12 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
             let (achados, cortado) = pedir(&contexto.leituras, |resposta| {
                 Leitura::Buscar(buscado, resposta)
             })?;
-            Ok((200, json!({"achados": achados, "cortado": cortado})))
+            // Parcial: nenhum valor tem todas as palavras, e cada achado diz as que lhe faltaram (spec 51).
+            let parcial = achados.iter().any(|a| !a.faltaram.is_empty());
+            Ok((
+                200,
+                json!({"achados": achados, "cortado": cortado, "parcial": parcial}),
+            ))
         }
         ("GET", "/agregar") => {
             let proposito = parametro(pedido, "proposito")?;

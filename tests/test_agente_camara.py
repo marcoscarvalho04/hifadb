@@ -259,3 +259,9 @@ def test_spec49_c10_pares_viram_o_mapa_da_porta(porta):  # noqa: F811
         "origem": "votacao:2432975-44", "saltos": 1, "detalhe": False, "tipos": ["voto_registrado"],
         "onde": [{"dado": "voto", "valor": "Sim"}], "agrupar_por": "papel:deputado"})
     assert not erro and '"atravessados"' in texto and '"entidades"' not in texto
+
+
+def test_spec51_c8_parcial_exposto_ao_agente():
+    buscar = next(d for d in ferramentas.Ecossistema.definicoes if d["name"] == "buscar")
+    assert "`faltaram`" in buscar["description"] and "`parcial: true`" in buscar["description"]
+    assert "`faltaram`" in agente.BASES["ecossistema"]

@@ -262,3 +262,14 @@ def test_spec49_c9_votos_sim_pelo_filtro_por_dado(porta, carga):
               and a["papeis"]["votacao"] == VOTACAO and a["dados"]["voto"]["v"] == "Sim")
     assert sim > 0 and r["atravessados"] == sim
     assert "entidades" not in r and "acontecimentos" not in r
+
+
+def test_spec51_c7_descricao_sem_a_sigla_volta_parcial(porta, carga):
+    descricoes = [a for a in carga.acontecimentos if a["tipo"] != "voto_registrado"
+                  and "descricao" in a.get("dados", {})]
+    assert descricoes, "o recorte tem votações com descrição"
+    palavras = descricoes[0]["dados"]["descricao"]["v"].split()[:2]
+    achados = buscar(porta, texto=" ".join(palavras + ["zzzpalavraausente"]), relacao="descricao_da_votacao")
+    # Os que têm mais palavras vêm primeiro: o primeiro só não tem a ausente.
+    assert achados and achados[0]["faltaram"] == ["zzzpalavraausente"]
+    assert all("zzzpalavraausente" in a["faltaram"] for a in achados)

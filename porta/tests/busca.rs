@@ -85,7 +85,8 @@ fn c7_achados_maximo_e_cortado() {
     assert_eq!(status, 200, "{r}");
     assert_eq!(
         r,
-        json!({"achados": [{"entidade": "cliente:1", "relacao": "nome", "valor": "Acácio Favacho"}], "cortado": false})
+        json!({"achados": [{"entidade": "cliente:1", "relacao": "nome", "valor": "Acácio Favacho"}], "cortado": false,
+               "parcial": false})
     );
     let (_, r) = buscar(&mut c, "texto=ac%C3%A1cio&maximo=2");
     assert_eq!(r["achados"].as_array().unwrap().len(), 2);
@@ -209,13 +210,19 @@ fn spec48_c5_c9_com_na_busca_e_origens_na_travessia() {
     let pedir = |c: &mut Cliente, corpo: Value| {
         c.pedir("POST", "/atravessar", Some("t-banco"), Some(&corpo))
     };
-    let (status, r) = pedir(
-        &mut c,
-        json!({"origens": ["cliente:1", "cliente:2", "cliente:9"], "proposito": "consultar", "saltos": 1}),
-    );
-    assert_eq!(status, 200, "{r}");
+    // A vizinhança lê o fluxo na volta dela: espera os dois acontecimentos.
+    let corpo = json!({"origens": ["cliente:1", "cliente:2", "cliente:9"], "proposito": "consultar", "saltos": 1});
+    let prazo = Instant::now() + Duration::from_secs(10);
+    let r = loop {
+        let (status, r) = pedir(&mut c, corpo.clone());
+        assert_eq!(status, 200, "{r}");
+        if r["acontecimentos"].as_array().unwrap().len() == 2 {
+            break r;
+        }
+        assert!(Instant::now() < prazo, "{r}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
     assert_eq!(r["origens_sem_ligacoes"], json!(["cliente:9"]));
-    assert_eq!(r["acontecimentos"].as_array().unwrap().len(), 2);
     let (status, _) = pedir(&mut c, json!({"proposito": "consultar"}));
     assert_eq!(status, 400);
 }
@@ -286,4 +293,22 @@ fn spec49_c5_a_c8_grupos_primeiro_listar_e_filtro_por_dado() {
     ruim["onde"] = json!(["v"]);
     let (status, _) = pedir(&mut c, ruim);
     assert_eq!(status, 400);
+}
+
+/// Spec 51, C5 e C6: `parcial` e `faltaram` no JSON de `/buscar`.
+#[test]
+fn spec51_c5_c6_parcial_e_faltaram_no_json() {
+    let (_a, mut c) = povoar();
+    let (_, r) = buscar(&mut c, "texto=acacio+favacho");
+    assert_eq!(r["parcial"], json!(false));
+    assert!(r["achados"][0].get("faltaram").is_none());
+    let (status, r) = buscar(&mut c, "texto=acacio+souza");
+    assert_eq!(status, 200, "{r}");
+    assert_eq!(r["parcial"], json!(true));
+    let achados = r["achados"].as_array().unwrap();
+    assert!(!achados.is_empty());
+    assert!(
+        achados.iter().all(|a| a["faltaram"] == json!(["souza"])),
+        "{r}"
+    );
 }

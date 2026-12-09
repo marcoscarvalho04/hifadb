@@ -57,7 +57,10 @@ fn c1_acha_por_todas_as_palavras_sem_acento_nem_caixa() {
         [(ANA.into(), "nome".into())]
     );
     assert_eq!(achar(&b, "acácio", "consultar").len(), 2);
-    assert!(achar(&b, "acacio souza", "consultar").is_empty());
+    // Nenhum tem todas: os que têm mais delas vêm marcados com a que faltou (emenda da spec 51).
+    let (parciais, _) = b.buscar("acacio souza", "consultar", None, 50);
+    assert_eq!(parciais.len(), 2);
+    assert!(parciais.iter().all(|a| a.faltaram == ["souza"]));
 }
 
 #[test]
@@ -189,4 +192,64 @@ fn c14_titular_esquecido_some_da_busca() {
     assert!(achar(&processada(&eco), "aninha", "consultar").is_empty());
     drop(eco);
     let _ = std::fs::remove_dir_all(&diretorio);
+}
+
+// ---------- spec 51: parcial quando nenhum tem todas ----------
+
+#[test]
+fn spec51_c1_c2_parcial_so_sem_achado_completo_e_diz_o_que_faltou() {
+    let mut m = Mundo::com_dominio(dominio(), 100_000);
+    escrever(&mut m, "nomear", ANA, "Emenda Aglutinativa Substitutiva");
+    escrever(&mut m, "nomear", BIA, "Emenda de Plenário");
+    let b = processada(&m.eco);
+    let (todas, _) = b.buscar("emenda aglutinativa", "consultar", None, 50);
+    assert_eq!(todas.len(), 1, "com um achado completo, nenhum parcial");
+    assert!(todas[0].faltaram.is_empty());
+    let (parciais, _) = b.buscar("Emenda Aglutinativa PEC 31/2007", "consultar", None, 50);
+    let vistos: Vec<(&str, Vec<&str>)> = parciais
+        .iter()
+        .map(|a| {
+            (
+                a.entidade.as_str(),
+                a.faltaram.iter().map(String::as_str).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        vistos,
+        [
+            (ANA, vec!["pec", "31", "2007"]),
+            (BIA, vec!["aglutinativa", "pec", "31", "2007"])
+        ]
+    );
+}
+
+#[test]
+fn spec51_c3_uma_palavra_so_nao_tem_parcial() {
+    let mut m = Mundo::com_dominio(dominio(), 100_000);
+    escrever(&mut m, "nomear", ANA, "Acácio Favacho");
+    let b = processada(&m.eco);
+    assert!(b.buscar("souza", "consultar", None, 50).0.is_empty());
+}
+
+#[test]
+fn spec51_c4_parcial_respeita_relacao_proposito_e_maximo() {
+    let mut m = Mundo::com_dominio(dominio(), 100_000);
+    for (i, e) in ["cliente:a", "cliente:b", "cliente:c"].iter().enumerate() {
+        escrever(&mut m, "nomear", e, &format!("Acácio {i}"));
+    }
+    let b = processada(&m.eco);
+    let (parciais, cortado) = b.buscar("acacio souza", "consultar", None, 2);
+    assert_eq!(parciais.len(), 2);
+    assert!(cortado);
+    assert!(
+        b.buscar("acacio souza", "consultar", Some("outra"), 50)
+            .0
+            .is_empty()
+    );
+    assert!(
+        b.buscar("acacio souza", "proposito_que_nao_existe", None, 50)
+            .0
+            .is_empty()
+    );
 }

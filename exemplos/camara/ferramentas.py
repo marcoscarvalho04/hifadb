@@ -73,7 +73,8 @@ class Ecossistema:
                 "distinguir acento nem caixa (GET /buscar). Ex.: buscar('Acácio Favacho'), buscar('PLP 68/2024', "
                 "relacao='sigla'). `relacao` restringe a uma relação; `com` restringe às entidades que aparecem num "
                 "acontecimento junto dessa (as votações de uma proposição: com='proposicao:<id>'); `maximo` (padrão "
-                "50) limita os achados. Valor igual ao texto vem primeiro."
+                "50) limita os achados. Valor igual ao texto vem primeiro. Se nenhum valor tem todas as palavras, vêm os que "
+                "têm mais delas, com `parcial: true` e, em cada achado, `faltaram`: as palavras que ele não tem."
             ),
             "input_schema": {
                 "type": "object",

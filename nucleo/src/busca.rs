@@ -22,7 +22,13 @@ pub struct Achado {
     pub entidade: String,
     pub relacao: String,
     pub valor: String,
+    /// As palavras pedidas que o valor não tem: vazio quando ele tem todas (spec 51).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub faltaram: Vec<String>,
 }
+
+/// A ordem dos achados: palavras faltando, valor diferente do texto, palavras no valor, entidade, relação.
+type Ordem = (usize, bool, usize, String, String);
 
 /// Uma linha de `busca/valores.jsonl`. `valor` vazio e `relacao` vazia: o titular foi esquecido.
 #[derive(Serialize, Deserialize)]
@@ -249,46 +255,71 @@ impl Busca {
     ) -> (Vec<Achado>, bool) {
         let pedidas = palavras(texto);
         let alcancadas = self.propositos.get(proposito);
+        let passa = |chave: &(String, String)| {
+            relacao.is_none_or(|r| r == chave.1)
+                && alcancadas.is_some_and(|a| a.contains(&self.vigentes[chave].sensibilidade))
+                && aceita(&chave.0)
+        };
+        // Cada achado com as palavras que lhe faltaram. Primeiro, os que têm todas; se nenhum tem, os que têm mais
+        // delas (spec 51): o vazio não diz qual palavra não está lá, o parcial diz.
         let mut conjuntos: Vec<&HashSet<(String, String)>> = Vec::new();
         for p in &pedidas {
-            match self.por_palavra.get(p) {
-                Some(c) => conjuntos.push(c),
-                None => return (Vec::new(), false),
+            if let Some(c) = self.por_palavra.get(p) {
+                conjuntos.push(c);
             }
         }
-        conjuntos.sort_by_key(|c| c.len());
-        let Some((menor, resto)) = conjuntos.split_first() else {
-            return (Vec::new(), false);
-        };
-        let mut achados: BTreeMap<(bool, usize, String, String), &Vigente> = BTreeMap::new();
-        for chave in *menor {
-            if relacao.is_some_and(|r| r != chave.1) || !resto.iter().all(|c| c.contains(chave)) {
-                continue;
+        let mut casados: Vec<(&(String, String), Vec<String>)> = Vec::new();
+        if conjuntos.len() == pedidas.len() {
+            conjuntos.sort_by_key(|c| c.len());
+            if let Some((menor, resto)) = conjuntos.split_first() {
+                casados = menor
+                    .iter()
+                    .filter(|chave| resto.iter().all(|c| c.contains(*chave)) && passa(chave))
+                    .map(|chave| (chave, Vec::new()))
+                    .collect();
             }
+        }
+        if casados.is_empty() && pedidas.len() > 1 {
+            let candidatos: HashSet<&(String, String)> =
+                conjuntos.iter().flat_map(|c| c.iter()).collect();
+            casados = candidatos
+                .into_iter()
+                .filter(|chave| passa(chave))
+                .map(|chave| {
+                    let tem = &self.vigentes[chave].palavras;
+                    let faltaram = pedidas
+                        .iter()
+                        .filter(|p| !tem.contains(p))
+                        .cloned()
+                        .collect();
+                    (chave, faltaram)
+                })
+                .collect();
+        }
+        let mut achados: BTreeMap<Ordem, (&Vigente, Vec<String>)> = BTreeMap::new();
+        for (chave, faltaram) in casados {
             let vigente = &self.vigentes[chave];
-            if !alcancadas.is_some_and(|a| a.contains(&vigente.sensibilidade)) || !aceita(&chave.0)
-            {
-                continue;
-            }
             let igual = vigente.palavras == pedidas;
             achados.insert(
                 (
+                    faltaram.len(),
                     !igual,
                     vigente.palavras.len(),
                     chave.0.clone(),
                     chave.1.clone(),
                 ),
-                vigente,
+                (vigente, faltaram),
             );
         }
         let cortado = achados.len() > maximo;
         let lista = achados
             .into_iter()
             .take(maximo)
-            .map(|((_, _, entidade, relacao), v)| Achado {
+            .map(|((_, _, _, entidade, relacao), (v, faltaram))| Achado {
                 entidade,
                 relacao,
                 valor: v.valor.clone(),
+                faltaram,
             })
             .collect();
         (lista, cortado)

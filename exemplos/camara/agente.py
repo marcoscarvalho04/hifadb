@@ -54,7 +54,8 @@ centenas de votos): em vez de trazer tudo, filtre a travessia por `tipos` e por 
 todas com `origens` e agrupe, em vez de uma chamada por entidade; para achar, entre as coisas ligadas a uma entidade,
 a que tem certas palavras (a votação em primeiro turno de uma proposição), use `buscar` com `com`. Para só os
 acontecimentos com certo valor de um dado (os votos Sim, os votos diferentes da orientação), filtre com `onde` ou
-`exceto`. Agrupando, as listas de entidades e acontecimentos só vêm com `listar`.
+`exceto`. Agrupando, as listas de entidades e acontecimentos só vêm com `listar`. Uma busca `parcial` diz em `faltaram` as
+palavras que o valor não tem: tire-as da busca ou procure-as noutra relação, em vez de tentar palavras às cegas.
 
 Relações que `ler` e `por_que` conhecem: nome, uf, partido (de deputado); total_de_despesas (de deputado, em centavos
 de BRL); sigla, ementa (de proposição); descricao_da_votacao, data_da_votacao, orgao_da_votacao (de votação);
