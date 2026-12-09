@@ -1234,6 +1234,37 @@ fn em_outro_no(
     unreachable!("a segunda tentativa sempre volta")
 }
 
+/// O domínio como o ecossistema o descreve a si mesmo: o que cada relação e cada acontecimento significa (spec 52).
+fn dominio_json(dominio: &Dominio) -> Value {
+    let mut relacoes: Vec<_> = dominio.relacoes.values().collect();
+    relacoes.sort_by(|a, b| a.nome.cmp(&b.nome));
+    let mut tipos: Vec<_> = dominio.tipos.values().collect();
+    tipos.sort_by(|a, b| a.nome.cmp(&b.nome));
+    json!({
+        "relacoes": relacoes.iter().map(|r| json!({
+            "nome": r.nome, "significado": r.significado, "tipo": r.tipo.nome(), "dona": r.dona,
+        })).collect::<Vec<_>>(),
+        "tipos": tipos.iter().map(|t| json!({
+            "nome": t.nome,
+            "significado": t.significado,
+            "fonte": t.fonte,
+            "papeis": t.papeis.iter().map(|p| json!({
+                "papel": p, "significado": t.significado_dos_papeis.get(p),
+            })).collect::<Vec<_>>(),
+            "dados": t.significado_dos_dados,
+            "efeitos": t.efeitos.iter().map(|e| json!({
+                "papel": e.papel, "relacao": e.relacao, "campo": e.campo,
+                "operacao": match e.operacao {
+                    nucleo::dominio::Operacao::Atribuir => "=",
+                    nucleo::dominio::Operacao::Somar => "+=",
+                    nucleo::dominio::Operacao::Subtrair => "-=",
+                },
+            })).collect::<Vec<_>>(),
+            "permissao": t.permissao.texto,
+        })).collect::<Vec<_>>(),
+    })
+}
+
 fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
     let ordens = &contexto.ordens;
     let rotas = [
@@ -1252,6 +1283,7 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
         "/mover",
         "/receber",
         "/cotas",
+        "/dominio",
     ];
     if !rotas.contains(&pedido.caminho.as_str()) {
         return Err((404, erro("rota desconhecida")));
@@ -1308,6 +1340,7 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
                 )),
             }
         }
+        ("GET", "/dominio") => Ok((200, dominio_json(&contexto.dominio))),
         ("GET", "/por-que") => {
             quem.concedido(parametro(pedido, "proposito")?)?;
             let (e, r) = (

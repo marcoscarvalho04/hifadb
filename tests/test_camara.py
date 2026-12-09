@@ -273,3 +273,21 @@ def test_spec51_c7_descricao_sem_a_sigla_volta_parcial(porta, carga):
     # Os que têm mais palavras vêm primeiro: o primeiro só não tem a ausente.
     assert achados and achados[0]["faltaram"] == ["zzzpalavraausente"]
     assert all("zzzpalavraausente" in a["faltaram"] for a in achados)
+
+
+def _dominio_da_camara():
+    return json.loads((RAIZ / "exemplos" / "camara" / "dominio.json").read_text(encoding="utf-8"))
+
+
+def test_spec52_c6_todo_tipo_e_todo_papel_tem_significado():
+    for t in _dominio_da_camara()["tipos"]:
+        assert t.get("significado"), t["nome"]
+        assert set(t["papeis"]) == set(t.get("significado_dos_papeis", {})), t["nome"]
+        assert all(t["significado_dos_papeis"].values()), t["nome"]
+
+
+def test_spec52_c7_todo_dado_gravado_tem_significado(carga):
+    explicados = {t["nome"]: set(t.get("significado_dos_dados", {})) for t in _dominio_da_camara()["tipos"]}
+    for a in carga.acontecimentos:
+        faltam = set(a["dados"]) - explicados[a["tipo"]]
+        assert not faltam, (a["tipo"], faltam)

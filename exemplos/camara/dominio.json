@@ -5,76 +5,387 @@
     "despesas": {}
   },
   "propositos": {
-    "consultar": ["comum"]
+    "consultar": [
+      "comum"
+    ]
   },
   "relacoes": [
-    {"nome": "nome", "significado": "Nome parlamentar do deputado", "tipo": "texto", "dona": "cadastro"},
-    {"nome": "uf", "significado": "Unidade da federação pela qual o deputado foi eleito", "tipo": "texto", "dona": "cadastro"},
-    {"nome": "partido", "significado": "Partido em que o deputado está filiado agora", "tipo": {"referencia": "partido"}, "dona": "cadastro", "perfil_de_uso": "historico_analitico"},
-    {"nome": "sigla", "significado": "Tipo, número e ano da proposição, como PL 2597/2024", "tipo": "texto", "dona": "legislativo"},
-    {"nome": "ementa", "significado": "Resumo oficial do que a proposição propõe", "tipo": "texto", "dona": "legislativo", "perfil_de_uso": "textual"},
-    {"nome": "descricao_da_votacao", "significado": "O que foi votado e o resultado, nas palavras da Câmara", "tipo": "texto", "dona": "legislativo"},
-    {"nome": "data_da_votacao", "significado": "Quando a votação aconteceu", "tipo": "instante", "dona": "legislativo"},
-    {"nome": "orgao_da_votacao", "significado": "Sigla do órgão onde a votação aconteceu, como PLEN ou CCJC", "tipo": "texto", "dona": "legislativo"},
-    {"nome": "nome_do_fornecedor", "significado": "Nome do fornecedor de uma despesa da cota parlamentar", "tipo": "texto", "dona": "despesas"},
-    {"nome": "total_de_despesas", "significado": "Soma das despesas líquidas da cota parlamentar do deputado em 2024", "tipo": {"quantia": "BRL"}, "dona": "despesas", "perfil_de_uso": "quente_pontual"}
+    {
+      "nome": "nome",
+      "significado": "Nome parlamentar do deputado",
+      "tipo": "texto",
+      "dona": "cadastro"
+    },
+    {
+      "nome": "uf",
+      "significado": "Unidade da federação pela qual o deputado foi eleito",
+      "tipo": "texto",
+      "dona": "cadastro"
+    },
+    {
+      "nome": "partido",
+      "significado": "Partido em que o deputado está filiado agora: o da última filiação vista nos votos",
+      "tipo": {
+        "referencia": "partido"
+      },
+      "dona": "cadastro",
+      "perfil_de_uso": "historico_analitico"
+    },
+    {
+      "nome": "sigla",
+      "significado": "Tipo, número e ano da proposição, como PL 2597/2024",
+      "tipo": "texto",
+      "dona": "legislativo"
+    },
+    {
+      "nome": "ementa",
+      "significado": "Resumo oficial do que a proposição propõe",
+      "tipo": "texto",
+      "dona": "legislativo",
+      "perfil_de_uso": "textual"
+    },
+    {
+      "nome": "descricao_da_votacao",
+      "significado": "O que foi votado e o resultado, nas palavras da Câmara",
+      "tipo": "texto",
+      "dona": "legislativo"
+    },
+    {
+      "nome": "data_da_votacao",
+      "significado": "Quando a votação aconteceu",
+      "tipo": "instante",
+      "dona": "legislativo"
+    },
+    {
+      "nome": "orgao_da_votacao",
+      "significado": "Sigla do órgão onde a votação aconteceu, como PLEN ou CCJC",
+      "tipo": "texto",
+      "dona": "legislativo"
+    },
+    {
+      "nome": "nome_do_fornecedor",
+      "significado": "Nome do fornecedor de uma despesa da cota parlamentar",
+      "tipo": "texto",
+      "dona": "despesas"
+    },
+    {
+      "nome": "total_de_despesas",
+      "significado": "Soma das despesas líquidas da cota parlamentar de 2024 do deputado, em centavos de BRL: todas as linhas da planilha de 2024, qualquer que seja a data do documento",
+      "tipo": {
+        "quantia": "BRL"
+      },
+      "dona": "despesas",
+      "perfil_de_uso": "quente_pontual"
+    }
   ],
   "tipos": [
     {
-      "nome": "deputado_registrado", "fonte": "cadastro", "papeis": ["deputado"], "ancora": "deputado",
-      "permissao": {"texto": "Só a carga dos dados abertos registra deputados.", "autores": ["sistema:camara"], "proposito": "carregar_dados_abertos"},
+      "nome": "deputado_registrado",
+      "fonte": "cadastro",
+      "papeis": [
+        "deputado"
+      ],
+      "ancora": "deputado",
+      "permissao": {
+        "texto": "Só a carga dos dados abertos registra deputados.",
+        "autores": [
+          "sistema:camara"
+        ],
+        "proposito": "carregar_dados_abertos"
+      },
       "efeitos": [
-        {"papel": "deputado", "relacao": "nome", "operacao": "=", "campo": "nome"},
-        {"papel": "deputado", "relacao": "uf", "operacao": "=", "campo": "uf"}
-      ]
+        {
+          "papel": "deputado",
+          "relacao": "nome",
+          "operacao": "=",
+          "campo": "nome"
+        },
+        {
+          "papel": "deputado",
+          "relacao": "uf",
+          "operacao": "=",
+          "campo": "uf"
+        }
+      ],
+      "significado": "O cadastro de um deputado que votou em alguma votação nominal de 2024 ou teve despesa da cota parlamentar de 2024: nome parlamentar e UF.",
+      "significado_dos_papeis": {
+        "deputado": "O deputado, como deputado:<id da API da Câmara>"
+      },
+      "significado_dos_dados": {
+        "nome": "Nome parlamentar",
+        "uf": "Sigla da unidade da federação pela qual foi eleito"
+      }
     },
     {
-      "nome": "filiacao", "fonte": "cadastro", "papeis": ["deputado", "partido"], "ancora": "deputado",
-      "permissao": {"texto": "Só a carga dos dados abertos registra filiações.", "autores": ["sistema:camara"], "proposito": "carregar_dados_abertos"},
-      "efeitos": [{"papel": "deputado", "relacao": "partido", "operacao": "=", "campo": "partido"}]
-    },
-    {
-      "nome": "proposicao_apresentada", "fonte": "legislativo", "papeis": ["proposicao"], "ancora": "proposicao",
-      "permissao": {"texto": "Só a carga dos dados abertos registra proposições.", "autores": ["sistema:camara"], "proposito": "carregar_dados_abertos"},
+      "nome": "filiacao",
+      "fonte": "cadastro",
+      "papeis": [
+        "deputado",
+        "partido"
+      ],
+      "ancora": "deputado",
+      "permissao": {
+        "texto": "Só a carga dos dados abertos registra filiações.",
+        "autores": [
+          "sistema:camara"
+        ],
+        "proposito": "carregar_dados_abertos"
+      },
       "efeitos": [
-        {"papel": "proposicao", "relacao": "sigla", "operacao": "=", "campo": "sigla"},
-        {"papel": "proposicao", "relacao": "ementa", "operacao": "=", "campo": "ementa"}
-      ]
+        {
+          "papel": "deputado",
+          "relacao": "partido",
+          "operacao": "=",
+          "campo": "partido"
+        }
+      ],
+      "significado": "Uma filiação vista nos votos de 2024: o partido do primeiro voto do deputado no ano, e cada troca de partido depois, datada pelo primeiro voto no partido novo. O partido vigente do deputado é o da última filiação.",
+      "significado_dos_papeis": {
+        "deputado": "O deputado, como deputado:<id da API da Câmara>",
+        "partido": "O partido, como partido:<sigla>"
+      },
+      "significado_dos_dados": {
+        "partido": "O partido, como partido:<sigla>",
+        "data": "Data do primeiro voto do deputado nesse partido (tempo do mundo)"
+      }
     },
     {
-      "nome": "autoria", "fonte": "legislativo", "papeis": ["proposicao", "autor"], "ancora": "proposicao",
-      "permissao": {"texto": "Só a carga dos dados abertos registra autorias.", "autores": ["sistema:camara"], "proposito": "carregar_dados_abertos"}
-    },
-    {
-      "nome": "votacao_realizada", "fonte": "legislativo", "papeis": ["votacao"], "ancora": "votacao",
-      "permissao": {"texto": "Só a carga dos dados abertos registra votações.", "autores": ["sistema:camara"], "proposito": "carregar_dados_abertos"},
+      "nome": "proposicao_apresentada",
+      "fonte": "legislativo",
+      "papeis": [
+        "proposicao"
+      ],
+      "ancora": "proposicao",
+      "permissao": {
+        "texto": "Só a carga dos dados abertos registra proposições.",
+        "autores": [
+          "sistema:camara"
+        ],
+        "proposito": "carregar_dados_abertos"
+      },
       "efeitos": [
-        {"papel": "votacao", "relacao": "descricao_da_votacao", "operacao": "=", "campo": "descricao"},
-        {"papel": "votacao", "relacao": "data_da_votacao", "operacao": "=", "campo": "data"},
-        {"papel": "votacao", "relacao": "orgao_da_votacao", "operacao": "=", "campo": "orgao"}
-      ]
+        {
+          "papel": "proposicao",
+          "relacao": "sigla",
+          "operacao": "=",
+          "campo": "sigla"
+        },
+        {
+          "papel": "proposicao",
+          "relacao": "ementa",
+          "operacao": "=",
+          "campo": "ementa"
+        }
+      ],
+      "significado": "Uma proposição que foi objeto de alguma votação nominal de 2024: sigla e ementa.",
+      "significado_dos_papeis": {
+        "proposicao": "A proposição, como proposicao:<id da API da Câmara>"
+      },
+      "significado_dos_dados": {
+        "sigla": "Tipo, número e ano, como PLP 68/2024; uma emenda traz a proposição que emenda, como EMP 747 => PLP 68/2024",
+        "ementa": "Resumo oficial do que a proposição propõe"
+      }
     },
     {
-      "nome": "objeto_votado", "fonte": "legislativo", "papeis": ["votacao", "proposicao"], "ancora": "votacao",
-      "permissao": {"texto": "Só a carga dos dados abertos liga votações a proposições.", "autores": ["sistema:camara"], "proposito": "carregar_dados_abertos"}
+      "nome": "autoria",
+      "fonte": "legislativo",
+      "papeis": [
+        "proposicao",
+        "autor"
+      ],
+      "ancora": "proposicao",
+      "permissao": {
+        "texto": "Só a carga dos dados abertos registra autorias.",
+        "autores": [
+          "sistema:camara"
+        ],
+        "proposito": "carregar_dados_abertos"
+      },
+      "significado": "Um deputado é autor de uma proposição. Só há autorias das proposições apresentadas em 2024.",
+      "significado_dos_papeis": {
+        "proposicao": "A proposição, como proposicao:<id>",
+        "autor": "O deputado autor, como deputado:<id>"
+      }
     },
     {
-      "nome": "voto_registrado", "fonte": "legislativo", "papeis": ["votacao", "deputado", "partido"], "ancora": "votacao",
-      "permissao": {"texto": "Só a carga dos dados abertos registra votos.", "autores": ["sistema:camara"], "proposito": "carregar_dados_abertos"}
+      "nome": "votacao_realizada",
+      "fonte": "legislativo",
+      "papeis": [
+        "votacao"
+      ],
+      "ancora": "votacao",
+      "permissao": {
+        "texto": "Só a carga dos dados abertos registra votações.",
+        "autores": [
+          "sistema:camara"
+        ],
+        "proposito": "carregar_dados_abertos"
+      },
+      "efeitos": [
+        {
+          "papel": "votacao",
+          "relacao": "descricao_da_votacao",
+          "operacao": "=",
+          "campo": "descricao"
+        },
+        {
+          "papel": "votacao",
+          "relacao": "data_da_votacao",
+          "operacao": "=",
+          "campo": "data"
+        },
+        {
+          "papel": "votacao",
+          "relacao": "orgao_da_votacao",
+          "operacao": "=",
+          "campo": "orgao"
+        }
+      ],
+      "significado": "Uma votação nominal de 2024: o que foi votado e o resultado, a data e o órgão.",
+      "significado_dos_papeis": {
+        "votacao": "A votação, como votacao:<id da API da Câmara>"
+      },
+      "significado_dos_dados": {
+        "descricao": "O que foi votado e o resultado, nas palavras da Câmara; a descrição não traz a sigla da proposição, que vem pelo objeto votado",
+        "data": "Quando a votação foi registrada (tempo do mundo)",
+        "orgao": "Sigla do órgão: PLEN é o plenário; as outras são comissões, como CCJC"
+      }
     },
     {
-      "nome": "orientacao_registrada", "fonte": "legislativo", "papeis": ["votacao", "bancada"], "ancora": "votacao",
-      "permissao": {"texto": "Só a carga dos dados abertos registra orientações de bancada.", "autores": ["sistema:camara"], "proposito": "carregar_dados_abertos"}
+      "nome": "objeto_votado",
+      "fonte": "legislativo",
+      "papeis": [
+        "votacao",
+        "proposicao"
+      ],
+      "ancora": "votacao",
+      "permissao": {
+        "texto": "Só a carga dos dados abertos liga votações a proposições.",
+        "autores": [
+          "sistema:camara"
+        ],
+        "proposito": "carregar_dados_abertos"
+      },
+      "significado": "Uma proposição foi objeto de uma votação: liga a votação ao que se votou.",
+      "significado_dos_papeis": {
+        "votacao": "A votação, como votacao:<id>",
+        "proposicao": "A proposição votada, como proposicao:<id>"
+      }
     },
     {
-      "nome": "fornecedor_registrado", "fonte": "despesas", "papeis": ["fornecedor"], "ancora": "fornecedor",
-      "permissao": {"texto": "Só a carga dos dados abertos registra fornecedores.", "autores": ["sistema:camara"], "proposito": "carregar_dados_abertos"},
-      "efeitos": [{"papel": "fornecedor", "relacao": "nome_do_fornecedor", "operacao": "=", "campo": "nome"}]
+      "nome": "voto_registrado",
+      "fonte": "legislativo",
+      "papeis": [
+        "votacao",
+        "deputado",
+        "partido"
+      ],
+      "ancora": "votacao",
+      "permissao": {
+        "texto": "Só a carga dos dados abertos registra votos.",
+        "autores": [
+          "sistema:camara"
+        ],
+        "proposito": "carregar_dados_abertos"
+      },
+      "significado": "O voto de um deputado numa votação nominal, com o partido do deputado no dia do voto.",
+      "significado_dos_papeis": {
+        "votacao": "A votação, como votacao:<id>",
+        "deputado": "O deputado, como deputado:<id da API da Câmara>",
+        "partido": "O partido do deputado no dia do voto (que pode não ser o atual), como partido:<sigla>"
+      },
+      "significado_dos_dados": {
+        "voto": "Sim, Não, Abstenção, Obstrução ou Artigo 17",
+        "data": "Quando o voto foi registrado (tempo do mundo)"
+      }
     },
     {
-      "nome": "despesa_declarada", "fonte": "despesas", "papeis": ["deputado", "fornecedor"], "ancora": "deputado",
-      "permissao": {"texto": "Só a carga dos dados abertos registra despesas da cota parlamentar.", "autores": ["sistema:camara"], "proposito": "carregar_dados_abertos"},
-      "efeitos": [{"papel": "deputado", "relacao": "total_de_despesas", "operacao": "+=", "campo": "valor"}]
+      "nome": "orientacao_registrada",
+      "fonte": "legislativo",
+      "papeis": [
+        "votacao",
+        "bancada"
+      ],
+      "ancora": "votacao",
+      "permissao": {
+        "texto": "Só a carga dos dados abertos registra orientações de bancada.",
+        "autores": [
+          "sistema:camara"
+        ],
+        "proposito": "carregar_dados_abertos"
+      },
+      "significado": "A orientação de uma bancada para uma votação nominal.",
+      "significado_dos_papeis": {
+        "votacao": "A votação, como votacao:<id>",
+        "bancada": "A bancada que orientou (partido, federação, bloco, Governo, Oposição, Maioria ou Minoria), como bancada:<sigla>, por exemplo bancada:PL ou bancada:Fdr PT-PCdoB"
+      },
+      "significado_dos_dados": {
+        "orientacao": "Sim, Não, Liberado ou Obstrução; vazia quando a bancada não orientou"
+      }
+    },
+    {
+      "nome": "fornecedor_registrado",
+      "fonte": "despesas",
+      "papeis": [
+        "fornecedor"
+      ],
+      "ancora": "fornecedor",
+      "permissao": {
+        "texto": "Só a carga dos dados abertos registra fornecedores.",
+        "autores": [
+          "sistema:camara"
+        ],
+        "proposito": "carregar_dados_abertos"
+      },
+      "efeitos": [
+        {
+          "papel": "fornecedor",
+          "relacao": "nome_do_fornecedor",
+          "operacao": "=",
+          "campo": "nome"
+        }
+      ],
+      "significado": "Um fornecedor que aparece nas despesas da cota parlamentar de 2024.",
+      "significado_dos_papeis": {
+        "fornecedor": "O fornecedor, como fornecedor:pj:<CNPJ só com dígitos>, fornecedor:pf:<NOME SEM ACENTO EM MAIÚSCULAS> (pessoa física) ou fornecedor:sem_documento:<NOME SEM ACENTO EM MAIÚSCULAS>"
+      },
+      "significado_dos_dados": {
+        "nome": "Nome do fornecedor como declarado"
+      }
+    },
+    {
+      "nome": "despesa_declarada",
+      "fonte": "despesas",
+      "papeis": [
+        "deputado",
+        "fornecedor"
+      ],
+      "ancora": "deputado",
+      "permissao": {
+        "texto": "Só a carga dos dados abertos registra despesas da cota parlamentar.",
+        "autores": [
+          "sistema:camara"
+        ],
+        "proposito": "carregar_dados_abertos"
+      },
+      "efeitos": [
+        {
+          "papel": "deputado",
+          "relacao": "total_de_despesas",
+          "operacao": "+=",
+          "campo": "valor"
+        }
+      ],
+      "significado": "Uma linha da planilha da cota parlamentar de 2024: uma despesa de um deputado com um fornecedor. Toda linha da planilha de 2024 é despesa de 2024, mesmo quando o documento é de 2023 e foi reembolsado em 2024.",
+      "significado_dos_papeis": {
+        "deputado": "O deputado, como deputado:<id da API da Câmara>",
+        "fornecedor": "O fornecedor, como fornecedor:pj:<CNPJ>, fornecedor:pf:<NOME> ou fornecedor:sem_documento:<NOME>"
+      },
+      "significado_dos_dados": {
+        "valor": "Valor líquido da despesa, quantia em centavos de BRL",
+        "tipo": "Tipo da despesa, como PASSAGEM AÉREA ou DIVULGAÇÃO DA ATIVIDADE PARLAMENTAR",
+        "data": "Data do documento fiscal (tempo do mundo); não decide o ano da cota"
+      }
     }
   ]
 }

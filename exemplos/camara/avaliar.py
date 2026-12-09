@@ -3,6 +3,7 @@
 Uso: uv run --group agente python exemplos/camara/avaliar.py [--base ecossistema|sqlite|ambas] [--perguntas p01,p02]
        [--rodada nome] [--relatorio docs/medicoes/<data>-agente.md] [--endereco 127.0.0.1:7400]
        [--anterior <rodada>]   (põe as execuções do ecossistema daquela rodada ao lado, para comparar; spec 47)
+       [--sem-manual]          (os agentes sem o texto escrito à mão sobre os dados; spec 52)
 
 A porta precisa estar no ar com a carga da spec 42, e `dados/camara/camara.sqlite` montado.
 """
@@ -28,12 +29,13 @@ def custo(e: agente.Execucao) -> float:
             + e.tokens_lidos_do_cache * PRECO["cache_lido"] + e.tokens_gravados_no_cache * PRECO["cache_gravado"]) / 1e6
 
 
-def rodar(cliente, bases: dict, perguntas: list[dict], pasta: Path, paralelo: int = 4) -> list[agente.Execucao]:
+def rodar(cliente, bases: dict, perguntas: list[dict], pasta: Path, paralelo: int = 4,
+          sem_manual: bool = False) -> list[agente.Execucao]:
     tarefas = [(nome, p) for p in perguntas for nome in bases]
 
     def uma(tarefa):
         nome, p = tarefa
-        e = agente.responder(cliente, nome, bases[nome], p)
+        e = agente.responder(cliente, nome, bases[nome], p, sem_manual)
         agente.gravar(e, pasta)
         print(f"{p['id']} {nome:11} {'certo' if e.acerto else 'ERRADO':6} {len(e.chamadas):2} chamadas "
               f"{e.segundos:6.1f} s  {e.resposta}", flush=True)
@@ -57,7 +59,7 @@ def anteriores(rodada: str, perguntas: list[dict]) -> list[agente.Execucao]:
     return saida
 
 
-def relatorio(execucoes: list[agente.Execucao], perguntas: list[dict], rodada: str) -> str:
+def relatorio(execucoes: list[agente.Execucao], perguntas: list[dict], rodada: str, sem_manual: bool = False) -> str:
     por_id = {p["id"]: p for p in perguntas}
     bases = sorted({e.base for e in execucoes})
     linhas = [
@@ -69,6 +71,8 @@ def relatorio(execucoes: list[agente.Execucao], perguntas: list[dict], rodada: s
         "(`exemplos/camara/perguntas.json`); a correção compara entidades e valor, sem outro modelo julgando. As "
         "transcrições ficam em `dados/camara/rodadas/`.",
         "",
+        *(["**Sem manual** (spec 52): os agentes não recebem o texto escrito à mão sobre os dados. O do ecossistema "
+           "aprende pela ferramenta `dominio`; o do SQLite, pelo `esquema`.", ""] if sem_manual else []),
         "| Base | Acertos | Chamadas (média) | Tokens de entrada | Tokens de saída | Tempo (média) | Custo estimado |",
         "|---|---|---|---|---|---|---|",
     ]
@@ -117,6 +121,7 @@ def main():
     args.add_argument("--relatorio", type=Path)
     args.add_argument("--endereco", default="127.0.0.1:7400")
     args.add_argument("--anterior")
+    args.add_argument("--sem-manual", action="store_true")
     a = args.parse_args()
     perguntas = json.loads((Path(__file__).resolve().parent / "perguntas.json").read_text(encoding="utf-8"))
     if a.perguntas:
@@ -124,14 +129,14 @@ def main():
         perguntas = [p for p in perguntas if p["id"] in escolhidas]
     bases = {}
     if a.base in ("ambas", "ecossistema"):
-        bases["ecossistema"] = Ecossistema(a.endereco)
+        bases["ecossistema"] = Ecossistema(a.endereco, a.sem_manual)
     if a.base in ("ambas", "sqlite"):
         bases["sqlite"] = Sqlite(RAIZ / "dados" / "camara" / "camara.sqlite")
     pasta = RAIZ / "dados" / "camara" / "rodadas" / a.rodada
-    execucoes = rodar(agente.cliente(), bases, perguntas, pasta)
+    execucoes = rodar(agente.cliente(), bases, perguntas, pasta, sem_manual=a.sem_manual)
     if a.anterior:
         execucoes += anteriores(a.anterior, perguntas)
-    texto = relatorio(execucoes, perguntas, a.rodada)
+    texto = relatorio(execucoes, perguntas, a.rodada, a.sem_manual)
     (pasta / "relatorio.md").write_text(texto, encoding="utf-8")
     if a.relatorio:
         a.relatorio.write_text(texto, encoding="utf-8")

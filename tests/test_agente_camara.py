@@ -265,3 +265,33 @@ def test_spec51_c8_parcial_exposto_ao_agente():
     buscar = next(d for d in ferramentas.Ecossistema.definicoes if d["name"] == "buscar")
     assert "`faltaram`" in buscar["description"] and "`parcial: true`" in buscar["description"]
     assert "`faltaram`" in agente.BASES["ecossistema"]
+
+
+def test_spec52_c8_sem_manual_sem_o_texto_dos_dados():
+    for base in ("ecossistema", "sqlite"):
+        texto = agente.texto_de_sistema(base, sem_manual=True)
+        assert agente.DOMINIO not in texto
+        assert "Deputados que votaram" not in texto and "deputado_registrado" not in texto
+        assert "Relações que `ler`" not in texto
+    assert agente.DOMINIO in agente.texto_de_sistema("sqlite", sem_manual=False)
+
+
+def test_spec52_c9_ecossistema_sem_manual_tem_dominio(porta):  # noqa: F811
+    eco = ferramentas.Ecossistema(porta, sem_manual=True)
+    assert "dominio" in {d["name"] for d in eco.definicoes}
+    assert "dominio" not in {d["name"] for d in ferramentas.Ecossistema(porta).definicoes}
+    texto, erro = eco.executar("dominio", {})
+    assert not erro and '"relacoes"' in texto and '"tipos"' in texto
+
+
+def test_spec52_c10_sqlite_sem_manual_igual():
+    assert {d["name"] for d in ferramentas.Sqlite.definicoes} == {"esquema", "consultar_sql"}
+
+
+def test_spec52_c11_relatorio_diz_sem_manual():
+    import avaliar
+
+    p = {"id": "p01", "categoria": "pontual", "com_identificador": True, "texto": "?", "gabarito": {}}
+    e = agente.Execucao(pergunta="p01", base="sqlite")
+    assert "Sem manual" in avaliar.relatorio([e], [p], "r", sem_manual=True)
+    assert "Sem manual" not in avaliar.relatorio([e], [p], "r")

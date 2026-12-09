@@ -62,8 +62,21 @@ def legivel(valor):
     return valor
 
 
+# Sem manual (spec 52): o agente aprende os dados pelo domínio que o ecossistema descreve.
+DOMINIO = {
+    "name": "dominio",
+    "description": (
+        "Descreve o banco (GET /dominio): as relações, com o significado e o tipo do valor, e os tipos de "
+        "acontecimento, com o significado de cada um, dos seus papéis e dos seus dados, os efeitos que produzem nas "
+        "relações e a regra de quem pode registrá-los."
+    ),
+    "input_schema": {"type": "object", "properties": {}, "required": [], "additionalProperties": False},
+    "strict": True,
+}
+
+
 class Ecossistema:
-    """A porta do ecossistema: `buscar`, `ler`, `por_que`, `atravessar`, `agregar`."""
+    """A porta do ecossistema: `buscar`, `ler`, `por_que`, `atravessar`, `agregar`; sem manual, também `dominio`."""
 
     definicoes = [
         {
@@ -184,11 +197,13 @@ class Ecossistema:
         "strict": True,
     })
 
-    def __init__(self, endereco: str):
+    def __init__(self, endereco: str, sem_manual: bool = False):
         import http.client
 
         host, porta = endereco.rsplit(":", 1)
         self._conexao = lambda: http.client.HTTPConnection(host, int(porta), timeout=60)
+        if sem_manual:
+            self.definicoes = [DOMINIO, *type(self).definicoes]
 
     def _pedir(self, metodo: str, caminho: str, corpo=None) -> tuple[int, object]:
         conexao = self._conexao()
@@ -209,7 +224,9 @@ class Ecossistema:
             return f"erro ao falar com a porta: {e}", True
 
     def _executar(self, nome: str, entrada: dict) -> tuple[str, bool]:
-        if nome == "buscar":
+        if nome == "dominio":
+            status, corpo = self._pedir("GET", "/dominio")
+        elif nome == "buscar":
             parametros = {"texto": entrada["texto"], "proposito": PROPOSITO}
             for campo in ("relacao", "com", "maximo"):
                 if entrada.get(campo):

@@ -74,6 +74,40 @@ fornecedor:pj:49914912000168); na resposta, use sempre o prefixo. Valores de des
 """,
 }
 
+# Sem manual (spec 52): os dois agentes perdem o que se escreveu à mão sobre os dados. Fica só como responder, que é a
+# regra da correção, e como usar as ferramentas de cada base, sem nenhum fato dos dados.
+COMO_RESPONDER = """\
+Você responde perguntas sobre os dados de um banco. Responda sempre chamando a ferramenta `responder`, uma vez, no
+fim. Valores em reais vão como número com ponto decimal (por exemplo 1234.56); datas como AAAA-MM-DD, na hora de
+Brasília.
+"""
+
+SEM_MANUAL = {
+    "ecossistema": """\
+Os dados estão num banco de acontecimentos que descreve a si mesmo: a ferramenta `dominio` diz as relações, os tipos
+de acontecimento, os papéis de cada tipo e o que cada relação, papel e dado significa. Comece por ela. Depois, `buscar`
+acha as entidades cujo valor de texto tem as palavras pedidas; `ler` dá o valor vigente de uma relação de uma entidade;
+`por_que`, o acontecimento que produziu esse valor; `atravessar`, as entidades e os acontecimentos ligados a uma
+entidade, a até N saltos; e `agregar`, o último valor de uma relação de cada entidade, ordenado, filtrado e somado.
+Uma entidade pode ter milhares de acontecimentos: filtre a travessia por `tipos` e por `com`, conte e some com
+`agrupar_por` e `somar`, e só traga o `detalhe` do que precisa ler. Sobre várias entidades de uma vez, atravesse a
+partir de todas com `origens`. Para só os acontecimentos com certo valor de um dado, filtre com `onde` ou `exceto`.
+Agrupando, as listas de entidades e acontecimentos só vêm com `listar`. Uma busca `parcial` diz em `faltaram` as
+palavras que o valor não tem.
+""",
+    "sqlite": """\
+Os dados estão num SQLite que você consulta por duas ferramentas: `esquema` (as tabelas) e `consultar_sql`. Nas
+tabelas, os identificadores ficam sem o prefixo (220633 é deputado:220633; pj:49914912000168 é
+fornecedor:pj:49914912000168); na resposta, use sempre o prefixo.
+""",
+}
+
+
+def texto_de_sistema(base_nome: str, sem_manual: bool) -> str:
+    if sem_manual:
+        return COMO_RESPONDER + "\n" + SEM_MANUAL[base_nome]
+    return DOMINIO + "\n" + BASES[base_nome]
+
 
 @dataclass
 class Execucao:
@@ -133,10 +167,10 @@ def conteudo_serializavel(blocos) -> list:
     return [b.to_dict() if hasattr(b, "to_dict") else b for b in blocos]
 
 
-def responder(cliente, base_nome: str, base, pergunta: dict) -> Execucao:
+def responder(cliente, base_nome: str, base, pergunta: dict, sem_manual: bool = False) -> Execucao:
     execucao = Execucao(pergunta=pergunta["id"], base=base_nome)
     ferramentas = base.definicoes + [RESPONDER]
-    sistema = [{"type": "text", "text": DOMINIO + "\n" + BASES[base_nome]}]
+    sistema = [{"type": "text", "text": texto_de_sistema(base_nome, sem_manual)}]
     mensagens = [{"role": "user", "content": pergunta["texto"]}]
     inicio = time.monotonic()
     while True:

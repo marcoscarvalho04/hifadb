@@ -134,6 +134,12 @@ pub struct TipoDeAcontecimento {
     pub pedidos: Vec<Pedido>,
     /// Se declarado, só estes campos podem vir nos dados (o esquecimento não carrega conteúdo, MODELO 11.3).
     pub dados_permitidos: Option<BTreeSet<String>>,
+    /// O que o acontecimento é, em linguagem natural: o ecossistema descreve a si mesmo (P13; spec 52).
+    pub significado: String,
+    /// Papel -> o que a entidade nesse papel é no acontecimento.
+    pub significado_dos_papeis: BTreeMap<String, String>,
+    /// Campo dos dados -> o que ele guarda.
+    pub significado_dos_dados: BTreeMap<String, String>,
 }
 
 /// Um efeito em outra partição é um pedido ao dono (MODELO 12.2).
@@ -253,6 +259,9 @@ fn tipo_interno(
         sensibilidade: "comum".into(),
         pedidos: Vec::new(),
         dados_permitidos: None,
+        significado: String::new(),
+        significado_dos_papeis: BTreeMap::new(),
+        significado_dos_dados: BTreeMap::new(),
     }
 }
 pub const AUTOR_DO_CARTORIO: &str = "sistema:cartorio";
@@ -345,6 +354,12 @@ struct TipoDeclarado {
     #[serde(default)]
     pedidos: Vec<Pedido>,
     dados_permitidos: Option<BTreeSet<String>>,
+    #[serde(default)]
+    significado: String,
+    #[serde(default)]
+    significado_dos_papeis: BTreeMap<String, String>,
+    #[serde(default)]
+    significado_dos_dados: BTreeMap<String, String>,
 }
 
 fn versao_inicial() -> u32 {
@@ -782,6 +797,27 @@ impl Dominio {
                 campo: e.campo,
             });
         }
+        if let Some(papel) = dado
+            .significado_dos_papeis
+            .keys()
+            .find(|p| !dado.papeis.contains(p))
+        {
+            return Err(format!(
+                "{}: significado de papel que o tipo não tem: {papel}",
+                dado.nome
+            ));
+        }
+        if let Some(permitidos) = &dado.dados_permitidos
+            && let Some(campo) = dado
+                .significado_dos_dados
+                .keys()
+                .find(|c| !permitidos.contains(*c))
+        {
+            return Err(format!(
+                "{}: significado de campo fora dos dados permitidos: {campo}",
+                dado.nome
+            ));
+        }
         Ok(TipoDeAcontecimento {
             nome: dado.nome,
             fonte: dado.fonte,
@@ -795,6 +831,9 @@ impl Dominio {
             sensibilidade: dado.sensibilidade,
             pedidos: dado.pedidos,
             dados_permitidos: dado.dados_permitidos,
+            significado: dado.significado,
+            significado_dos_papeis: dado.significado_dos_papeis,
+            significado_dos_dados: dado.significado_dos_dados,
         })
     }
 }
