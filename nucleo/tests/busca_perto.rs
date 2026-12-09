@@ -3,7 +3,7 @@
 mod comum;
 
 use comum::*;
-use nucleo::{Agrupamento, Busca, Chave, Orcamento, Travessia, Vizinhanca, atravessar};
+use nucleo::{Agrupamento, Busca, Chave, Orcamento, Travessia, Vista, Vizinhanca, atravessar};
 use serde_json::{Value, json};
 
 fn tipo(nome: &str, papeis: &[&str], sensibilidade: &str, efeito: Option<&str>) -> Value {
@@ -211,4 +211,16 @@ fn c7_acontecimento_que_cita_duas_origens_conta_uma_vez() {
         .map(|g| (g.chave.as_str(), g.contagem))
         .collect();
     assert_eq!(grupos, [("deputado:a", 1), ("deputado:b", 1)]);
+}
+
+/// Spec 51, C4: o parcial com `com` só traz as ligadas a ela. "primeiro zzz" não casa inteiro em nenhuma votação.
+#[test]
+fn spec51_c4_parcial_respeita_com() {
+    let (m, v, b) = mundo();
+    let alcancadas = m.eco.dominio().propositos.get("consultar");
+    let aceita = v.junto_de("proposicao:A", alcancadas);
+    let (achados, _) = b.buscar_onde("primeiro zzz", "consultar", None, 50, &aceita);
+    let entidades: Vec<&str> = achados.iter().map(|a| a.entidade.as_str()).collect();
+    assert_eq!(entidades, ["votacao:1"]);
+    assert_eq!(achados[0].faltaram, ["zzz"]);
 }

@@ -253,3 +253,15 @@ fn spec51_c4_parcial_respeita_relacao_proposito_e_maximo() {
             .is_empty()
     );
 }
+
+/// Spec 51, C4: o parcial não traz valor de sensibilidade que um propósito existente não alcança.
+#[test]
+fn spec51_c4_parcial_respeita_a_sensibilidade() {
+    let mut m = Mundo::com_dominio(dominio(), 100_000);
+    escrever(&mut m, "diagnosticar", ANA, "asma leve");
+    let b = processada(&m.eco);
+    assert!(b.buscar("asma zzz", "consultar", None, 50).0.is_empty());
+    let (medico, _) = b.buscar("asma zzz", "medico", None, 50);
+    assert_eq!(medico.len(), 1);
+    assert_eq!(medico[0].faltaram, ["zzz"]);
+}
