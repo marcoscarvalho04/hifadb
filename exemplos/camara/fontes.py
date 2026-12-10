@@ -3,8 +3,11 @@
 Um lugar só para as junções e exclusões: o carregador escreve estes acontecimentos pela porta, e `sqlite.py` monta as
 tabelas a partir deles, então os dois destinos têm os mesmos dados.
 
-Fica de fora todo dado pessoal que não é do mandato: o CPF do deputado e do fornecedor pessoa física, e o nome do
-passageiro das passagens.
+Fica de fora todo dado pessoal que não é do mandato: o CPF do deputado e o nome do passageiro das passagens.
+
+O fornecedor pessoa física, ou sem documento, é uma pessoa (spec 55): o identificador dele só o cofre emite. Aqui ele
+sai como um marcador com a chave natural (o CPF, ou o nome sem documento); `carregar.resolver` troca o marcador pelo
+identificador opaco e o nome pela referência ao cofre, e só ele toca a chave natural.
 """
 
 import hashlib
@@ -17,7 +20,8 @@ from decimal import Decimal
 from pathlib import Path
 
 AUTOR = "sistema:camara"
-# Campos da planilha de despesas que nunca são lidos: dados pessoais que não são do mandato.
+# Campos pessoais da planilha de despesas, fora da origem e de todo acontecimento. O documento do fornecedor só é lido
+# para o CNPJ, ou para o CPF como chave entregue ao cofre (spec 55).
 PESSOAIS = ("cpf", "cnpjCPF", "passageiro")
 PROPOSITO = "carregar_dados_abertos"
 
@@ -59,13 +63,30 @@ def id_da_uri(uri: str) -> str:
     return uri.rstrip("/").rsplit("/", 1)[-1]
 
 
+# O começo de um marcador de titular: nenhum identificador do domínio começa assim.
+MARCADOR = "?titular?"
+
+
+def marcador(tipo: str, chave: str) -> str:
+    return f"{MARCADOR}{tipo}?{chave}"
+
+
+def de_marcador(texto: str) -> tuple[str, str] | None:
+    """(tipo, chave natural) de um marcador; `None` se não é um."""
+    if not texto.startswith(MARCADOR):
+        return None
+    tipo, chave = texto[len(MARCADOR):].split("?", 1)
+    return tipo, chave
+
+
 def fornecedor_de(documento: str, nome: str) -> str:
-    """Pessoa jurídica pelo CNPJ; pessoa física, ou sem documento, pelo nome: o CPF não entra."""
+    """Pessoa jurídica pelo CNPJ. Pessoa física pelo CPF, e sem documento pelo nome: um marcador, porque é uma pessoa."""
     digitos = re.sub(r"\D", "", documento or "")
     if len(digitos) == 14:
         return f"fornecedor:pj:{digitos}"
-    especie = "pf" if len(digitos) == 11 else "sem_documento"
-    return f"fornecedor:{especie}:{normalizar(nome)}"
+    if len(digitos) == 11:
+        return marcador("fornecedor:pf", digitos)
+    return marcador("fornecedor:sem_documento", normalizar(nome))
 
 
 @dataclass
@@ -173,7 +194,8 @@ def montar(pasta: Path, ano: int = 2024) -> Carga:
         fornecedores.setdefault(fornecedor, r["fornecedor"])
         linhas.append((id_, fornecedor, r))
     for f, nome in sorted(fornecedores.items()):
-        escrever(acontecimento("fornecedor_registrado", {"fornecedor": f}, {"nome": texto(nome)}, f"fornecedor/{f}"))
+        tipo = "pessoa_fornecedora_registrada" if de_marcador(f) else "fornecedor_registrado"
+        escrever(acontecimento(tipo, {"fornecedor": f}, {"nome": texto(nome)}, f"fornecedor/{f}"))
     vistas: dict[str, int] = {}
     for id_, fornecedor, r in linhas:
         data = r["dataEmissao"] or f"{r['ano']}-{int(r['mes']):02d}-01"

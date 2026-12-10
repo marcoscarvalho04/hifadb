@@ -32,8 +32,8 @@ Você responde perguntas sobre os dados abertos da Câmara dos Deputados de 2024
   (alguns documentos são de 2023, reembolsados em 2024).
 
 Identificadores das entidades: deputado:<id da API da Câmara>, partido:<sigla>, votacao:<id>, proposicao:<id>,
-bancada:<sigla>, fornecedor:pj:<CNPJ só com dígitos>, fornecedor:pf:<NOME SEM ACENTO EM MAIÚSCULAS> (pessoa física) e
-fornecedor:sem_documento:<NOME SEM ACENTO EM MAIÚSCULAS>.
+bancada:<sigla>, fornecedor:pj:<CNPJ só com dígitos>; para pessoa física e sem documento, fornecedor:pf:<32
+hexadecimais> e fornecedor:sem_documento:<32 hexadecimais>, identificadores opacos que não dizem quem é a pessoa.
 
 Responda sempre chamando a ferramenta `responder`, uma vez, no fim. Valores em reais vão como número com ponto
 decimal (por exemplo 1234.56); datas como AAAA-MM-DD, na hora de Brasília.
@@ -59,12 +59,14 @@ palavras que o valor não tem: tire-as da busca ou procure-as noutra relação, 
 
 Relações que `ler` e `por_que` conhecem: nome, uf, partido (de deputado); total_de_despesas (de deputado, em centavos
 de BRL); sigla, ementa (de proposição); descricao_da_votacao, data_da_votacao, orgao_da_votacao (de votação);
-nome_do_fornecedor (de fornecedor).
+nome_do_fornecedor (de fornecedor pessoa jurídica). O nome de fornecedor pessoa física fica no cofre e não é
+legível com o propósito consultar.
 
 Tipos de acontecimento que `atravessar` encontra, com os seus papéis: deputado_registrado (deputado; dados nome, uf),
 filiacao (deputado, partido; dados partido, data), proposicao_apresentada (proposicao), autoria (proposicao, autor),
 votacao_realizada (votacao), objeto_votado (votacao, proposicao), voto_registrado (votacao, deputado, partido; dados
 voto, data), orientacao_registrada (votacao, bancada; dados orientacao), fornecedor_registrado (fornecedor),
+pessoa_fornecedora_registrada (fornecedor),
 despesa_declarada (deputado, fornecedor; dados valor em centavos de BRL, tipo, data).
 """,
     "sqlite": """\

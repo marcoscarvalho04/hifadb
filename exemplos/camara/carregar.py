@@ -7,10 +7,12 @@ chave de idempotência derivada da sua origem: rodar de novo sobre o mesmo ecoss
 """
 
 import argparse
+import copy
 import http.client
 import json
 import sys
 import time
+import urllib.parse
 from datetime import date
 from pathlib import Path
 
@@ -18,6 +20,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fontes  # noqa: E402
 
 TOKEN = "t-carga-camara"
+# A finalidade do nome de um fornecedor pessoa física no cofre, e o propósito com que a carga o guarda (spec 55).
+FINALIDADE = "prestacao_de_contas"
 # O corpo de um pedido à porta vai até 1 MiB (porta/src/http.rs); o lote fica bem abaixo.
 BYTES_POR_LOTE = 700_000
 
@@ -50,11 +54,70 @@ def lotes(acontecimentos: list[dict]):
         yield lote
 
 
+def _pedir(porta: Porta, metodo: str, caminho: str, corpo=None):
+    status, resposta = porta.pedir(metodo, caminho, corpo)
+    if status != 200:
+        raise SystemExit(f"a porta recusou {metodo} {caminho}: {status} {resposta}")
+    return resposta
+
+
+def _referencia_guardada(porta: Porta, entidade: str) -> str | None:
+    """A referência ao cofre que uma carga anterior já gravou para o nome desta pessoa, se gravou."""
+    consulta = urllib.parse.urlencode(
+        {"entidade": entidade, "relacao": "nome_da_pessoa_fornecedora", "proposito": "consultar"})
+    status, resposta = porta.pedir("GET", f"/ler?{consulta}")
+    valor = resposta.get("valor") if status == 200 and resposta else None
+    return valor["v"] if valor else None
+
+
+def resolver(porta: Porta, carga: fontes.Carga, guardar: bool = True) -> list[dict]:
+    """Os acontecimentos da carga com cada marcador de titular trocado pelo identificador que o cofre emite (spec 55).
+
+    Com `guardar`, o nome da pessoa vai para o cofre e o acontecimento leva só a referência; uma carga repetida reusa a
+    referência já gravada. Sem `guardar` (a base SQLite), o nome sai do acontecimento.
+    """
+    identificadores: dict[str, str] = {}
+
+    def identificar(texto: str) -> str:
+        titular = fontes.de_marcador(texto)
+        if titular is None:
+            return texto
+        if texto not in identificadores:
+            tipo, chave = titular
+            identificadores[texto] = _pedir(porta, "POST", "/titular",
+                                            {"tipo": tipo, "chave": chave, "proposito": FINALIDADE})["entidade"]
+        return identificadores[texto]
+
+    resolvidos = []
+    for a in carga.acontecimentos:
+        marcadores = [v for v in a["papeis"].values() if fontes.de_marcador(v)]
+        if not marcadores:
+            resolvidos.append(a)
+            continue
+        r = copy.deepcopy(a)
+        r["papeis"] = {papel: identificar(v) for papel, v in a["papeis"].items()}
+        for m in marcadores:
+            r["chave"] = r["chave"].replace(m, identificar(m))
+        if r["tipo"] == "pessoa_fornecedora_registrada":
+            pessoa = r["papeis"]["fornecedor"]
+            if not guardar:
+                del r["dados"]["nome"]
+            else:
+                referencia = _referencia_guardada(porta, pessoa) or _pedir(
+                    porta, "POST", "/cofre",
+                    {"titular": pessoa, "finalidade": FINALIDADE, "texto": a["dados"]["nome"]["v"],
+                     "proposito": FINALIDADE})["referencia"]
+                r["dados"]["nome"] = fontes.texto(referencia)
+        resolvidos.append(r)
+    return resolvidos
+
+
 def carregar(endereco: str, carga: fontes.Carga) -> dict:
     porta = Porta(endereco, TOKEN)
     aceitas, recusas = 0, []
     inicio = time.monotonic()
-    for lote in lotes(carga.acontecimentos):
+    acontecimentos = resolver(porta, carga)
+    for lote in lotes(acontecimentos):
         status, decisoes = porta.pedir("POST", "/lote", lote)
         if status != 200:
             raise SystemExit(f"a porta recusou o lote: {status} {decisoes}")
@@ -72,7 +135,8 @@ def carregar(endereco: str, carga: fontes.Carga) -> dict:
             break
         time.sleep(0.2)
     alcance = time.monotonic() - inicio - segundos
-    return {"aceitas": aceitas, "recusas": recusas, "segundos": segundos, "alcance": alcance}
+    return {"aceitas": aceitas, "recusas": recusas, "segundos": segundos, "alcance": alcance,
+            "acontecimentos": acontecimentos}
 
 
 def relatorio(carga: fontes.Carga, resultado: dict, ano: int) -> str:

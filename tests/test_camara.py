@@ -27,6 +27,8 @@ RECORTE = RAIZ / "tests" / "dados" / "camara"
 CARGO = shutil.which("cargo") or str(Path.home() / ".cargo" / "bin" / "cargo")
 SALLES = "deputado:220633"
 VOTACAO = "votacao:2432975-44"
+# O diretório do ecossistema que a fixture `porta` abriu.
+ESTADO: dict = {}
 
 
 @pytest.fixture(scope="module")
@@ -48,6 +50,7 @@ def porta(tmp_path_factory, carga):
                         dominio=str(RAIZ / "exemplos" / "camara" / "dominio.json"))
     (pasta / "no.json").write_text(json.dumps(configuracao), encoding="utf-8")
     processo = subprocess.Popen([binario, pasta / "no.json"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    ESTADO["eco"] = pasta / "eco"
     try:
         assert b"escutando" in processo.stdout.readline()
         resultado = carregar.carregar(endereco, carga)
@@ -57,6 +60,17 @@ def porta(tmp_path_factory, carga):
         processo.kill()
         processo.wait()
         shutil.rmtree(pasta, ignore_errors=True)
+
+
+@pytest.fixture(scope="module")
+def resolvidos(porta, carga):
+    """Os acontecimentos como foram escritos: marcadores trocados pelos identificadores do cofre (spec 55)."""
+    return carregar.resolver(carregar.Porta(porta, carregar.TOKEN), carga)
+
+
+@pytest.fixture(scope="module")
+def para_o_sqlite(porta, carga):
+    return carregar.resolver(carregar.Porta(porta, carregar.TOKEN), carga, guardar=False)
 
 
 def ler(endereco, entidade, relacao):
@@ -115,15 +129,15 @@ def test_c7_despesa_sem_deputado_fica_de_fora_e_e_contada(carga):
     assert not any("LIDERAN" in json.dumps(a, ensure_ascii=False) for a in carga.acontecimentos)
 
 
-def test_c8_nenhum_cpf_entra(carga, tmp_path):
+def test_c8_nenhum_cpf_entra(resolvidos, para_o_sqlite, tmp_path):
     linhas = json.loads((RECORTE / "Ano-2024.json").read_text(encoding="utf-8"))["dados"]
     cpfs = {re.sub(r"\D", "", r[c]) for r in linhas for c in ("cpf", "cnpjCPF")}
     cpfs = {c for c in cpfs if len(c) == 11}
     assert cpfs, "o recorte tem CPF de deputado e de fornecedor pessoa física"
-    pf = [a for a in carga.acontecimentos if a["tipo"] == "fornecedor_registrado" and ":pf:" in a["papeis"]["fornecedor"]]
+    pf = [a for a in resolvidos if a["tipo"] == "pessoa_fornecedora_registrada"]
     assert pf
-    texto = json.dumps(carga.acontecimentos, ensure_ascii=False)
-    banco = base.montar(carga, tmp_path / "c.sqlite")
+    texto = json.dumps(resolvidos, ensure_ascii=False)
+    banco = base.montar(para_o_sqlite, tmp_path / "c.sqlite")
     texto += "".join(banco.iterdump())
     formatados = {f"{c[:3]}.{c[3:6]}.{c[6:9]}-{c[9:]}" for c in cpfs}
     assert not [c for c in cpfs | formatados if c in texto]
@@ -158,8 +172,8 @@ def test_c11_carregar_de_novo_nao_duplica(porta, carga):
     assert len({a["chave"] for a in carga.acontecimentos}) == len(carga.acontecimentos)
 
 
-def test_c12_sqlite_tem_as_mesmas_contagens(carga, tmp_path):
-    banco = base.montar(carga, tmp_path / "c.sqlite")
+def test_c12_sqlite_tem_as_mesmas_contagens(carga, para_o_sqlite, tmp_path):
+    banco = base.montar(para_o_sqlite, tmp_path / "c.sqlite")
     contagem = carga.contagem()
     assert banco.execute("SELECT COUNT(*) FROM votos").fetchone()[0] == contagem["voto_registrado"]
     assert banco.execute("SELECT COUNT(*) FROM despesas").fetchone()[0] == contagem["despesa_declarada"]
@@ -169,7 +183,8 @@ def test_c12_sqlite_tem_as_mesmas_contagens(carga, tmp_path):
 
 
 def test_c8_cpf_do_deputado_nao_entra_nem_na_chave(tmp_path):
-    """Trocar o CPF do deputado e o do fornecedor não muda nenhum acontecimento: eles não são lidos."""
+    """Trocar o CPF do deputado e o passageiro não muda nenhum acontecimento: eles não são lidos. O CPF do fornecedor
+    pessoa física só vira a chave do marcador, que o cofre troca por um identificador opaco (spec 55)."""
     pasta = tmp_path / "recorte"
     shutil.copytree(RECORTE, pasta)
     arquivo = pasta / "Ano-2024.json"
@@ -179,8 +194,8 @@ def test_c8_cpf_do_deputado_nao_entra_nem_na_chave(tmp_path):
         r["passageiro"] = "Outra Pessoa"
     arquivo.write_text(json.dumps(linhas, ensure_ascii=False), encoding="utf-8")
     assert fontes.montar(pasta).acontecimentos == fontes.montar(RECORTE).acontecimentos
-    pf = next(a for a in fontes.montar(RECORTE).acontecimentos if ":pf:" in a["papeis"].get("fornecedor", ""))
-    assert pf["papeis"]["fornecedor"].split(":", 2)[2] == fontes.normalizar(pf["papeis"]["fornecedor"].split(":", 2)[2])
+    pf = next(a for a in fontes.montar(RECORTE).acontecimentos if a["tipo"] == "pessoa_fornecedora_registrada")
+    assert fontes.de_marcador(pf["papeis"]["fornecedor"])[0] == "fornecedor:pf"
 
 
 def test_c6_linhas_iguais_sao_duas_despesas(tmp_path):
@@ -291,3 +306,116 @@ def test_spec52_c7_todo_dado_gravado_tem_significado(carga):
     for a in carga.acontecimentos:
         faltam = set(a["dados"]) - explicados[a["tipo"]]
         assert not faltam, (a["tipo"], faltam)
+
+
+# ---------- spec 55: titulares opacos na Câmara ----------
+
+OPACO = re.compile(r"^fornecedor:(pf|sem_documento):[0-9a-f]{32}$")
+
+
+def pessoas_fornecedoras(resolvidos) -> list[str]:
+    return [a["papeis"]["fornecedor"] for a in resolvidos if a["tipo"] == "pessoa_fornecedora_registrada"]
+
+
+def nomes_de_pessoas_fornecedoras() -> list[str]:
+    linhas = json.loads((RECORTE / "Ano-2024.json").read_text(encoding="utf-8"))["dados"]
+    return sorted({r["fornecedor"] for r in linhas if len(re.sub(r"\D", "", r["cnpjCPF"] or "")) != 14})
+
+
+def test_spec55_c1_dominio_declara_os_titulares():
+    dominio = json.loads((RAIZ / "exemplos" / "camara" / "dominio.json").read_text(encoding="utf-8"))
+    assert dominio["titulares"] == ["fornecedor:pf", "fornecedor:sem_documento"]
+
+
+def test_spec55_c2_nome_da_pessoa_fornecedora_e_pessoal():
+    dominio = json.loads((RAIZ / "exemplos" / "camara" / "dominio.json").read_text(encoding="utf-8"))
+    relacao = next(r for r in dominio["relacoes"] if r["nome"] == "nome_da_pessoa_fornecedora")
+    assert relacao["pessoal"] is True
+    assert relacao["significado"]
+
+
+def test_spec55_c3_identificador_de_pessoa_fornecedora_e_opaco(resolvidos):
+    fornecedores = {e for a in resolvidos for e in a["papeis"].values()
+                    if e.startswith(("fornecedor:pf:", "fornecedor:sem_documento:"))}
+    assert fornecedores, "o recorte tem fornecedor pessoa física"
+    assert all(OPACO.match(f) for f in fornecedores), fornecedores
+
+
+def test_spec55_c4_nome_de_pessoa_fornecedora_nao_vai_ao_disco(porta, resolvidos):
+    nomes = nomes_de_pessoas_fornecedoras()[:50]
+    assert nomes
+    formas = {n for nome in nomes for n in (nome, fontes.normalizar(nome))}
+    achados = []
+    for arquivo in ESTADO["eco"].rglob("*"):
+        if arquivo.is_file():
+            conteudo = arquivo.read_bytes()
+            achados += [(arquivo, n) for n in formas if n.encode() in conteudo]
+    assert not achados, achados
+
+
+def test_spec55_c5_mesmo_cpf_grafias_diferentes_mesma_entidade(porta, tmp_path):
+    pasta = tmp_path / "recorte"
+    shutil.copytree(RECORTE, pasta)
+    arquivo = pasta / "Ano-2024.json"
+    linhas = json.loads(arquivo.read_text(encoding="utf-8"))
+    pf = next(r for r in linhas["dados"] if len(re.sub(r"\D", "", r["cnpjCPF"] or "")) == 11)
+    outra = dict(pf, fornecedor=pf["fornecedor"].lower() + " ", valorLiquido="1.00")
+    linhas["dados"].append(outra)
+    arquivo.write_text(json.dumps(linhas, ensure_ascii=False), encoding="utf-8")
+    acontecimentos = carregar.resolver(carregar.Porta(porta, carregar.TOKEN), fontes.montar(pasta), guardar=False)
+    da_pessoa = {a["papeis"]["fornecedor"] for a in acontecimentos
+                 if a["tipo"] == "despesa_declarada" and a["papeis"]["fornecedor"].startswith("fornecedor:pf:")}
+    assert len(da_pessoa) == 1, da_pessoa
+
+
+def test_spec55_c6_sem_documento_pelo_nome_normalizado(porta):
+    marcador = fontes.fornecedor_de("", "José da Silva")
+    assert fontes.de_marcador(marcador) == ("fornecedor:sem_documento", "JOSE DA SILVA")
+    cliente = carregar.Porta(porta, carregar.TOKEN)
+    carga = fontes.Carga(acontecimentos=[fontes.acontecimento("despesa_declarada", {"fornecedor": m}, {}, f"x/{m}")
+                                         for m in (marcador, fontes.fornecedor_de(None, "JOSÉ  DA SILVA"))])
+    a, b = carregar.resolver(cliente, carga, guardar=False)
+    assert a["papeis"]["fornecedor"] == b["papeis"]["fornecedor"]
+    assert OPACO.match(a["papeis"]["fornecedor"])
+
+
+def referencia_do_nome(porta, resolvidos) -> str:
+    pessoa = pessoas_fornecedoras(resolvidos)[0]
+    valor = ler(porta, pessoa, "nome_da_pessoa_fornecedora")
+    assert valor["v"].startswith(f"cofre:{pessoa}/"), valor
+    return valor["v"]
+
+
+def test_spec55_c8_agente_nao_le_o_nome(porta, resolvidos):
+    referencia = referencia_do_nome(porta, resolvidos)
+    status, corpo = carregar.Porta(porta, "t-agente-camara").pedir(
+        "GET", f"/cofre?referencia={referencia}&proposito=prestacao_de_contas")
+    assert status == 403, corpo
+
+
+def test_spec55_c9_carga_le_o_nome_com_prestacao_de_contas(porta, resolvidos):
+    referencia = referencia_do_nome(porta, resolvidos)
+    status, corpo = carregar.Porta(porta, carregar.TOKEN).pedir(
+        "GET", f"/cofre?referencia={referencia}&proposito=prestacao_de_contas")
+    assert status == 200, corpo
+    assert corpo["texto"] in nomes_de_pessoas_fornecedoras()
+
+
+def test_spec55_c10_sqlite_com_os_mesmos_identificadores_e_sem_o_nome(resolvidos, para_o_sqlite, tmp_path):
+    banco = base.montar(para_o_sqlite, tmp_path / "c.sqlite")
+    pessoas = {p.split(":", 1)[1] for p in pessoas_fornecedoras(resolvidos)}
+    linhas = banco.execute("SELECT id, nome FROM fornecedores WHERE id LIKE 'pf:%' OR id LIKE 'sem_documento:%'")
+    no_sqlite = dict(linhas.fetchall())
+    assert set(no_sqlite) == pessoas
+    assert set(no_sqlite.values()) == {None}
+    despesas = {f for (f,) in banco.execute("SELECT fornecedor_id FROM despesas WHERE fornecedor_id LIKE 'pf:%'")}
+    assert despesas <= pessoas and despesas
+    texto = "".join(banco.iterdump())
+    assert not [n for n in nomes_de_pessoas_fornecedoras() if n in texto or fontes.normalizar(n) in texto]
+
+
+def test_spec55_c11_pessoa_juridica_continua_pelo_cnpj(porta, resolvidos):
+    pj = next(a for a in resolvidos if a["tipo"] == "fornecedor_registrado")
+    fornecedor = pj["papeis"]["fornecedor"]
+    assert re.fullmatch(r"fornecedor:pj:\d{14}", fornecedor), fornecedor
+    assert ler(porta, fornecedor, "nome_do_fornecedor") == pj["dados"]["nome"]

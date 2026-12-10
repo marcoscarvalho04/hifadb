@@ -7,8 +7,15 @@
   "propositos": {
     "consultar": [
       "comum"
+    ],
+    "prestacao_de_contas": [
+      "comum"
     ]
   },
+  "titulares": [
+    "fornecedor:pf",
+    "fornecedor:sem_documento"
+  ],
   "relacoes": [
     {
       "nome": "nome",
@@ -64,9 +71,16 @@
     },
     {
       "nome": "nome_do_fornecedor",
-      "significado": "Nome do fornecedor de uma despesa da cota parlamentar",
+      "significado": "Nome do fornecedor pessoa jurídica de uma despesa da cota parlamentar",
       "tipo": "texto",
       "dona": "despesas"
+    },
+    {
+      "nome": "nome_da_pessoa_fornecedora",
+      "significado": "Nome do fornecedor pessoa física, ou sem documento, de uma despesa da cota parlamentar. É conteúdo pessoal: no grafo fica a referência ao cofre, legível só com o propósito prestacao_de_contas",
+      "tipo": "texto",
+      "dona": "despesas",
+      "pessoal": true
     },
     {
       "nome": "total_de_despesas",
@@ -345,12 +359,42 @@
           "campo": "nome"
         }
       ],
-      "significado": "Um fornecedor que aparece nas despesas da cota parlamentar de 2024.",
+      "significado": "Um fornecedor pessoa jurídica que aparece nas despesas da cota parlamentar de 2024.",
       "significado_dos_papeis": {
-        "fornecedor": "O fornecedor, como fornecedor:pj:<CNPJ só com dígitos>, fornecedor:pf:<NOME SEM ACENTO EM MAIÚSCULAS> (pessoa física) ou fornecedor:sem_documento:<NOME SEM ACENTO EM MAIÚSCULAS>"
+        "fornecedor": "O fornecedor pessoa jurídica, como fornecedor:pj:<CNPJ só com dígitos>"
       },
       "significado_dos_dados": {
         "nome": "Nome do fornecedor como declarado"
+      }
+    },
+    {
+      "nome": "pessoa_fornecedora_registrada",
+      "fonte": "despesas",
+      "papeis": [
+        "fornecedor"
+      ],
+      "ancora": "fornecedor",
+      "permissao": {
+        "texto": "Só a carga dos dados abertos registra fornecedores.",
+        "autores": [
+          "sistema:camara"
+        ],
+        "proposito": "carregar_dados_abertos"
+      },
+      "efeitos": [
+        {
+          "papel": "fornecedor",
+          "relacao": "nome_da_pessoa_fornecedora",
+          "operacao": "=",
+          "campo": "nome"
+        }
+      ],
+      "significado": "Um fornecedor pessoa física, ou sem documento, que aparece nas despesas da cota parlamentar de 2024.",
+      "significado_dos_papeis": {
+        "fornecedor": "O fornecedor, como fornecedor:pf:<32 hexadecimais> ou fornecedor:sem_documento:<32 hexadecimais>: um identificador opaco emitido pelo cofre, que não diz quem é a pessoa"
+      },
+      "significado_dos_dados": {
+        "nome": "Referência ao cofre com o nome do fornecedor como declarado"
       }
     },
     {
@@ -379,7 +423,7 @@
       "significado": "Uma linha da planilha da cota parlamentar de 2024: uma despesa de um deputado com um fornecedor. Toda linha da planilha de 2024 é despesa de 2024, mesmo quando o documento é de 2023 e foi reembolsado em 2024.",
       "significado_dos_papeis": {
         "deputado": "O deputado, como deputado:<id da API da Câmara>",
-        "fornecedor": "O fornecedor, como fornecedor:pj:<CNPJ>, fornecedor:pf:<NOME> ou fornecedor:sem_documento:<NOME>"
+        "fornecedor": "O fornecedor: fornecedor:pj:<CNPJ> para pessoa jurídica; fornecedor:pf:<32 hexadecimais> ou fornecedor:sem_documento:<32 hexadecimais>, identificadores opacos emitidos pelo cofre, para pessoa física ou sem documento"
       },
       "significado_dos_dados": {
         "valor": "Valor líquido da despesa, quantia em centavos de BRL",

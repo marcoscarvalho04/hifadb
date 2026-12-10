@@ -1,9 +1,12 @@
 """Monta `dados/camara/camara.sqlite` com os mesmos dados que a carga escreve no ecossistema (spec 42).
 
-Uso: python exemplos/camara/sqlite.py [--ano 2024]
+Uso: python exemplos/camara/sqlite.py [--ano 2024] [--endereco 127.0.0.1:7400]
 
 As tabelas saem dos acontecimentos de `fontes.montar`, então junções e exclusões são as mesmas da carga. É a base
 comum contra a qual o agente é comparado (spec 43): um esquema relacional como qualquer equipe faria.
+
+O fornecedor pessoa física tem o mesmo identificador opaco do ecossistema, pedido à porta (spec 55), e fica sem nome:
+nenhum arquivo intermediário liga CPF a identificador. A porta precisa estar no ar.
 """
 
 import argparse
@@ -12,6 +15,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import carregar  # noqa: E402
 import fontes  # noqa: E402
 
 ESQUEMA = """
@@ -43,13 +47,16 @@ def iso(ms: int) -> str:
     return (datetime.fromtimestamp(ms / 1000, timezone.utc) - timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M:%S")
 
 
-def montar(carga: fontes.Carga, destino: Path) -> sqlite3.Connection:
+def montar(acontecimentos: list[dict], destino: Path) -> sqlite3.Connection:
+    """As tabelas, de acontecimentos já resolvidos (`carregar.resolver`): um marcador de titular é recusado."""
     destino.unlink(missing_ok=True)
     banco = sqlite3.connect(destino)
     banco.executescript(ESQUEMA)
     inserir = banco.execute
-    for a in carga.acontecimentos:
+    for a in acontecimentos:
         p, d = a["papeis"], a["dados"]
+        if any(fontes.de_marcador(v) for v in p.values()):
+            raise ValueError("resolva os titulares pela porta antes (carregar.resolver)")
         match a["tipo"]:
             case "deputado_registrado":
                 inserir("INSERT INTO deputados VALUES (?, ?, ?, NULL)", (sem_prefixo(p["deputado"]), d["nome"]["v"], d["uf"]["v"]))
@@ -75,6 +82,8 @@ def montar(carga: fontes.Carga, destino: Path) -> sqlite3.Connection:
                         (sem_prefixo(p["votacao"]), sem_prefixo(p["bancada"]), d["orientacao"]["v"]))
             case "fornecedor_registrado":
                 inserir("INSERT INTO fornecedores VALUES (?, ?)", (sem_prefixo(p["fornecedor"]), d["nome"]["v"]))
+            case "pessoa_fornecedora_registrada":
+                inserir("INSERT INTO fornecedores VALUES (?, NULL)", (sem_prefixo(p["fornecedor"]),))
             case "despesa_declarada":
                 inserir("INSERT INTO despesas VALUES (?, ?, ?, ?, ?)",
                         (sem_prefixo(p["deputado"]), sem_prefixo(p["fornecedor"]), d["tipo"]["v"], d["valor"]["q"],
@@ -88,10 +97,12 @@ def montar(carga: fontes.Carga, destino: Path) -> sqlite3.Connection:
 def main():
     args = argparse.ArgumentParser()
     args.add_argument("--ano", type=int, default=2024)
+    args.add_argument("--endereco", default="127.0.0.1:7400")
     a = args.parse_args()
     raiz = Path(__file__).resolve().parents[2] / "dados" / "camara"
     carga = fontes.montar(raiz / str(a.ano), a.ano)
-    banco = montar(carga, raiz / "camara.sqlite")
+    acontecimentos = carregar.resolver(carregar.Porta(a.endereco, carregar.TOKEN), carga, guardar=False)
+    banco = montar(acontecimentos, raiz / "camara.sqlite")
     for tabela in ("deputados", "votos", "despesas"):
         print(tabela, banco.execute(f"SELECT COUNT(*) FROM {tabela}").fetchone()[0])
 

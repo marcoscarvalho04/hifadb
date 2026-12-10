@@ -12,6 +12,7 @@ RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / "exemplos" / "camara"))
 pytest.importorskip("anthropic")
 import agente  # noqa: E402
+import carregar  # noqa: E402
 import avaliar  # noqa: E402
 import ferramentas  # noqa: E402
 import perguntas as gerador  # noqa: E402
@@ -53,9 +54,10 @@ PERGUNTA = {"id": "t01", "texto": "Qual é o partido atual de deputado:220633?",
 
 
 @pytest.fixture(scope="module")
-def sqlite_do_recorte(tmp_path_factory, carga):  # noqa: F811
+def sqlite_do_recorte(tmp_path_factory, porta, carga):  # noqa: F811
     caminho = tmp_path_factory.mktemp("sqlite") / "c.sqlite"
-    base.montar(carga, caminho).close()
+    acontecimentos = carregar.resolver(carregar.Porta(porta, carregar.TOKEN), carga, guardar=False)
+    base.montar(acontecimentos, caminho).close()
     return caminho
 
 
