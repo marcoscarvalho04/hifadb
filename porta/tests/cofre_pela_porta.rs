@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use comum::*;
 use serde_json::{Value, json};
 
-const NOME: &str = "Ana Beatriz Siqueira Prado";
+const NOME: &str = "Ana Beatriz Conceição Prado";
 
 fn emitir(a: &Ambiente, chave: &str) -> String {
     let (status, corpo) = a.cliente().pedir(
@@ -71,10 +71,10 @@ fn c1_guardar_devolve_referencia_do_cofre() {
     let a = ambiente_com_titulares(|_| {});
     let pessoa = emitir(&a, "ana@exemplo");
     let referencia = guardado(&a, &pessoa);
-    assert!(
-        referencia.starts_with(&format!("cofre:{pessoa}/")),
-        "{referencia}"
-    );
+    let n = referencia
+        .strip_prefix(&format!("cofre:{pessoa}/"))
+        .unwrap_or_else(|| panic!("{referencia}"));
+    assert!(n.parse::<u64>().is_ok_and(|n| n >= 1), "{referencia}");
 }
 
 #[test]

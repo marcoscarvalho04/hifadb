@@ -183,9 +183,14 @@ fn c11_esquecimento_fica_registrado_pelo_cofre() {
             ),
         );
         assert_eq!(status, 200, "{corpo}");
-        let texto = corpo.to_string();
-        if texto.contains("titular_esquecido") {
-            assert!(texto.contains("sistema:cofre"), "{corpo}");
+        let registro = corpo["detalhe"].as_array().and_then(|d| {
+            d.iter()
+                .find(|e| e["tipo"] == json!("titular_esquecido"))
+                .cloned()
+        });
+        if let Some(registro) = registro {
+            assert_eq!(registro["autor"], json!("sistema:cofre"), "{registro}");
+            assert_eq!(registro["papeis"]["titular"], json!(pessoa), "{registro}");
             break;
         }
         assert!(Instant::now() < prazo, "{corpo}");
@@ -197,7 +202,18 @@ fn c11_esquecimento_fica_registrado_pelo_cofre() {
 fn c12_esquecido_por_inteiro_a_chave_recebe_outra_entidade() {
     let a = ambiente_com_titulares(|_| {});
     let antes = emitir(&a, "ana@exemplo");
-    esquecer(&a, &antes, &["cobranca"]);
+    let (status, corpo) = a.cliente().pedir(
+        "POST",
+        "/cofre",
+        Some("t-loja"),
+        Some(
+            &json!({"titular": antes, "finalidade": "cobranca", "texto": "Ana Silva",
+                     "proposito": "cobranca"}),
+        ),
+    );
+    assert_eq!(status, 200, "{corpo}");
+    let resposta = esquecer(&a, &antes, &["cobranca"]);
+    assert_eq!(resposta["destruidas"], json!(["cobranca"]), "{resposta}");
     let depois = emitir(&a, "ana@exemplo");
     assert_ne!(depois, antes);
 }

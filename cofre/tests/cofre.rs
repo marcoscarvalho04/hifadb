@@ -485,3 +485,24 @@ fn c12_fato_depois_do_esquecimento_nao_reagrupa() {
         .unwrap();
     assert!(inferidor.entendimentos_de(TITULAR).is_empty());
 }
+
+/// Spec 54: a finalidade de uma referência, sem decifrar; `None` para a que não existe.
+#[test]
+fn spec54_finalidade_de_uma_referencia() {
+    let m = Mundo::novo();
+    let referencia = m
+        .cofre
+        .guardar(TITULAR, "atendimento", "Ana", None)
+        .unwrap();
+    assert_eq!(
+        m.cofre.finalidade_de(&referencia).unwrap().as_deref(),
+        Some("atendimento")
+    );
+    assert_eq!(
+        m.cofre
+            .finalidade_de(&format!("cofre:{TITULAR}/99"))
+            .unwrap(),
+        None
+    );
+    assert!(m.cofre.finalidade_de("sem-prefixo").is_err());
+}
