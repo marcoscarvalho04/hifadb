@@ -8,6 +8,7 @@ pub mod http;
 mod leitores;
 mod malha;
 pub mod nos;
+mod titulares;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{self, BufReader};
@@ -20,7 +21,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use nucleo::cotas;
-use nucleo::dominio::{FONTE_DO_CARTORIO, PROPOSITO_DAS_COTAS};
+use nucleo::dominio::{FONTE_DO_CARTORIO, FONTE_DO_COFRE, PROPOSITO_DAS_COTAS};
 use nucleo::{
     Acontecimento, Cartorio, Chave, Decisao, Dominio, Encaminhador, Entrada, Inscricao,
     Interrupcao, Orcamento, PorEntidade, Recusa, Resultado, Travessia, indice_da_particao,
@@ -151,6 +152,8 @@ struct Contexto {
     /// As conexões guardadas com os outros nós (spec 32).
     cliente: Arc<http::Cliente>,
     atendidas: Arc<Atendidas>,
+    /// O cofre, só numa porta única (specs 53 e 54).
+    cofre: Option<cofre::Cofre>,
 }
 
 /// Os contadores do agrupamento desde que o nó subiu (spec 39, ARQUITETURA 15, questão 1).
@@ -366,10 +369,30 @@ pub struct Porta {
 }
 
 impl Porta {
-    pub fn iniciar(configuracao: Configuracao) -> io::Result<Porta> {
+    pub fn iniciar(mut configuracao: Configuracao) -> io::Result<Porta> {
         let texto = std::fs::read_to_string(&configuracao.dominio)?;
         let dominio =
             Dominio::de_json(&texto).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        // O índice de titulares é de um disco só: com vários nós ou réplica, a porta não sobe (spec 53).
+        let unica = configuracao.nos.is_none() && configuracao.replica_de.is_none();
+        if !dominio.titulares.is_empty() && !unica {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                titulares::SO_PORTA_UNICA,
+            ));
+        }
+        let cofre = if unica {
+            // Os acontecimentos do cofre (esquecimento, leitura) precisam de partição.
+            if dominio.tipos.values().any(|t| t.fonte == FONTE_DO_COFRE) {
+                configuracao
+                    .particoes
+                    .entry(FONTE_DO_COFRE.into())
+                    .or_insert(1);
+            }
+            Some(cofre::Cofre::abrir(&configuracao.diretorio)?)
+        } else {
+            None
+        };
         let mapa = Vigente::abrir(
             Mapa::novo(configuracao.nos.as_ref(), &configuracao.particoes)?,
             &configuracao.diretorio,
@@ -475,6 +498,7 @@ impl Porta {
             residencia,
             cliente,
             atendidas: Arc::clone(&atendidas),
+            cofre,
         });
         let _ = contexto.eu.set(Arc::downgrade(&contexto));
         let todas = Malha::nova(
@@ -1284,13 +1308,18 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
         "/receber",
         "/cotas",
         "/dominio",
+        "/titular",
+        "/esquecer",
+        "/cofre",
     ];
     if !rotas.contains(&pedido.caminho.as_str()) {
         return Err((404, erro("rota desconhecida")));
     }
     let quem = autenticar(pedido, contexto)?;
-    let escreve = matches!(pedido.caminho.as_str(), "/escrever" | "/lote")
-        || (pedido.metodo == "POST" && pedido.caminho == "/cotas");
+    let escreve = matches!(
+        pedido.caminho.as_str(),
+        "/escrever" | "/lote" | "/titular" | "/esquecer" | "/cofre"
+    ) || (pedido.metodo == "POST" && pedido.caminho == "/cotas");
     if escreve && !contexto.decidindo.load(Ordering::SeqCst) {
         return Err((
             421,
@@ -1341,6 +1370,10 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
             }
         }
         ("GET", "/dominio") => Ok((200, dominio_json(&contexto.dominio))),
+        ("POST", "/titular") => titulares::emitir(contexto, &quem, pedido),
+        ("POST", "/esquecer") => titulares::esquecer(contexto, &quem, pedido),
+        ("POST", "/cofre") => titulares::guardar(contexto, &quem, pedido),
+        ("GET", "/cofre") => titulares::ler(contexto, &quem, pedido),
         ("GET", "/por-que") => {
             quem.concedido(parametro(pedido, "proposito")?)?;
             let (e, r) = (
@@ -1977,6 +2010,42 @@ fn escrever(
                 participante.nome, alheio.autor
             )),
         ));
+    }
+    // Quem escreve não inventa o identificador de uma pessoa (spec 53): a recusa sai antes de decidir, e o resto do
+    // lote segue.
+    let recusas: Vec<Option<Recusa>> = lote
+        .iter()
+        .map(|a| match quem {
+            Quem::Participante(_) => titulares::alheia(contexto, a),
+            Quem::No => None,
+        })
+        .collect();
+    if recusas.iter().any(Option::is_some) {
+        let aceitaveis: Vec<Acontecimento> = lote
+            .iter()
+            .zip(&recusas)
+            .filter(|(_, r)| r.is_none())
+            .map(|(a, _)| a.clone())
+            .collect();
+        let mut decididas = if aceitaveis.is_empty() {
+            Vec::new()
+        } else {
+            decidir_nos_donos(contexto, &aceitaveis, false)?
+        }
+        .into_iter();
+        contexto
+            .agrupamento
+            .contar(contexto, &aceitaveis, decididas.as_slice());
+        contexto
+            .quentes
+            .contar(&contexto.dominio, &aceitaveis, decididas.as_slice());
+        return Ok(recusas
+            .into_iter()
+            .map(|r| match r {
+                Some(r) => decisao_json(&Decisao::Recusada(r)),
+                None => decisao_json(&decididas.next().expect("uma decisão por aceitável")),
+            })
+            .collect());
     }
     let decisoes = decidir_nos_donos(contexto, &lote, matches!(quem, Quem::No))?;
     if matches!(quem, Quem::Participante(_)) {

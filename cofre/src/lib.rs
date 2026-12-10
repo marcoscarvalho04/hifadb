@@ -5,14 +5,18 @@
 
 pub mod esquecedor;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use chacha20poly1305::aead::rand_core::RngCore;
 use chacha20poly1305::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
 use chacha20poly1305::{Key, XChaCha20Poly1305, XNonce};
+use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
+use sha2::Sha256;
 
 pub use esquecedor::Esquecedor;
 
@@ -39,8 +43,27 @@ struct Linha {
     cifrado: String,
 }
 
+/// Uma linha de `titulares.jsonl` (spec 53): a impressão da chave natural e a entidade emitida para ela.
+#[derive(Clone, Serialize, Deserialize)]
+struct Emissao {
+    impressao: String,
+    entidade: String,
+}
+
+/// O índice dos titulares, em memória e em `titulares.jsonl`. A chave natural nunca é gravada: só a impressão.
+#[derive(Default)]
+struct Indice {
+    por_impressao: HashMap<String, String>,
+    emitidas: HashMap<String, String>,
+}
+
 pub struct Cofre {
     diretorio: PathBuf,
+    /// O segredo das impressões (32 bytes), criado na primeira abertura.
+    segredo: Vec<u8>,
+    indice: Mutex<Indice>,
+    /// Guardar e destruir chaves são ler-e-gravar: uma escrita de cada vez neste processo.
+    escrita: Mutex<()>,
 }
 
 fn invalido(motivo: String) -> io::Error {
@@ -113,7 +136,105 @@ impl Cofre {
     pub fn abrir(diretorio: &Path) -> io::Result<Cofre> {
         let diretorio = diretorio.join("cofre");
         fs::create_dir_all(&diretorio)?;
-        Ok(Cofre { diretorio })
+        let caminho = diretorio.join("segredo");
+        if !caminho.exists() {
+            let mut novo = [0u8; 32];
+            OsRng.fill_bytes(&mut novo);
+            gravar_atomicamente(&caminho, hex(&novo).as_bytes())?;
+        }
+        let segredo = de_hex(fs::read_to_string(&caminho)?.trim())?;
+        let mut indice = Indice::default();
+        let titulares = diretorio.join("titulares.jsonl");
+        if titulares.exists() {
+            for linha in BufReader::new(File::open(titulares)?).lines() {
+                let linha = linha?;
+                if linha.trim().is_empty() {
+                    continue;
+                }
+                let e: Emissao = serde_json::from_str(&linha).map_err(io::Error::other)?;
+                indice
+                    .emitidas
+                    .insert(e.entidade.clone(), e.impressao.clone());
+                indice.por_impressao.insert(e.impressao, e.entidade);
+            }
+        }
+        Ok(Cofre {
+            diretorio,
+            segredo,
+            indice: Mutex::new(indice),
+            escrita: Mutex::new(()),
+        })
+    }
+
+    fn indice(&self) -> MutexGuard<'_, Indice> {
+        self.indice.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn impressao(&self, tipo: &str, chave: &str) -> String {
+        let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(&self.segredo)
+            .expect("HMAC aceita chave de qualquer tamanho");
+        mac.update(tipo.as_bytes());
+        mac.update(b"|");
+        mac.update(chave.as_bytes());
+        hex(&mac.finalize().into_bytes())
+    }
+
+    /// O identificador opaco da pessoa de chave natural `chave` (spec 53): o mesmo enquanto o titular não for
+    /// esquecido por inteiro. A entidade é aleatória, e não derivada da chave.
+    pub fn emitir(&self, tipo: &str, chave: &str) -> io::Result<String> {
+        if !titular_valido(tipo) || tipo.ends_with(':') {
+            return Err(invalido(format!("tipo de titular inválido: {tipo:?}")));
+        }
+        if chave.is_empty() {
+            return Err(invalido("chave natural vazia".into()));
+        }
+        let impressao = self.impressao(tipo, chave);
+        let mut indice = self.indice();
+        if let Some(entidade) = indice.por_impressao.get(&impressao) {
+            return Ok(entidade.clone());
+        }
+        let mut bytes = [0u8; 16];
+        OsRng.fill_bytes(&mut bytes);
+        let entidade = format!("{tipo}:{}", hex(&bytes));
+        let emissao = Emissao {
+            impressao: impressao.clone(),
+            entidade: entidade.clone(),
+        };
+        let mut linha = serde_json::to_vec(&emissao).map_err(io::Error::other)?;
+        linha.push(b'\n');
+        let mut arquivo = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.diretorio.join("titulares.jsonl"))?;
+        arquivo.write_all(&linha)?;
+        arquivo.sync_data()?;
+        indice.emitidas.insert(entidade.clone(), impressao.clone());
+        indice.por_impressao.insert(impressao, entidade.clone());
+        Ok(entidade)
+    }
+
+    /// A entidade foi emitida pelo cofre e o titular não foi esquecido por inteiro.
+    pub fn emitido(&self, entidade: &str) -> bool {
+        self.indice().emitidas.contains_key(entidade)
+    }
+
+    /// Tira o titular do índice: a mesma chave natural passa a receber outra entidade.
+    fn desligar(&self, titular: &str) -> io::Result<()> {
+        let mut indice = self.indice();
+        let Some(impressao) = indice.emitidas.remove(titular) else {
+            return Ok(());
+        };
+        indice.por_impressao.remove(&impressao);
+        let mut conteudo = Vec::new();
+        for (impressao, entidade) in &indice.por_impressao {
+            let emissao = Emissao {
+                impressao: impressao.clone(),
+                entidade: entidade.clone(),
+            };
+            conteudo.extend(serde_json::to_vec(&emissao).map_err(io::Error::other)?);
+            conteudo.push(b'\n');
+        }
+        gravar_atomicamente(&self.diretorio.join("titulares.jsonl"), &conteudo)
     }
 
     fn pasta(&self, titular: &str) -> io::Result<PathBuf> {
@@ -160,6 +281,7 @@ impl Cofre {
             return Err(invalido(format!("finalidade inválida: {finalidade:?}")));
         }
         let pasta = self.pasta(titular)?;
+        let _escrita = self.escrita.lock().unwrap_or_else(PoisonError::into_inner);
         fs::create_dir_all(&pasta)?;
         let mut guardiao = self.guardiao(&pasta)?;
         if !guardiao.chaves.contains_key(finalidade) {
@@ -251,8 +373,18 @@ impl Cofre {
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "não é UTF-8"))
     }
 
-    /// Destrói as chaves das finalidades: o arquivo do guardião é regravado sem elas. Devolve as que existiam.
+    /// Destrói as chaves das finalidades: o arquivo do guardião é regravado sem elas. Devolve as que existiam. Sem
+    /// nenhuma finalidade de pé, o titular sai também do índice de emissões (spec 53).
     pub fn esquecer(&self, titular: &str, finalidades: &[String]) -> io::Result<Vec<String>> {
+        let _escrita = self.escrita.lock().unwrap_or_else(PoisonError::into_inner);
+        let destruidas = self.destruir(titular, finalidades)?;
+        if self.finalidades(titular)?.is_empty() {
+            self.desligar(titular)?;
+        }
+        Ok(destruidas)
+    }
+
+    fn destruir(&self, titular: &str, finalidades: &[String]) -> io::Result<Vec<String>> {
         let pasta = self.pasta(titular)?;
         if !pasta.exists() {
             return Ok(Vec::new());
@@ -273,6 +405,31 @@ impl Cofre {
     pub fn finalidades(&self, titular: &str) -> io::Result<Vec<String>> {
         let pasta = self.pasta(titular)?;
         Ok(self.guardiao(&pasta)?.chaves.into_keys().collect())
+    }
+
+    /// A finalidade com que a referência foi guardada, sem decifrar; `None` se a referência não existe (spec 54).
+    pub fn finalidade_de(&self, referencia: &str) -> io::Result<Option<String>> {
+        let (titular, _) = referencia
+            .strip_prefix("cofre:")
+            .and_then(|r| r.rsplit_once('/'))
+            .ok_or_else(|| invalido(format!("referência inválida: {referencia}")))?;
+        let pasta = self.pasta(titular)?;
+        Ok(self
+            .linhas(&pasta)?
+            .into_iter()
+            .find(|l| l.referencia == referencia)
+            .map(|l| l.finalidade))
+    }
+
+    /// A chave da finalidade do titular tem validade e ela chegou em `agora`.
+    pub fn vencida(&self, titular: &str, finalidade: &str, agora: i64) -> io::Result<bool> {
+        let pasta = self.pasta(titular)?;
+        Ok(self
+            .guardiao(&pasta)?
+            .chaves
+            .get(finalidade)
+            .and_then(|c| c.validade)
+            .is_some_and(|v| v <= agora))
     }
 
     /// (titular, finalidade) cuja validade chegou em `agora`.

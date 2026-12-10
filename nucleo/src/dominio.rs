@@ -194,6 +194,28 @@ pub const AUTOR_DAS_COTAS: &str = "sistema:cotas";
 pub const FONTE_DA_INFERENCIA: &str = "inferencia";
 pub const FONTE_DO_COFRE: &str = "cofre";
 pub const AUTOR_DO_COFRE: &str = "sistema:cofre";
+/// O propósito com que o cofre registra uma leitura de conteúdo pessoal (spec 54).
+pub const PROPOSITO_DA_LEITURA_DO_COFRE: &str = "registrar_leitura";
+
+/// Um prefixo de titular segue a regra de nome do cofre e não termina em `:` (spec 53).
+fn prefixo_de_titular_valido(prefixo: &str) -> bool {
+    !prefixo.is_empty()
+        && !prefixo.ends_with(':')
+        && prefixo
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, ':' | '_' | '-'))
+}
+
+impl Dominio {
+    /// A entidade é de um titular declarado: começa por `<prefixo>:`.
+    pub fn e_de_titular(&self, entidade: &str) -> bool {
+        self.titulares.iter().any(|p| {
+            entidade
+                .strip_prefix(p.as_str())
+                .is_some_and(|resto| resto.starts_with(':'))
+        })
+    }
+}
 pub const AUTOR_DA_INFERENCIA: &str = "agente:inferencia";
 
 /// O que a inferência barata compara (MODELO 8; MANIFESTO P21, P22).
@@ -285,6 +307,8 @@ pub struct Dominio {
     pub acordos: BTreeMap<String, ModeloDeAcordo>,
     /// Chaves de identidade e autoridades da inferência barata (spec 19).
     pub inferencia: Option<DeclaracaoDeInferencia>,
+    /// Prefixos das entidades que são pessoas: o identificador delas só o cofre emite (spec 53).
+    pub titulares: Vec<String>,
 }
 
 // ---------- forma declarada ----------
@@ -302,6 +326,8 @@ struct DominioDeclarado {
     #[serde(default)]
     acordos: BTreeMap<String, ModeloDeAcordo>,
     inferencia: Option<DeclaracaoDeInferencia>,
+    #[serde(default)]
+    titulares: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -384,8 +410,18 @@ impl Dominio {
             propositos: declarado.propositos,
             acordos: declarado.acordos,
             inferencia: declarado.inferencia,
+            titulares: declarado.titulares,
             ..Dominio::default()
         };
+        if let Some(p) = dominio
+            .titulares
+            .iter()
+            .find(|p| !prefixo_de_titular_valido(p))
+        {
+            return Err(format!(
+                "prefixo de titular inválido: {p:?} (minúsculas, dígitos, `:`, `_` e `-`, sem `:` no fim)"
+            ));
+        }
         for relacao in declarado.relacoes {
             let relacao = Self::relacao(relacao)?;
             dominio.relacoes.insert(relacao.nome.clone(), relacao);
@@ -506,9 +542,22 @@ impl Dominio {
 
     /// Havendo conteúdo pessoal, o esquecimento de um titular é um acontecimento sem conteúdo (MODELO 11.3).
     fn acrescentar_cofre(&mut self) {
-        if !self.relacoes.values().any(|r| r.pessoal) {
+        if self.titulares.is_empty() && !self.relacoes.values().any(|r| r.pessoal) {
             return;
         }
+        // Cada leitura de conteúdo pessoal pela porta fica registrada, sem o conteúdo (spec 54).
+        let mut lido = tipo_interno(
+            "conteudo_lido",
+            FONTE_DO_COFRE,
+            &["titular", "leitor"],
+            &[AUTOR_DO_COFRE.to_string()],
+            PROPOSITO_DA_LEITURA_DO_COFRE,
+        );
+        lido.dados_permitidos = Some(BTreeSet::from([
+            "referencia".to_string(),
+            "proposito".to_string(),
+        ]));
+        self.tipos.insert(lido.nome.clone(), lido);
         let mut tipo = tipo_interno(
             "titular_esquecido",
             FONTE_DO_COFRE,
