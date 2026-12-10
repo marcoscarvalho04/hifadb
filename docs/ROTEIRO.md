@@ -216,3 +216,18 @@ e o orçamento padrão é o da decisão 6. Duas pedem spec:
    aceito depois do desfazimento (spec 15, C6). Os testes de arrendamento passaram a usar 2 s em vez de 600 ms, e os
    endereços dos testes entre nós saem de uma faixa fora das portas efêmeras: sob carga, os prazos curtos depunham o
    decisor e uma porta efêmera solta podia ser tomada antes de o nó subir.
+
+### Decisões tomadas sem gate (titulares opacos, specs 53–55)
+
+1. **O identificador de uma pessoa é aleatório, e não derivado da chave natural** (spec 53). O cofre guarda só a
+   impressão HMAC-SHA256 da chave, com um segredo dele. Esquecido o titular por inteiro, a mesma chave recebe outra
+   entidade, e a antiga deixa de ser aceita em escritas novas.
+2. **Esquecimento parcial mantém o identificador** (spec 53, C13). Enquanto restar uma finalidade (uma obrigação
+   legal, por exemplo), a chave natural continua ligada à mesma entidade.
+3. **Titulares só em porta única** (spec 53, C14). Com `nos` ou `replica_de`, a porta cujo domínio declara titulares
+   não sobe: o índice de titulares é de um disco só.
+4. **Não existe leitura sem rastro** (spec 54). Se o `conteudo_lido` não for aceito, `GET /cofre` falha e não entrega
+   o texto. Leituras recusadas (403) não são registradas.
+5. **Na Câmara, o fornecedor pessoa física é identificado pelo CPF, e o sem documento pelo nome** (spec 55). O nome vai
+   ao cofre com a finalidade `prestacao_de_contas`, que só a carga tem; o agente pesquisador vê o fornecedor e as
+   despesas, mas não o nome da pessoa. O ecossistema da Câmara foi apagado e recarregado.
