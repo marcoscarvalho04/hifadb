@@ -1141,7 +1141,6 @@ impl Quem<'_> {
     }
 }
 
-/// A partição dona do estado de (entidade, relação): a da entidade, na fonte dona da relação.
 /// O valor vigente da relação de rótulo, lido no decisor; nulo sem valor ou com a partição em outro nó (spec 56).
 fn rotulo_de(contexto: &Contexto, entidade: &str, relacao: &str) -> Result<Value, Saida> {
     let particao = particao_da_leitura(contexto, entidade, relacao)?;
@@ -1153,6 +1152,7 @@ fn rotulo_de(contexto: &Contexto, entidade: &str, relacao: &str) -> Result<Value
     Ok(serde_json::to_value(valor).unwrap_or(Value::Null))
 }
 
+/// A partição dona do estado de (entidade, relação): a da entidade, na fonte dona da relação.
 fn particao_da_leitura(
     contexto: &Contexto,
     entidade: &str,

@@ -231,3 +231,19 @@ e o orçamento padrão é o da decisão 6. Duas pedem spec:
 5. **Na Câmara, o fornecedor pessoa física é identificado pelo CPF, e o sem documento pelo nome** (spec 55). O nome vai
    ao cofre com a finalidade `prestacao_de_contas`, que só a carga tem; o agente pesquisador vê o fornecedor e as
    despesas, mas não o nome da pessoa. O ecossistema da Câmara foi apagado e recarregado.
+
+## Decisões tomadas sem gate (espécies e visualizador, specs 56–57)
+
+1. **Espécie é o identificador sem o último segmento** (spec 56). `fornecedor:pf:<hex>` é da espécie `fornecedor:pf`.
+   A contagem vem da vizinhança em memória e só conta as entidades ligadas por acontecimentos que o propósito alcança.
+2. **O rótulo de uma espécie é uma relação do domínio, lida como valor vigente** (spec 56). Sem valor, ou com a partição
+   em outro nó, o rótulo vem nulo; a lista não pede a outro nó só para dar nome.
+3. **`partido` e `bancada` ficam sem rótulo na Câmara** (spec 56). Nenhum efeito cai nesses papéis, e o identificador
+   já é a sigla.
+4. **`GET /ver` não pede token** (spec 57). A página não traz dado nenhum: tudo o que ela mostra vem de rotas que
+   pedem token e propósito. Ela é servida com uma política de conteúdo que não deixa carregar nada de fora nem falar
+   com outra origem.
+5. **Rótulo que é referência ao cofre não vira nome na lista** (spec 57). A lista mostra o identificador próprio com
+   "protegido"; ler o conteúdo pela página fica fora de escopo.
+6. **A prova do navegador é um roteiro no repositório, rodado à mão** (spec 57). `porta/tests/navegador/provar57.mjs`
+   precisa do Edge e de uma porta no ar, então não entra no `cargo test`.

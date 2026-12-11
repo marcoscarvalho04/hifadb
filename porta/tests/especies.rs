@@ -207,6 +207,72 @@ fn c6_paginas_sem_repetir_nem_pular() {
     assert_eq!(corpo["proximo"], Value::Null);
 }
 
+/// A pessoa da loja, a única da espécie.
+fn pessoa_da_loja(a: &Ambiente) -> String {
+    let (_, corpo) = entidades(a, "especie=pessoa&proposito=atendimento");
+    corpo["entidades"][0]["entidade"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// Espera a vizinhança contar `quantos` pedidos.
+fn esperar_pedidos(a: &Ambiente, quantos: u64) {
+    let prazo = Instant::now() + Duration::from_secs(10);
+    while da(&especies(a, "t-loja", "atendimento").1, "pedido").map(|e| e["entidades"].clone())
+        != Some(json!(quantos))
+    {
+        assert!(
+            Instant::now() < prazo,
+            "a vizinhança não chegou a {quantos} pedidos"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn c6_maximo_acima_de_500_vale_500() {
+    let a = ambiente();
+    let pessoa = pessoa_da_loja(&a);
+    let mut c = a.cliente();
+    let novos: Vec<Value> = (8..=501)
+        .map(|i| pedido_de(&format!("pedido:{i:03}"), &pessoa))
+        .collect();
+    for parte in novos.chunks(100) {
+        let (status, corpo) = c.pedir("POST", "/lote", Some("t-loja"), Some(&json!(parte)));
+        assert_eq!(status, 200, "{corpo}");
+    }
+    esperar_pedidos(&a, 501);
+    let (_, corpo) = entidades(&a, "especie=pedido&proposito=atendimento&maximo=100000");
+    let pagina = corpo["entidades"].as_array().unwrap();
+    assert_eq!(pagina.len(), 500);
+    assert_eq!(corpo["proximo"], pagina[499]["entidade"]);
+    let (_, corpo) = entidades(&a, "especie=pedido&proposito=atendimento");
+    assert_eq!(corpo["entidades"].as_array().unwrap().len(), 50);
+}
+
+#[test]
+fn c7_rotulo_declarado_sem_valor_e_nulo() {
+    let a = ambiente();
+    let pessoa = pessoa_da_loja(&a);
+    // Um pedido indicado: ligado à pessoa, sem situação ainda.
+    let indicado = json!({"tipo": "pedido_indicado", "papeis": {"pedido": "pedido:00"},
+        "dados": {"cliente": {"t": "referencia", "v": pessoa}},
+        "autor": "sistema:loja", "proposito": "vender"});
+    let (status, corpo) = a
+        .cliente()
+        .pedir("POST", "/escrever", Some("t-loja"), Some(&indicado));
+    assert_eq!(status, 200, "{corpo}");
+    esperar_pedidos(&a, 8);
+    let (_, corpo) = entidades(&a, "especie=pedido&proposito=atendimento&maximo=1");
+    assert_eq!(
+        corpo["entidades"][0]["entidade"],
+        json!("pedido:00"),
+        "{corpo}"
+    );
+    assert_eq!(corpo["entidades"][0]["rotulo"], Value::Null, "{corpo}");
+}
+
 #[test]
 fn c7_rotulo_e_o_valor_vigente_ou_nulo() {
     let a = ambiente();
