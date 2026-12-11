@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::acontecimento::Entrada;
 use crate::arquivos::cortar_linha_incompleta;
+use crate::dominio::especie_de;
 use crate::ecossistema::indice_da_particao;
 use crate::fluxo::{Leitor, Marca};
 use crate::vista::Vista;
@@ -202,6 +203,64 @@ impl Vizinhanca {
             }
         }
         resultado
+    }
+
+    /// Quantas ligações da entidade as sensibilidades `alcancadas` permitem (sem `alcancadas`, nenhuma).
+    fn alcancaveis(&self, entidade: &str, alcancadas: Option<&HashSet<String>>) -> u64 {
+        let Some(alcancadas) = alcancadas else {
+            return 0;
+        };
+        self.por_entidade.get(entidade).map_or(0, |tipos| {
+            tipos
+                .values()
+                .flatten()
+                .filter(|l| alcancadas.contains(&l.sensibilidade))
+                .count() as u64
+        })
+    }
+
+    /// Espécie -> quantas entidades têm ao menos uma ligação que as sensibilidades `alcancadas` permitem (spec 56).
+    pub fn especies(&self, alcancadas: Option<&HashSet<String>>) -> BTreeMap<String, u64> {
+        let mut contagem = BTreeMap::new();
+        for entidade in self.por_entidade.keys() {
+            if self.alcancaveis(entidade, alcancadas) > 0 {
+                *contagem
+                    .entry(especie_de(entidade).to_string())
+                    .or_insert(0) += 1;
+            }
+        }
+        contagem
+    }
+
+    /// As entidades da espécie depois de `depois`, em ordem de identificador, com as ligações alcançáveis de cada uma;
+    /// e a última da página, se há mais (spec 56).
+    pub fn entidades(
+        &self,
+        especie: &str,
+        alcancadas: Option<&HashSet<String>>,
+        depois: Option<&str>,
+        maximo: usize,
+    ) -> (Vec<(String, u64)>, Option<String>) {
+        let mut todas: Vec<(&String, u64)> = self
+            .por_entidade
+            .keys()
+            .filter(|e| especie_de(e) == especie && depois.is_none_or(|d| e.as_str() > d))
+            .map(|e| (e, self.alcancaveis(e, alcancadas)))
+            .filter(|(_, n)| *n > 0)
+            .collect();
+        todas.sort();
+        let mais = todas.len() > maximo;
+        let pagina: Vec<(String, u64)> = todas
+            .into_iter()
+            .take(maximo)
+            .map(|(e, n)| (e.clone(), n))
+            .collect();
+        let proximo = if mais {
+            pagina.last().map(|(e, _)| e.clone())
+        } else {
+            None
+        };
+        (pagina, proximo)
     }
 
     /// O predicado "aparece num acontecimento junto de `com`", pelas ligações que as sensibilidades `alcancadas`

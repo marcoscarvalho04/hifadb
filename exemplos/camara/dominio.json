@@ -16,6 +16,38 @@
     "fornecedor:pf",
     "fornecedor:sem_documento"
   ],
+  "especies": {
+    "deputado": {
+      "significado": "Um deputado federal, pelo id da API da Câmara",
+      "rotulo": "nome"
+    },
+    "partido": {
+      "significado": "Um partido, pela sigla"
+    },
+    "votacao": {
+      "significado": "Uma votação em plenário ou comissão, pelo id da API da Câmara",
+      "rotulo": "descricao_da_votacao"
+    },
+    "proposicao": {
+      "significado": "Uma proposição legislativa, pelo id da API da Câmara",
+      "rotulo": "sigla"
+    },
+    "bancada": {
+      "significado": "Uma bancada que orienta voto: partido, bloco, governo, oposição ou minoria, pela sigla"
+    },
+    "fornecedor:pj": {
+      "significado": "Um fornecedor pessoa jurídica de despesas da cota parlamentar, pelo CNPJ",
+      "rotulo": "nome_do_fornecedor"
+    },
+    "fornecedor:pf": {
+      "significado": "Um fornecedor pessoa física, por um identificador opaco emitido pelo cofre",
+      "rotulo": "nome_da_pessoa_fornecedora"
+    },
+    "fornecedor:sem_documento": {
+      "significado": "Um fornecedor sem documento, por um identificador opaco emitido pelo cofre",
+      "rotulo": "nome_da_pessoa_fornecedora"
+    }
+  },
   "relacoes": [
     {
       "nome": "nome",

@@ -36,7 +36,7 @@ use decisor::{
     Abertura, AcaoDeCotas, INDISPONIVEL, INTERVALO_DOS_LEITORES, Ordem, Papel, PedidoDeFluxo,
 };
 use http::{Falha, Pedido};
-use leitores::{Buscado, Leitores, Leitura};
+use leitores::{Buscado, Leitores, Leitura, PedidoDeEntidades};
 use malha::Malha;
 use nos::{Mapa, No, Nos, ParticaoId, Vigente};
 
@@ -886,6 +886,9 @@ fn puxar(
     }
 }
 
+/// O visualizador (spec 57): uma página só, dentro do binário.
+const PAGINA_DO_VISUALIZADOR: &str = include_str!("ver.html");
+
 fn atender_conexao(conexao: TcpStream, contexto: &Contexto) {
     let _ = conexao.set_read_timeout(Some(OCIOSIDADE));
     let _ = conexao.set_nodelay(true);
@@ -897,6 +900,16 @@ fn atender_conexao(conexao: TcpStream, contexto: &Contexto) {
         let (status, corpo, fechar) = match http::ler_pedido(&mut leitor) {
             // Parando, o nó não responde: quem chamou leva o pedido à réplica (spec 32).
             Ok(_) if contexto.atendidas.parando.load(Ordering::SeqCst) => return,
+            // A página do visualizador não pede token: os dados que ela mostra, sim (spec 57).
+            Ok(pedido) if pedido.metodo == "GET" && pedido.caminho == "/ver" => {
+                let fechar = pedido.fechar();
+                if http::responder_pagina(&mut escrita, PAGINA_DO_VISUALIZADOR, fechar).is_err()
+                    || fechar
+                {
+                    return;
+                }
+                continue;
+            }
             Ok(pedido) => {
                 let (status, corpo) = rotear(&pedido, contexto);
                 (status, corpo, pedido.fechar())
@@ -1129,6 +1142,17 @@ impl Quem<'_> {
 }
 
 /// A partição dona do estado de (entidade, relação): a da entidade, na fonte dona da relação.
+/// O valor vigente da relação de rótulo, lido no decisor; nulo sem valor ou com a partição em outro nó (spec 56).
+fn rotulo_de(contexto: &Contexto, entidade: &str, relacao: &str) -> Result<Value, Saida> {
+    let particao = particao_da_leitura(contexto, entidade, relacao)?;
+    if !contexto.mapa.atual().local(&particao) {
+        return Ok(Value::Null);
+    }
+    let (e, r) = (entidade.to_string(), relacao.to_string());
+    let valor = pedir(&contexto.ordens, |resposta| Ordem::Ler(e, r, resposta))?;
+    Ok(serde_json::to_value(valor).unwrap_or(Value::Null))
+}
+
 fn particao_da_leitura(
     contexto: &Contexto,
     entidade: &str,
@@ -1311,6 +1335,8 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
         "/titular",
         "/esquecer",
         "/cofre",
+        "/especies",
+        "/entidades",
     ];
     if !rotas.contains(&pedido.caminho.as_str()) {
         return Err((404, erro("rota desconhecida")));
@@ -1370,6 +1396,53 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
             }
         }
         ("GET", "/dominio") => Ok((200, dominio_json(&contexto.dominio))),
+        ("GET", "/especies") => {
+            let proposito = parametro(pedido, "proposito")?.to_string();
+            quem.concedido(&proposito)?;
+            let contagem = pedir(&contexto.leituras, |r| Leitura::Especies(proposito, r))?;
+            let mut nomes: Vec<&String> = contagem.keys().collect();
+            nomes.extend(contexto.dominio.especies.keys());
+            nomes.sort();
+            nomes.dedup();
+            let especies: Vec<Value> = nomes
+                .into_iter()
+                .map(|e| {
+                    let declarada = contexto.dominio.especies.get(e);
+                    json!({"especie": e, "entidades": contagem.get(e).copied().unwrap_or(0),
+                           "significado": declarada.map(|d| &d.significado),
+                           "rotulo": declarada.and_then(|d| d.rotulo.as_ref())})
+                })
+                .collect();
+            Ok((200, json!({"especies": especies})))
+        }
+        ("GET", "/entidades") => {
+            let proposito = parametro(pedido, "proposito")?.to_string();
+            quem.concedido(&proposito)?;
+            let pedido_de_entidades = PedidoDeEntidades {
+                especie: parametro(pedido, "especie")?.to_string(),
+                proposito,
+                depois: pedido.consulta.get("depois").cloned(),
+                maximo: numero(pedido, "maximo", 50usize)?.clamp(1, 500),
+            };
+            let rotulo = contexto
+                .dominio
+                .especies
+                .get(&pedido_de_entidades.especie)
+                .and_then(|d| d.rotulo.clone());
+            let (pagina, proximo) = pedir(&contexto.leituras, |r| {
+                Leitura::Entidades(pedido_de_entidades, r)
+            })?;
+            let mut entidades = Vec::with_capacity(pagina.len());
+            for (entidade, ligacoes) in pagina {
+                let valor = match &rotulo {
+                    Some(relacao) => rotulo_de(contexto, &entidade, relacao)?,
+                    None => Value::Null,
+                };
+                entidades
+                    .push(json!({"entidade": entidade, "ligacoes": ligacoes, "rotulo": valor}));
+            }
+            Ok((200, json!({"entidades": entidades, "proximo": proximo})))
+        }
         ("POST", "/titular") => titulares::emitir(contexto, &quem, pedido),
         ("POST", "/esquecer") => titulares::esquecer(contexto, &quem, pedido),
         ("POST", "/cofre") => titulares::guardar(contexto, &quem, pedido),

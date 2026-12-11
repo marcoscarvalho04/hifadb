@@ -1,0 +1,1518 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Estúdio de Acontecimentos</title>
+<style>
+:root {
+  --chao: #f3f4f6;
+  --painel: #ffffff;
+  --borda: #d9dce1;
+  --borda-forte: #c4c8cf;
+  --texto: #0b0d14;
+  --texto-2: #4b5060;
+  --texto-3: #6b7080;
+  --acento: #0866f8;
+  --acento-escuro: #0550c4;
+  --selecao: #e3edfd;
+  --selecao-forte: #cfe0fc;
+  --cabecalho: #f1f2f4;
+  --ok: #1f8a3b;
+  --aviso: #a15c00;
+  --erro: #b3261e;
+  --cofre: #8a5a00;
+  --fonte: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --mono: "Cascadia Mono", Consolas, "SFMono-Regular", Menlo, monospace;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  font: 14px/1.45 var(--fonte);
+  color: var(--texto);
+  background: var(--chao);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+::selection { background: var(--selecao-forte); color: var(--texto); }
+* { scrollbar-width: thin; scrollbar-color: #b9bec7 transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #c3c7cf; border-radius: 5px; border: 2px solid var(--painel); }
+::-webkit-scrollbar-track { background: transparent; }
+button, input, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--acento); outline-offset: 1px; border-radius: 3px; }
+a, .link {
+  color: var(--acento);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1px;
+  cursor: pointer;
+  background: none; border: 0; padding: 0; font: inherit;
+}
+a:hover, .link:hover { color: var(--acento-escuro); }
+svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; vertical-align: -3px; }
+
+.app {
+  height: 100vh;
+  display: grid;
+  grid-template-rows: 36px 30px 46px 1fr 40px;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+
+/* Barra de título */
+.titulo {
+  display: flex; align-items: center; gap: 12px;
+  padding: 0 14px;
+  background: var(--painel);
+  border-bottom: 1px solid var(--borda);
+  font-size: 16px;
+}
+.titulo .marca { color: var(--acento); width: 20px; height: 20px; }
+.titulo .sep { width: 1px; height: 18px; background: var(--borda-forte); }
+.titulo .onde { color: var(--texto-2); font-size: 14px; }
+.titulo .demo {
+  margin-left: auto;
+  font-size: 12px; color: var(--aviso);
+  border: 1px solid #e8cfa4; background: #fff7ea;
+  padding: 1px 8px; border-radius: 3px;
+}
+
+/* Menu */
+.menu {
+  display: flex; align-items: stretch; gap: 2px;
+  padding: 0 6px;
+  background: var(--painel);
+  position: relative;
+}
+.menu > div { position: relative; }
+.menu > div > button {
+  height: 30px; padding: 0 9px; background: none; border: 0; border-radius: 3px; cursor: default;
+}
+.menu > div > button:hover, .menu > div.aberto > button { background: #eceef1; }
+.menu ul {
+  display: none; position: absolute; top: 30px; left: 0; z-index: 20;
+  min-width: 230px; margin: 0; padding: 4px 0; list-style: none;
+  background: var(--painel); border: 1px solid var(--borda-forte); border-radius: 4px;
+  box-shadow: 0 3px 8px rgb(15 20 30 / 0.12);
+}
+.menu > div.aberto ul { display: block; }
+.menu li button {
+  display: flex; justify-content: space-between; gap: 24px; width: 100%;
+  padding: 5px 14px; background: none; border: 0; text-align: left; cursor: default;
+}
+.menu li button:hover:not(:disabled) { background: var(--selecao); }
+.menu li button:disabled { color: var(--texto-3); }
+.menu kbd { font: 12px var(--fonte); color: var(--texto-3); }
+
+/* Ferramentas */
+.ferramentas {
+  display: flex; align-items: center; gap: 4px;
+  padding: 0 10px;
+  background: var(--painel);
+  border-bottom: 1px solid var(--borda);
+}
+.ferramentas .grupo { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; }
+.ferramentas .sep { width: 1px; height: 24px; background: var(--borda); margin: 0 8px; }
+.bt {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 32px; padding: 0 10px;
+  background: none; border: 1px solid transparent; border-radius: 4px; cursor: default;
+}
+.bt:hover:not(:disabled) { background: #eef0f3; border-color: var(--borda); }
+.bt:active:not(:disabled) { background: #e5e8ec; }
+.bt:disabled { color: #a3a8b3; }
+.bt.executar svg { color: var(--acento); fill: var(--acento); stroke: var(--acento); }
+.bt.executar:disabled svg { color: #a3a8b3; fill: #a3a8b3; stroke: #a3a8b3; }
+.segmento { display: inline-flex; border: 1px solid var(--borda-forte); border-radius: 4px; overflow: hidden; }
+.segmento button { height: 28px; padding: 0 12px; background: var(--painel); border: 0; cursor: default; }
+.segmento button + button { border-left: 1px solid var(--borda-forte); }
+.segmento button[aria-pressed="true"] { background: var(--acento); color: #fff; }
+.campo-proposito { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; color: var(--texto-2); }
+.campo-proposito input {
+  width: 160px; height: 28px; padding: 0 8px;
+  border: 1px solid var(--borda-forte); border-radius: 3px; background: var(--painel); color: var(--texto);
+}
+
+/* Área de trabalho */
+.trabalho {
+  display: grid;
+  grid-template-columns: minmax(220px, 19.7%) minmax(0, 1fr) minmax(240px, 22%);
+  gap: 6px;
+  padding: 6px 0 0;
+  min-height: 0;
+}
+.painel {
+  background: var(--painel);
+  border: 1px solid var(--borda);
+  min-height: 0; min-width: 0;
+  display: flex; flex-direction: column;
+}
+.trabalho > .painel:first-child { border-left: 0; }
+.trabalho > .painel:last-child { border-right: 0; }
+.painel > header {
+  display: flex; align-items: center; gap: 8px;
+  height: 40px; padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--borda);
+  font-weight: 600; font-size: 16px;
+}
+.painel > header .acoes { margin-left: auto; display: flex; gap: 2px; }
+.icone-bt {
+  width: 26px; height: 26px; display: grid; place-items: center;
+  background: none; border: 0; border-radius: 3px; color: var(--texto-2); cursor: default;
+}
+.icone-bt:hover { background: #eceef1; color: var(--texto); }
+.rolagem { overflow: auto; min-height: 0; flex: 1; }
+
+/* Árvore */
+.busca-rapida { padding: 8px; border-bottom: 1px solid var(--borda); }
+.busca-rapida form { display: flex; gap: 4px; }
+.busca-rapida input {
+  flex: 1; min-width: 0; height: 28px; padding: 0 8px;
+  border: 1px solid var(--borda-forte); border-radius: 3px;
+}
+.arvore, .arvore ul { list-style: none; margin: 0; padding: 0; }
+.arvore { padding: 4px 0 12px; }
+.arvore ul { padding-left: 18px; }
+.no {
+  display: flex; align-items: center; gap: 6px;
+  width: 100%; min-height: 28px; padding: 2px 8px 2px 6px;
+  background: none; border: 0; text-align: left; cursor: default;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.no:hover { background: #f1f4f9; }
+.no[aria-selected="true"] { background: var(--selecao); }
+.no .seta { width: 14px; height: 14px; color: var(--texto-2); transition: transform 120ms ease-out; }
+.no[aria-expanded="false"] .seta { transform: rotate(-90deg); }
+.no .ic-pasta { color: #d9a21b; }
+.no .ic-rel { color: #4d6fa8; }
+.no .ic-tipo { color: #7b5bb5; }
+.no .ic-ent { color: #2c7a6b; }
+.no .ic-cofre { color: var(--cofre); }
+.no .ic-db { color: var(--acento); }
+.no.forte { font-weight: 600; }
+.no .aux { color: var(--texto-3); font-size: 12px; margin-left: auto; flex-shrink: 0; padding-left: 8px; }
+/* O nome encolhe com reticências; a seta, o ícone e o número ficam no lugar. */
+.no > svg, .no > span[style] { flex-shrink: 0; }
+.no > span:not(.aux):not([style]) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.arvore li[data-recolhido="true"] > ul { display: none; }
+
+/* Documentos */
+.documentos { padding: 0; }
+.abas {
+  display: flex; align-items: flex-end; gap: 2px;
+  height: 40px; padding: 4px 6px 0;
+  border-bottom: 1px solid var(--borda);
+  background: var(--painel);
+  overflow-x: auto;
+}
+.aba {
+  display: inline-flex; align-items: center; gap: 8px;
+  height: 35px; padding: 0 6px 0 12px;
+  background: #eef0f3; border: 1px solid var(--borda); border-bottom: 0;
+  border-radius: 4px 4px 0 0; cursor: default; white-space: nowrap;
+}
+.aba[aria-selected="true"] { background: var(--acento); border-color: var(--acento); color: #fff; font-weight: 600; }
+.aba .fechar { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 3px; }
+.aba .fechar:hover { background: rgb(0 0 0 / 0.12); }
+.aba-nova { width: 32px; height: 32px; display: grid; place-items: center; background: none; border: 0; border-radius: 3px; cursor: default; }
+.aba-nova:hover { background: #eceef1; }
+.doc { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 6px minmax(160px, 46%); flex: 1; min-height: 0; }
+.doc.so-cima { grid-template-rows: minmax(0, 1fr); }
+.divisoria { background: var(--chao); border-top: 1px solid var(--borda); border-bottom: 1px solid var(--borda); }
+.cima, .baixo { min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+.cima { padding: 12px; overflow: auto; }
+
+/* Pedido */
+.pedido-form {
+  display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px;
+  padding-bottom: 12px; border-bottom: 1px solid var(--borda); margin-bottom: 12px;
+}
+.pedido-form label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--texto-2); }
+.pedido-form input, .pedido-form select {
+  height: 30px; padding: 0 8px; min-width: 120px;
+  border: 1px solid var(--borda-forte); border-radius: 3px; background: var(--painel); font-size: 14px; color: var(--texto);
+}
+.pedido-form input[type="number"] { width: 84px; min-width: 0; }
+.pedido-form label.check { flex-direction: row; align-items: center; gap: 6px; height: 30px; font-size: 14px; color: var(--texto); }
+.pedido-form label.check input { min-width: 0; height: auto; }
+.literal {
+  margin: 0;
+  display: grid; grid-template-columns: 32px 1fr;
+  font: 14px/1.6 var(--mono);
+  background: var(--painel);
+  border: 1px solid var(--borda);
+  border-radius: 3px;
+  overflow: auto;
+}
+.literal .num { color: #9aa0ac; text-align: right; padding: 8px 8px 8px 0; border-right: 1px solid var(--borda); user-select: none; white-space: pre; }
+.literal code { padding: 8px 12px; white-space: pre; }
+.literal .m { color: var(--acento); font-weight: 600; }
+.literal .s { color: #b3261e; }
+.literal .n { color: #1f8a3b; }
+.literal .k { color: #6b7080; }
+.literal-curto { font: 13px var(--mono); color: var(--texto-2); padding: 6px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+[data-modo="investigar"] .so-operar { display: none !important; }
+[data-modo="operar"] .so-investigar { display: none !important; }
+
+/* Subabas */
+.subabas { display: flex; gap: 4px; padding: 0 10px; border-bottom: 1px solid var(--borda); height: 42px; align-items: stretch; flex: none; }
+.subaba {
+  display: inline-flex; align-items: center; gap: 7px; font-size: 15px;
+  padding: 0 12px; background: none; border: 0; border-bottom: 2px solid transparent; cursor: default; color: var(--texto-2);
+}
+.subaba:hover { color: var(--texto); }
+.subaba[aria-selected="true"] { color: var(--acento); border-bottom-color: var(--acento); font-weight: 600; }
+.subaba .cont { font-size: 12px; font-weight: 400; color: var(--texto-3); }
+.conteudo-baixo { overflow: auto; flex: 1; min-height: 0; }
+
+/* Grade */
+table.grade { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 14px; }
+.grade th {
+  position: sticky; top: 0; z-index: 1;
+  background: var(--cabecalho);
+  text-align: left; font-weight: 600; font-size: 13px;
+  padding: 13px 10px; border-bottom: 1px solid var(--borda-forte); border-right: 1px solid var(--borda);
+  white-space: nowrap;
+}
+.grade td { padding: 6px 10px; border-bottom: 1px solid #eceef1; border-right: 1px solid #f1f2f4; white-space: nowrap; }
+.grade td.n, .grade th.n { text-align: right; }
+.grade td.idx { color: var(--texto-3); text-align: right; width: 44px; background: #fafbfc; }
+.grade tbody tr { cursor: default; }
+.grade tbody tr:hover td { background: #f6f8fb; }
+.grade tbody tr[aria-selected="true"] td { background: var(--selecao); }
+.grade tbody tr[aria-selected="true"] td:last-child { box-shadow: inset -3px 0 0 var(--acento); }
+.moldura-grade { border: 1px solid var(--borda); border-radius: 3px; overflow: auto; }
+.baixo .moldura-grade { border: 0; border-radius: 0; }
+.cofre { color: var(--cofre); }
+.cofre svg { color: var(--cofre); }
+.anonimo { font-style: italic; color: var(--texto-2); }
+.faltaram { color: var(--aviso); font-size: 12px; }
+.vazio { padding: 28px 16px; color: var(--texto-2); max-width: 60ch; }
+.vazio strong { display: block; color: var(--texto); font-size: 15px; margin-bottom: 4px; }
+.cabeca-ficha { display: flex; align-items: baseline; gap: 12px; padding: 0 0 10px; }
+.cabeca-ficha h2 { margin: 0; font-size: 18px; font-weight: 600; }
+.cabeca-ficha .tipo-ent { color: var(--texto-3); font-size: 13px; }
+
+/* Ligações */
+.ligacoes { list-style: none; margin: 0; padding: 8px 0; }
+.ligacoes > li > .no { font-weight: 600; }
+.ligacoes ul { list-style: none; margin: 0; padding: 0 0 4px 26px; }
+.ligacoes ul li { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.ligacoes .via { color: var(--texto-3); font-size: 12px; }
+
+/* Plano */
+.plano { padding: 18px 16px; }
+.cadeia { display: flex; align-items: center; gap: 0; overflow-x: auto; padding-bottom: 8px; }
+.operador {
+  flex: none; width: 150px;
+  background: var(--painel); border: 1px solid var(--borda-forte); border-radius: 5px;
+  box-shadow: 0 1px 2px rgb(15 20 30 / 0.06);
+  cursor: default; text-align: left; padding: 0;
+}
+.operador:hover { border-color: #9fb6dc; }
+.operador[aria-pressed="true"] { border-color: var(--acento); background: #f2f7ff; box-shadow: 0 0 0 1px var(--acento); }
+.operador .topo { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 10px 10px; text-align: center; }
+.operador .topo svg { width: 24px; height: 24px; color: var(--acento); }
+.operador .nome { font-weight: 600; font-size: 13px; line-height: 1.3; }
+.operador .det { font-size: 12px; color: var(--texto-2); }
+.operador .pe { border-top: 1px solid var(--borda); padding: 6px 10px; font-size: 12px; color: var(--texto-2); text-align: center; }
+.operador .pe.alerta { color: var(--aviso); }
+.flecha { flex: none; width: 44px; display: grid; place-items: center; color: #8d94a1; }
+.flecha svg { width: 28px; height: 16px; }
+.detalhe-operador {
+  margin-top: 14px; max-width: 640px;
+  border: 1px solid var(--borda); border-radius: 4px; background: #fbfcfd;
+}
+.detalhe-operador h3 { margin: 0; padding: 8px 12px; font-size: 13px; border-bottom: 1px solid var(--borda); }
+dl.props { display: grid; grid-template-columns: max-content 1fr; margin: 0; }
+dl.props dt, dl.props dd { margin: 0; padding: 7px 12px; border-bottom: 1px solid #eceef1; }
+dl.props dt { font-weight: 600; color: var(--texto); padding-right: 16px; }
+dl.props dd { color: var(--texto-2); overflow-wrap: anywhere; }
+dl.props dd .lista { display: flex; flex-direction: column; gap: 2px; }
+
+/* Mensagens */
+.mensagens { list-style: none; margin: 0; padding: 6px 0; }
+.mensagens li { display: flex; gap: 10px; padding: 6px 14px; align-items: flex-start; }
+.mensagens li svg { margin-top: 2px; }
+.mensagens .info svg { color: var(--acento); }
+.mensagens .aviso svg { color: var(--aviso); }
+.mensagens .erro { color: var(--erro); }
+
+/* Por quê */
+.porque .secao { border-bottom: 1px solid var(--borda); }
+.porque .secao > h3 {
+  margin: 0; padding: 8px 12px; font-size: 12px; font-weight: 600; color: var(--texto-2);
+  background: var(--cabecalho); border-bottom: 1px solid var(--borda); letter-spacing: 0.01em;
+}
+.porque .nota { padding: 12px; color: var(--texto-2); font-size: 13px; }
+.frescor td.n { color: var(--acento); font-weight: 600; }
+.frescor td.n.atraso { color: var(--aviso); }
+
+/* Conexão */
+.conectar { max-width: 520px; padding: 28px 24px; }
+.conectar h2 { margin: 0 0 6px; font-size: 18px; font-weight: 600; }
+.conectar p { margin: 0 0 18px; color: var(--texto-2); max-width: 60ch; }
+.conectar form { display: grid; gap: 12px; }
+.conectar label { display: grid; gap: 4px; font-size: 13px; color: var(--texto-2); }
+.conectar input { height: 32px; padding: 0 10px; border: 1px solid var(--borda-forte); border-radius: 3px; font-size: 14px; color: var(--texto); }
+.conectar .linha { display: flex; gap: 8px; margin-top: 4px; flex-wrap: wrap; }
+.bt-primario { height: 32px; padding: 0 16px; background: var(--acento); color: #fff; border: 1px solid var(--acento); border-radius: 4px; cursor: default; }
+.bt-primario:hover { background: var(--acento-escuro); }
+.bt-secundario { height: 32px; padding: 0 16px; background: var(--painel); border: 1px solid var(--borda-forte); border-radius: 4px; cursor: default; }
+.bt-secundario:hover { background: #f1f3f6; }
+.conectar .erro { color: var(--erro); font-size: 13px; }
+
+/* Status */
+.status {
+  display: flex; align-items: center; gap: 10px;
+  padding: 0 14px;
+  background: var(--painel); border-top: 1px solid var(--borda);
+  color: var(--texto); white-space: nowrap; overflow: hidden;
+}
+.status .ok { color: var(--ok); }
+.status .alerta { color: var(--aviso); }
+.status .dir { margin-left: auto; color: var(--texto-2); display: flex; gap: 14px; }
+.status .dir span + span { padding-left: 14px; border-left: 1px solid var(--borda); }
+.carregando { animation: pulso 900ms ease-out infinite alternate; }
+@keyframes pulso { from { opacity: 1; } to { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .carregando { animation: none; } .no .seta { transition: none; } }
+
+@media (max-width: 980px) {
+  .app { grid-template-rows: 36px 30px auto 1fr 40px; height: auto; min-height: 100vh; }
+  .ferramentas { flex-wrap: wrap; padding: 6px 10px; gap: 6px; }
+  .campo-proposito { margin-left: 0; }
+  .ferramentas .sep { display: none; }
+  .trabalho { grid-template-columns: 1fr; }
+  .trabalho > .painel { border-left: 0; border-right: 0; }
+  .explorador .rolagem { max-height: 240px; }
+  .documentos { min-height: 560px; }
+  .titulo .demo { display: none; }
+  .menu > div:nth-child(n+4) { display: none; }
+}
+</style>
+</head>
+<body>
+
+<div class="app" id="app" data-modo="investigar">
+  <header class="titulo">
+    <span class="ic-estatico" data-i="db" data-cls="marca"></span>
+    <span>Estúdio de Acontecimentos</span>
+    <span class="sep" aria-hidden="true"></span>
+    <span class="onde" id="onde">sem conexão</span>
+    <span class="demo" id="selo-demo" hidden>dados de demonstração</span>
+  </header>
+
+  <nav class="menu" id="menu" aria-label="Menu">
+    <div><button type="button" aria-haspopup="true" aria-expanded="false">Conexão</button>
+      <ul>
+        <li><button type="button" data-acao="desconectar">Trocar de conexão</button></li>
+      </ul>
+    </div>
+    <div><button type="button" aria-haspopup="true" aria-expanded="false">Consulta</button>
+      <ul>
+        <li><button type="button" data-acao="nova-consulta">Nova consulta</button></li>
+        <li><button type="button" data-acao="executar" data-precisa-consulta>Executar <kbd>F5</kbd></button></li>
+      </ul>
+    </div>
+    <div><button type="button" aria-haspopup="true" aria-expanded="false">Domínio</button>
+      <ul>
+        <li><button type="button" data-acao="atualizar">Ler o domínio de novo</button></li>
+      </ul>
+    </div>
+    <div><button type="button" aria-haspopup="true" aria-expanded="false">Exibir</button>
+      <ul>
+        <li><button type="button" data-acao="modo" data-modo="investigar">Modo Investigar</button></li>
+        <li><button type="button" data-acao="modo" data-modo="operar">Modo Operar</button></li>
+      </ul>
+    </div>
+  </nav>
+
+  <div class="ferramentas" role="toolbar" aria-label="Ferramentas">
+    <div class="grupo">
+      <button class="bt" type="button" data-acao="nova-consulta" title="Nova consulta"><span class="ic-estatico" data-i="mais" data-cls=""></span>Nova consulta</button>
+    </div>
+    <span class="sep" aria-hidden="true"></span>
+    <div class="grupo">
+      <button class="bt executar" type="button" data-acao="executar" id="bt-executar" title="Executar (F5)"><span class="ic-estatico" data-i="play" data-cls=""></span>Executar</button>
+      <button class="bt" type="button" disabled title="Parar"><span class="ic-estatico" data-i="parar" data-cls=""></span>Parar</button>
+      <button class="bt" type="button" data-acao="atualizar" title="Ler o domínio e a saúde de novo"><span class="ic-estatico" data-i="atualizar" data-cls=""></span>Atualizar</button>
+    </div>
+    <span class="sep" aria-hidden="true"></span>
+    <div class="segmento" role="group" aria-label="Modo">
+      <button type="button" data-acao="modo" data-modo="investigar" aria-pressed="true">Investigar</button>
+      <button type="button" data-acao="modo" data-modo="operar" aria-pressed="false">Operar</button>
+    </div>
+    <label class="campo-proposito">propósito
+      <input id="proposito" list="propositos" autocomplete="off" spellcheck="false">
+      <datalist id="propositos"></datalist>
+    </label>
+  </div>
+
+  <main class="trabalho">
+    <aside class="painel explorador" aria-label="Explorador de Objetos">
+      <header>Explorador de Objetos</header>
+      <div class="busca-rapida" id="busca-rapida" hidden>
+        <form id="form-busca"><input id="texto-busca" placeholder="Buscar valor…" aria-label="Buscar valor de texto"><button class="icone-bt" title="Buscar"><span class="ic-estatico" data-i="busca" data-cls=""></span></button></form>
+      </div>
+      <div class="rolagem"><ul class="arvore" id="arvore" role="tree"></ul></div>
+    </aside>
+
+    <section class="painel documentos" aria-label="Documentos">
+      <div class="abas" id="abas" role="tablist"></div>
+      <div id="doc" class="doc so-cima"></div>
+    </section>
+
+    <aside class="painel porque" aria-label="Por quê">
+      <header><span class="ic-estatico" data-i="info" data-cls="" style="color:var(--acento)"></span><span id="titulo-porque">Por quê</span></header>
+      <div class="rolagem">
+        <div id="porque"></div>
+        <div class="secao so-operar">
+          <h3>Frescor dos leitores</h3>
+          <div id="frescor"></div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="status" id="status"></footer>
+</div>
+
+<script>
+"use strict";
+
+/* ---------- Demonstração: respostas no formato das rotas da porta ---------- */
+
+const Demo = (() => {
+  const dia = (a, m, d, h = 9, mi = 0) => Date.UTC(a, m - 1, d, h, mi);
+  const texto = v => ({ t: "texto", v });
+  const ref = v => ({ t: "referencia", v });
+  const quantia = q => ({ t: "quantia", q, u: "BRL" });
+  const instante = v => ({ t: "instante", v });
+
+  const dominio = {
+    especies: {
+      pessoa: { significado: "Quem compra ou mora num endereço.", rotulo: "apelido" },
+      endereco: { significado: "Um endereço cadastrado.", rotulo: "rua" },
+      loja: { significado: "Uma loja que vende.", rotulo: "nome" },
+      pedido: { significado: "Um pedido feito numa loja.", rotulo: "situacao" },
+    },
+    relacoes: [
+      { nome: "apelido", significado: "Como a pessoa prefere ser chamada.", tipo: "texto", dona: "cadastro" },
+      { nome: "cidade", significado: "A cidade do endereço.", tipo: "texto", dona: "cadastro" },
+      { nome: "documento", significado: "O documento de identificação. O conteúdo é pessoal e fica no cofre do titular; no grafo fica só a referência.", tipo: "texto", dona: "cadastro" },
+      { nome: "mora_em", significado: "O endereço onde a pessoa mora hoje.", tipo: "referencia", dona: "cadastro" },
+      { nome: "nascimento", significado: "A data de nascimento que a pessoa declarou.", tipo: "instante", dona: "cadastro" },
+      { nome: "nome", significado: "O nome de exibição da loja.", tipo: "texto", dona: "compra" },
+      { nome: "rua", significado: "A rua e o número do endereço.", tipo: "texto", dona: "cadastro" },
+      { nome: "situacao", significado: "Em que pé está o pedido: aberto, pago ou cancelado.", tipo: "texto", dona: "compra" },
+      { nome: "total", significado: "O valor total do pedido, em centavos.", tipo: "quantia", dona: "compra" },
+    ],
+    tipos: [
+      { nome: "cadastrar_endereco", significado: "Um endereço passa a existir no cadastro.", fonte: "cadastro",
+        papeis: [{ papel: "endereco", significado: "o endereço cadastrado" }], dados: { rua: "rua e número", cidade: "cidade" },
+        efeitos: [{ papel: "endereco", relacao: "rua", campo: "rua", operacao: "=" }, { papel: "endereco", relacao: "cidade", campo: "cidade", operacao: "=" }],
+        permissao: "Só o cadastro cria endereços." },
+      { nome: "cadastrar_loja", significado: "Uma loja passa a vender.", fonte: "compra",
+        papeis: [{ papel: "loja", significado: "a loja cadastrada" }], dados: { nome: "o nome de exibição" },
+        efeitos: [{ papel: "loja", relacao: "nome", campo: "nome", operacao: "=" }], permissao: "Só a área de compras cadastra lojas." },
+      { nome: "definir_apelido", significado: "A pessoa diz como prefere ser chamada.", fonte: "cadastro",
+        papeis: [{ papel: "pessoa", significado: "quem escolheu o apelido" }], dados: { valor: "o apelido" },
+        efeitos: [{ papel: "pessoa", relacao: "apelido", campo: "valor", operacao: "=" }], permissao: "Só o cadastro altera dados de pessoas." },
+      { nome: "definir_nascimento", significado: "A pessoa declara a data de nascimento.", fonte: "cadastro",
+        papeis: [{ papel: "pessoa", significado: "quem declarou" }], dados: { valor: "a data declarada" },
+        efeitos: [{ papel: "pessoa", relacao: "nascimento", campo: "valor", operacao: "=" }], permissao: "Só o cadastro altera dados de pessoas." },
+      { nome: "mudar_endereco", significado: "A pessoa passa a morar em outro endereço.", fonte: "cadastro",
+        papeis: [{ papel: "pessoa", significado: "quem mudou" }], dados: { endereco: "o endereço novo" },
+        efeitos: [{ papel: "pessoa", relacao: "mora_em", campo: "endereco", operacao: "=" }], permissao: "Só o cadastro altera dados de pessoas." },
+      { nome: "pagar_pedido", significado: "O pagamento do pedido foi confirmado.", fonte: "compra",
+        papeis: [{ papel: "pedido", significado: "o pedido pago" }], dados: { situacao: "a situação nova" },
+        efeitos: [{ papel: "pedido", relacao: "situacao", campo: "situacao", operacao: "=" }], permissao: "Só o caixa confirma pagamentos." },
+      { nome: "registrar_documento", significado: "A pessoa entrega um documento; o conteúdo vai para o cofre.", fonte: "cadastro",
+        papeis: [{ papel: "pessoa", significado: "o titular do documento" }], dados: { valor: "a referência ao cofre" },
+        efeitos: [{ papel: "pessoa", relacao: "documento", campo: "valor", operacao: "=" }], permissao: "Só o cadastro guarda documentos." },
+      { nome: "registrar_pedido", significado: "Uma pessoa faz um pedido numa loja.", fonte: "compra",
+        papeis: [{ papel: "cliente", significado: "quem pediu" }, { papel: "pedido", significado: "o pedido feito" }, { papel: "loja", significado: "onde foi pedido" }],
+        dados: { total: "o valor do pedido", situacao: "a situação inicial" },
+        efeitos: [{ papel: "pedido", relacao: "total", campo: "total", operacao: "=" }, { papel: "pedido", relacao: "situacao", campo: "situacao", operacao: "=" }],
+        permissao: "Só a loja registra os próprios pedidos." },
+    ],
+  };
+
+  const ev = (id, tipo, fonte, papeis, dados, autor, quando, sensibilidade = "comum") =>
+    ({ id, tipo, versao_tipo: 1, fonte, papeis, dados, autor, proposito: "manter_cadastro", chave: null, instante: quando, sensibilidade, efeitos: [] });
+  const acontecimentos = [
+    ev("1180", "cadastrar_endereco", "cadastro", { endereco: "endereco:31" }, { rua: texto("Rua das Flores, 120"), cidade: texto("Campinas") }, "sistema:cadastro", dia(2026, 2, 10)),
+    ev("1181", "cadastrar_loja", "compra", { loja: "loja:3" }, { nome: texto("Loja Centro") }, "sistema:compras", dia(2026, 2, 11)),
+    ev("1182", "cadastrar_loja", "compra", { loja: "loja:8" }, { nome: texto("Loja Norte") }, "sistema:compras", dia(2026, 2, 11, 10)),
+    ev("1190", "definir_apelido", "cadastro", { pessoa: "pessoa:5" }, { valor: texto("Beatriz") }, "sistema:cadastro", dia(2026, 2, 20)),
+    ev("1191", "definir_apelido", "cadastro", { pessoa: "pessoa:6" }, { valor: texto("Carlos") }, "sistema:cadastro", dia(2026, 2, 21)),
+    ev("1204", "definir_apelido", "cadastro", { pessoa: "pessoa:7" }, { valor: texto("Ana") }, "sistema:cadastro", dia(2026, 3, 2, 14, 5)),
+    ev("1205", "definir_nascimento", "cadastro", { pessoa: "pessoa:7" }, { valor: instante(dia(1990, 4, 12, 0)) }, "sistema:cadastro", dia(2026, 3, 2, 14, 6)),
+    ev("1206", "mudar_endereco", "cadastro", { pessoa: "pessoa:7" }, { endereco: ref("endereco:31") }, "sistema:cadastro", dia(2026, 3, 2, 14, 7)),
+    ev("1207", "registrar_documento", "cadastro", { pessoa: "pessoa:7" }, { valor: texto("cofre:pessoa:7/1") }, "sistema:cadastro", dia(2026, 3, 2, 14, 9), "pessoal"),
+    ev("1302", "registrar_pedido", "compra", { cliente: "pessoa:7", pedido: "pedido:1042", loja: "loja:3" }, { total: quantia(18990), situacao: texto("aberto") }, "loja:3", dia(2026, 3, 5, 11, 20)),
+    ev("1310", "registrar_pedido", "compra", { cliente: "pessoa:7", pedido: "pedido:1077", loja: "loja:3" }, { total: quantia(5400), situacao: texto("aberto") }, "loja:3", dia(2026, 3, 9, 16, 2)),
+    ev("1322", "pagar_pedido", "compra", { pedido: "pedido:1042" }, { situacao: texto("pago") }, "sistema:caixa", dia(2026, 3, 10, 8, 40)),
+    ev("1340", "registrar_pedido", "compra", { cliente: "pessoa:7", pedido: "pedido:1101", loja: "loja:8" }, { total: quantia(32000), situacao: texto("aberto") }, "loja:8", dia(2026, 3, 18, 19, 15)),
+    ev("1351", "registrar_pedido", "compra", { cliente: "anonimo:4", pedido: "pedido:1110", loja: "loja:3" }, { total: quantia(7550), situacao: texto("aberto") }, "loja:3", dia(2026, 3, 20, 12)),
+    ev("1360", "registrar_pedido", "compra", { cliente: "pessoa:5", pedido: "pedido:1120", loja: "loja:8" }, { total: quantia(12000), situacao: texto("aberto") }, "loja:8", dia(2026, 3, 22, 9, 30)),
+    ev("1361", "pagar_pedido", "compra", { pedido: "pedido:1101" }, { situacao: texto("pago") }, "sistema:caixa", dia(2026, 3, 23, 10)),
+  ];
+  const tipoPorNome = Object.fromEntries(dominio.tipos.map(t => [t.nome, t]));
+  const participante = { nome: "sistema:suporte", token: "demo", propositos: ["atendimento", "auditoria"] };
+  const colunares = new Set(["total", "situacao"]);
+
+  // O estado vigente: o último acontecimento que atribuiu cada (entidade, relação).
+  const vigente = new Map();
+  for (const a of acontecimentos) {
+    for (const e of tipoPorNome[a.tipo].efeitos) {
+      const entidade = a.papeis[e.papel];
+      if (!entidade) continue;
+      a.efeitos.push({ entidade, relacao: e.relacao, valor: a.dados[e.campo] });
+      vigente.set(entidade + "|" + e.relacao, { valor: a.dados[e.campo], entrada: a });
+    }
+  }
+  const ligacoesDe = a => {
+    const l = { ...a.papeis };
+    for (const [k, v] of Object.entries(a.dados)) if (v.t === "referencia") l[k] = v.v;
+    return l;
+  };
+  const chave = v => v.t === "quantia" ? `${v.q} ${v.u}` : v.t === "registro" ? null : String(v.v);
+  const normalizar = s => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const frescor = () => [
+    { fonte: "cadastro", indice: 0, posicao: acontecimentos.filter(a => a.fonte === "cadastro").length, instante: dia(2026, 3, 2, 14, 9) },
+    { fonte: "compra", indice: 0, posicao: acontecimentos.filter(a => a.fonte === "compra").length, instante: dia(2026, 3, 23, 10) },
+  ];
+  const erro = (status, texto) => ({ status, corpo: { erro: texto } });
+
+  function concedido(token, proposito) {
+    if (token !== participante.token) return erro(401, "token desconhecido");
+    if (!proposito) return erro(400, "falta o parâmetro proposito");
+    if (!participante.propositos.includes(proposito)) return erro(403, `o participante ${participante.nome} não tem o propósito ${proposito}`);
+    return null;
+  }
+
+  function atravessar(p) {
+    const origens = [p.origem, ...(p.origens || [])].filter(Boolean);
+    if (!origens.length) return erro(400, "falta a origem: origem ou origens");
+    const saltos = p.saltos ?? 2, pagina = p.acontecimentos ?? 1000, pular = p.pular || 0;
+    const entidades = {}; origens.forEach(o => entidades[o] = 0);
+    let fronteira = new Set(origens);
+    const vistos = new Set(), passaram = [];
+    const passa = a => {
+      if (p.tipos?.length && !p.tipos.includes(a.tipo)) return false;
+      if (p.desde != null && a.instante < p.desde) return false;
+      if (p.ate != null && a.instante > p.ate) return false;
+      const l = Object.values(ligacoesDe(a));
+      if (p.com && !l.includes(p.com)) return false;
+      for (const [d, v] of Object.entries(p.onde || {})) if (!a.dados[d] || chave(a.dados[d]) !== v) return false;
+      for (const [d, v] of Object.entries(p.exceto || {})) if (a.dados[d] && chave(a.dados[d]) === v) return false;
+      return true;
+    };
+    for (let s = 1; s <= saltos && fronteira.size; s++) {
+      const proxima = new Set();
+      for (const a of acontecimentos) {
+        if (vistos.has(a.id)) continue;
+        const l = Object.values(ligacoesDe(a));
+        if (!l.some(e => fronteira.has(e)) || !passa(a)) continue;
+        vistos.add(a.id); passaram.push(a);
+        for (const e of l) if (!(e in entidades)) { entidades[e] = s; proxima.add(e); }
+      }
+      fronteira = proxima;
+    }
+    const semLigacoes = origens.filter(o => !acontecimentos.some(a => Object.values(ligacoesDe(a)).includes(o)));
+    const corpo = {
+      grupos: [], grupos_cortados: false, atravessados: passaram.length,
+      proximo: pular + pagina < passaram.length ? pular + pagina : null,
+      interrompida: null, ultimo_salto_completo: saltos,
+      origem_sem_ligacoes: semLigacoes.includes(origens[0]), origens_sem_ligacoes: semLigacoes,
+    };
+    if (p.agrupar_por) {
+      const [modo, nome] = p.agrupar_por.split(":");
+      const grupos = new Map();
+      for (const a of passaram) {
+        const k = modo === "papel" ? a.papeis[nome] : a.dados[nome] && chave(a.dados[nome]);
+        if (!k) continue;
+        const g = grupos.get(k) || { chave: k, contagem: 0, soma: p.somar ? 0 : null };
+        g.contagem++;
+        if (p.somar && a.dados[p.somar]?.t === "quantia") g.soma += a.dados[p.somar].q;
+        grupos.set(k, g);
+      }
+      const todos = [...grupos.values()].sort((x, y) => y.contagem - x.contagem || x.chave.localeCompare(y.chave));
+      const max = p.maximo_de_grupos || todos.length;
+      corpo.grupos = todos.slice(0, max); corpo.grupos_cortados = todos.length > max;
+    }
+    if (!p.agrupar_por || p.listar) {
+      const pag = passaram.slice(pular, pular + pagina);
+      corpo.entidades = entidades;
+      corpo.acontecimentos = pag.map(a => a.id);
+      corpo.acontecimentos_cortados = passaram.length > pular + pagina;
+      corpo.detalhe = p.detalhe ? pag : [];
+    }
+    corpo.frescor = frescor();
+    return { status: 200, corpo };
+  }
+
+  function buscar(q) {
+    const palavras = normalizar(q.get("texto") || "");
+    if (!palavras.length) return erro(400, "falta o parâmetro texto");
+    const relacao = q.get("relacao"), maximo = Number(q.get("maximo") || 50);
+    const candidatos = [];
+    for (const [k, { valor }] of vigente) {
+      if (valor.t !== "texto" || valor.v.startsWith("cofre:")) continue;
+      const [entidade, rel] = k.split("|");
+      if (relacao && rel !== relacao) continue;
+      const tem = new Set(normalizar(valor.v));
+      const faltaram = palavras.filter(p => !tem.has(p));
+      if (faltaram.length < palavras.length) candidatos.push({ entidade, relacao: rel, valor: valor.v, faltaram });
+    }
+    const inteiros = candidatos.filter(c => !c.faltaram.length);
+    let achados = inteiros.length || palavras.length < 2 ? inteiros : candidatos;
+    achados.sort((a, b) => a.faltaram.length - b.faltaram.length || a.entidade.localeCompare(b.entidade));
+    const cortado = achados.length > maximo;
+    achados = achados.slice(0, maximo).map(a => a.faltaram.length ? a : { entidade: a.entidade, relacao: a.relacao, valor: a.valor });
+    return { status: 200, corpo: { achados, cortado, parcial: achados.some(a => a.faltaram) } };
+  }
+
+  function agregar(q) {
+    const relacao = q.get("relacao");
+    if (!colunares.has(relacao)) return erro(400, `a relação ${relacao} não está na projeção colunar: só as de perfil de uso quente_pontual ou historico_analitico`);
+    const por = new Map();
+    for (const a of acontecimentos) for (const e of a.efeitos) {
+      if (e.relacao !== relacao) continue;
+      const atual = por.get(e.entidade) || { entidade: e.entidade, ultimo: null, contagem: 0, instante: 0 };
+      atual.ultimo = e.valor; atual.contagem++; atual.instante = a.instante;
+      por.set(e.entidade, atual);
+    }
+    let linhas = [...por.values()];
+    const valor = q.get("valor");
+    if (valor) linhas = linhas.filter(l => chave(l.ultimo) === valor);
+    const ordem = q.get("ordem") || "entidade";
+    if (ordem === "valor") linhas.sort((a, b) => (b.ultimo.q ?? 0) - (a.ultimo.q ?? 0));
+    else if (ordem === "contagem") linhas.sort((a, b) => b.contagem - a.contagem);
+    else linhas.sort((a, b) => a.entidade.localeCompare(b.entidade));
+    const soma = linhas.reduce((s, l) => s + (l.ultimo.t === "quantia" ? l.ultimo.q : 0), 0);
+    const maximo = Number(q.get("maximo") || 50);
+    return { status: 200, corpo: {
+      entidades: linhas.slice(0, maximo), cortado: linhas.length > maximo,
+      total: { entidades: linhas.length, soma: linhas.some(l => l.ultimo.t === "quantia") ? soma : null },
+    } };
+  }
+
+  // As espécies e as entidades, contadas pelas ligações, como a vizinhança da porta faz (spec 56).
+  const especieDe = e => e.slice(0, e.lastIndexOf(":"));
+  function ligacoesPorEntidade() {
+    const n = new Map();
+    for (const a of acontecimentos) for (const e of Object.values(ligacoesDe(a))) n.set(e, (n.get(e) || 0) + 1);
+    return n;
+  }
+  function especies() {
+    const contagem = new Map();
+    for (const e of ligacoesPorEntidade().keys()) contagem.set(especieDe(e), (contagem.get(especieDe(e)) || 0) + 1);
+    const nomes = [...new Set([...contagem.keys(), ...Object.keys(dominio.especies)])].sort();
+    return nomes.map(e => ({ especie: e, entidades: contagem.get(e) || 0,
+      significado: dominio.especies[e]?.significado ?? null, rotulo: dominio.especies[e]?.rotulo ?? null }));
+  }
+  function entidades(q) {
+    const especie = q.get("especie"), depois = q.get("depois");
+    const maximo = Math.min(500, Math.max(1, Number(q.get("maximo") || 50)));
+    const rotulo = dominio.especies[especie]?.rotulo;
+    const todas = [...ligacoesPorEntidade()].filter(([e]) => especieDe(e) === especie && (!depois || e > depois))
+      .sort(([a], [b]) => a < b ? -1 : 1);
+    const pagina = todas.slice(0, maximo).map(([entidade, ligacoes]) => ({ entidade, ligacoes,
+      rotulo: rotulo ? vigente.get(entidade + "|" + rotulo)?.valor ?? null : null }));
+    return { status: 200, corpo: { entidades: pagina, proximo: todas.length > maximo ? pagina.at(-1).entidade : null } };
+  }
+
+  async function chamar(metodo, caminho, corpo, token) {
+    await new Promise(r => setTimeout(r, 120 + Math.random() * 160));
+    const url = new URL(caminho, "http://demo");
+    const q = url.searchParams;
+    const rota = metodo + " " + url.pathname;
+    if (rota === "GET /dominio") return { status: 200, corpo: dominio };
+    if (rota === "GET /saude") return { status: 200, corpo: {
+      decidindo: true,
+      particoes: frescor().map(f => ({ fonte: f.fonte, indice: f.indice, entradas: f.posicao, sincronizacoes: f.posicao })),
+      atraso: { vizinhanca: 0, busca: 0, colunar: 2, avisos: 0, encaminhador: 0 },
+    } };
+    const negado = concedido(token, rota === "POST /atravessar" ? corpo?.proposito : q.get("proposito"));
+    if (negado) return negado;
+    if (rota === "GET /ler") {
+      const v = vigente.get(q.get("entidade") + "|" + q.get("relacao"));
+      return { status: 200, corpo: { valor: v ? v.valor : null } };
+    }
+    if (rota === "GET /por-que") {
+      const v = vigente.get(q.get("entidade") + "|" + q.get("relacao"));
+      return { status: 200, corpo: { entrada: v ? v.entrada : null } };
+    }
+    if (rota === "POST /atravessar") return atravessar(corpo);
+    if (rota === "GET /buscar") return buscar(q);
+    if (rota === "GET /agregar") return agregar(q);
+    if (rota === "GET /especies") return { status: 200, corpo: { especies: especies() } };
+    if (rota === "GET /entidades") return entidades(q);
+    return erro(404, "rota desconhecida");
+  }
+  return { chamar, participante, propositos: [...participante.propositos, "marketing"] };
+})();
+
+/* ---------- A porta ---------- */
+
+async function porta(metodo, caminho, corpo) {
+  const c = estado.conexao;
+  const inicio = performance.now();
+  let r;
+  if (c.demo) {
+    r = await Demo.chamar(metodo, caminho, corpo, c.token);
+  } else {
+    try {
+      const resp = await fetch(c.endereco + caminho, {
+        method: metodo,
+        headers: { "Authorization": "Bearer " + c.token, ...(corpo ? { "Content-Type": "application/json" } : {}) },
+        body: corpo ? JSON.stringify(corpo) : undefined,
+      });
+      let json = null;
+      try { json = await resp.json(); } catch { json = { erro: "a porta devolveu uma resposta que não é JSON" }; }
+      r = { status: resp.status, corpo: json };
+    } catch (e) {
+      r = { status: 0, corpo: { erro: "a porta não respondeu: " + e.message } };
+    }
+  }
+  r.ms = Math.round(performance.now() - inicio);
+  return r;
+}
+
+/* ---------- Estado ---------- */
+
+const estado = {
+  conexao: null,
+  modo: "investigar",
+  dominio: null,
+  saude: null,
+  abas: [],
+  ativa: null,
+  selecao: null,
+  recolhidos: new Set(),
+  // As espécies de GET /especies e as páginas já trazidas de cada uma (spec 57).
+  especies: null,
+  listas: new Map(),
+  contador: 0,
+  ultimaAcao: null,
+};
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const ICONES = {
+  "db": ["0 0 16 16", `<ellipse cx="8" cy="3.5" rx="5.5" ry="2"/><path d="M2.5 3.5v9c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2v-9"/><path d="M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2"/>`],
+  "pasta": ["0 0 16 16", `<path d="M1.5 4.5v8h13v-7H7.5L6 4H1.5z" fill="currentColor" fill-opacity=".25"/>`],
+  "rel": ["0 0 16 16", `<rect x="2" y="3" width="12" height="10" rx="1"/><path d="M2 6.5h12M6 6.5V13"/>`],
+  "tipo": ["0 0 16 16", `<path d="M9 1.5 3.5 9H8l-1 5.5L12.5 7H8z"/>`],
+  "ent": ["0 0 16 16", `<circle cx="8" cy="5.5" r="2.5"/><path d="M3 14c.6-2.6 2.6-4 5-4s4.4 1.4 5 4"/>`],
+  "seta": ["0 0 16 16", `<path d="m4 6 4 4 4-4"/>`],
+  "play": ["0 0 16 16", `<path d="M4.5 2.5v11l9-5.5z"/>`],
+  "parar": ["0 0 16 16", `<rect x="3.5" y="3.5" width="9" height="9" rx="1"/>`],
+  "atualizar": ["0 0 16 16", `<path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2v3.5H10"/>`],
+  "mais": ["0 0 16 16", `<path d="M8 3v10M3 8h10"/>`],
+  "fechar": ["0 0 16 16", `<path d="m4 4 8 8M12 4l-8 8"/>`],
+  "info": ["0 0 16 16", `<circle cx="8" cy="8" r="6.5"/><path d="M8 7.2v4M8 4.8v.1"/>`],
+  "check": ["0 0 16 16", `<circle cx="8" cy="8" r="6.5" fill="currentColor" stroke="none"/><path d="m5 8.2 2 2 4-4" stroke="#fff" stroke-width="1.8"/>`],
+  "alerta": ["0 0 16 16", `<path d="M8 1.8 15 14H1z"/><path d="M8 6.5v3.5M8 11.8v.1"/>`],
+  "cadeado": ["0 0 16 16", `<rect x="3" y="7" width="10" height="7" rx="1" fill="currentColor" fill-opacity=".2"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/>`],
+  "ligacao": ["0 0 16 16", `<circle cx="4" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="8" cy="4" r="2"/><path d="M5 10.3 7 5.8M11 10.3 9 5.8M6 12h4"/>`],
+  "grade": ["0 0 16 16", `<rect x="2" y="2.5" width="12" height="11" rx="1"/><path d="M2 6h12M2 9.5h12M6.5 6v7.5"/>`],
+  "plano": ["0 0 16 16", `<path d="M2.5 13.5h11M4.5 11V7M8 11V3.5M11.5 11V8.5"/>`],
+  "msg": ["0 0 16 16", `<path d="M2.5 3h11v8h-6l-3 2.5V11h-2z"/>`],
+  "busca": ["0 0 16 16", `<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>`],
+  "flecha": ["0 0 28 16", `<path d="M27 8H3M9 2 2.5 8 9 14" stroke-width="3"/>`],
+  "sigma": ["0 0 16 16", `<path d="M12 3H4l4.5 5L4 13h8"/>`],
+  "salto": ["0 0 16 16", `<circle cx="3.5" cy="11.5" r="2"/><circle cx="12.5" cy="11.5" r="2"/><circle cx="8" cy="3.5" r="2"/><path d="M4.6 9.7 7 5.3M11.4 9.7 9 5.3"/>`],
+  "indice": ["0 0 16 16", `<path d="M3 2.5h10v11H3zM5.5 5.5h5M5.5 8h5M5.5 10.5h3"/>`]
+};
+const ic = (id, cls = "") => `<svg class="i ${cls}" viewBox="${ICONES[id][0]}" aria-hidden="true">${ICONES[id][1]}</svg>`;
+const proposito = () => $("#proposito").value.trim();
+const relacaoDoDominio = nome => estado.dominio?.relacoes.find(r => r.nome === nome);
+const tipoDoDominio = nome => estado.dominio?.tipos.find(t => t.nome === nome);
+const dataHora = ms => {
+  if (ms == null) return "—";
+  const d = new Date(ms), p = n => String(n).padStart(2, "0");
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+};
+const soData = ms => dataHora(ms).slice(0, 10);
+const reais = q => (q / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const ehEntidade = s => typeof s === "string" && /^[a-z_]+:[^\s/]+$/.test(s) && !s.startsWith("cofre:");
+
+function entidadeHtml(id) {
+  if (String(id).startsWith("anonimo:")) return `<span class="anonimo" title="Titular esquecido: o identificador foi trocado e os dados pessoais destruídos.">${esc(id)} · esquecido</span>`;
+  return `<button type="button" class="link" data-acao="abrir-ficha" data-entidade="${esc(id)}">${esc(id)}</button>`;
+}
+
+function valorHtml(v) {
+  if (v == null) return `<span style="color:var(--texto-3)">sem valor</span>`;
+  switch (v.t) {
+    case "texto":
+      if (v.v.startsWith("cofre:")) return `<span class="cofre" title="Conteúdo pessoal: fica no cofre do titular. Aqui só a referência.">${ic("cadeado")} ${esc(v.v)}</span>`;
+      return esc(v.v);
+    case "referencia": return entidadeHtml(v.v);
+    case "quantia": return `${reais(v.q)} <span style="color:var(--texto-3)">${esc(v.u)}</span>`;
+    case "instante": return esc(soData(v.v));
+    case "booleano": return v.v ? "sim" : "não";
+    case "registro": return Object.entries(v.v).map(([k, x]) => `${esc(k)}: ${valorHtml(x)}`).join(" · ");
+    default: return esc(JSON.stringify(v));
+  }
+}
+
+/* ---------- O pedido literal ---------- */
+
+const OPERACOES = {
+  buscar: { rotulo: "buscar", metodo: "GET", caminho: "/buscar", campos: [["texto", "texto", "Ana"], ["relacao", "relação", ""], ["maximo", "máximo", "50", "number"]] },
+  ler: { rotulo: "ler", metodo: "GET", caminho: "/ler", campos: [["entidade", "entidade", "pessoa:7"], ["relacao", "relação", "apelido"]] },
+  "por-que": { rotulo: "por que", metodo: "GET", caminho: "/por-que", campos: [["entidade", "entidade", "pessoa:7"], ["relacao", "relação", "apelido"]] },
+  atravessar: { rotulo: "atravessar", metodo: "POST", caminho: "/atravessar", campos: [
+    ["origem", "origem", "pessoa:7"], ["saltos", "saltos", "2", "number"], ["tipos", "tipos (vírgula)", "registrar_pedido"],
+    ["agrupar_por", "agrupar por", "papel:loja"], ["somar", "somar", "total"], ["listar", "listar também", false, "check"], ["detalhe", "detalhe", false, "check"]] },
+  agregar: { rotulo: "agregar", metodo: "GET", caminho: "/agregar", campos: [["relacao", "relação", "total"], ["ordem", "ordem", "valor", "select:entidade,valor,contagem"], ["maximo", "máximo", "50", "number"]] },
+};
+
+function montarPedido(op, params) {
+  const def = OPERACOES[op];
+  if (def.metodo === "GET") {
+    const q = new URLSearchParams();
+    for (const [nome] of def.campos) { const v = params[nome]; if (v !== "" && v != null && v !== false) q.set(nome, v); }
+    q.set("proposito", proposito());
+    return { metodo: "GET", caminho: def.caminho + "?" + q.toString().replace(/%3A/g, ":").replace(/%2C/g, ","), corpo: null };
+  }
+  const corpo = { origem: params.origem, proposito: proposito() };
+  if (params.saltos !== "") corpo.saltos = Number(params.saltos);
+  if (params.tipos) corpo.tipos = params.tipos.split(",").map(s => s.trim()).filter(Boolean);
+  if (params.agrupar_por) corpo.agrupar_por = params.agrupar_por;
+  if (params.somar && params.agrupar_por) corpo.somar = params.somar;
+  if (params.listar) corpo.listar = true;
+  if (params.detalhe) corpo.detalhe = true;
+  return { metodo: "POST", caminho: def.caminho, corpo };
+}
+
+function literalHtml(p) {
+  const realce = json => esc(json)
+    .replace(/(&quot;[^&]*?&quot;)(\s*:)/g, '<span class="k">$1</span>$2')
+    .replace(/(:\s*)(&quot;.*?&quot;)/g, '$1<span class="s">$2</span>')
+    .replace(/(:\s*)(-?\d+(?:\.\d+)?|true|false|null)/g, '$1<span class="n">$2</span>');
+  const linhas = [`<span class="m">${p.metodo}</span> ${esc(p.caminho)}`, `<span class="k">Authorization: Bearer ••••••</span>`];
+  if (p.corpo) linhas.push("", ...realce(JSON.stringify(p.corpo, null, 2)).split("\n"));
+  return `<pre class="literal" aria-label="Pedido HTTP"><span class="num">${linhas.map((_, i) => i + 1).join("\n")}</span><code>${linhas.join("\n")}</code></pre>`;
+}
+
+/* ---------- Abas ---------- */
+
+function novaConsulta(op = "atravessar", params) {
+  const n = ++estado.contador;
+  const def = OPERACOES[op];
+  const p = params || Object.fromEntries(def.campos.map(([nome, , padrao]) => [nome, padrao]));
+  const aba = { id: "c" + n, tipo: "consulta", titulo: `Consulta ${n}`, op, params: p, resposta: null, pedido: null, sub: "resultado", mensagens: [], carregando: false, operador: null, linha: null };
+  estado.abas.push(aba); estado.ativa = aba.id;
+  return aba;
+}
+
+function abrirFicha(entidade) {
+  let aba = estado.abas.find(a => a.tipo === "ficha" && a.entidade === entidade);
+  if (!aba) {
+    aba = { id: "f" + (++estado.contador), tipo: "ficha", entidade, linhas: [], ligacoes: [], travessia: null, pedidos: [], sub: "ligacoes", mensagens: [], carregando: true, operador: null, linha: null };
+    estado.abas.push(aba);
+    estado.ativa = aba.id;
+    carregarFicha(aba);
+  }
+  estado.ativa = aba.id;
+  desenhar();
+  return aba;
+}
+
+const abaAtiva = () => estado.abas.find(a => a.id === estado.ativa);
+
+/* ---------- Ficha: tudo pela porta ---------- */
+
+async function carregarFicha(aba) {
+  aba.carregando = true; aba.mensagens = []; aba.pedidos = []; aba.linhas = []; aba.ligacoes = [];
+  desenhar();
+  const prop = proposito();
+  // 1. Os acontecimentos que citam a entidade, um salto, com detalhe.
+  const corpo = { origem: aba.entidade, proposito: prop, saltos: 1, detalhe: true };
+  aba.pedidos.push({ metodo: "POST", caminho: "/atravessar", corpo });
+  const t = await porta("POST", "/atravessar", corpo);
+  if (t.status !== 200) {
+    aba.mensagens.push({ nivel: "erro", texto: `${t.status || "sem resposta"}: ${t.corpo.erro}` });
+    aba.carregando = false; aba.sub = "mensagens"; desenhar(); return;
+  }
+  aba.travessia = t.corpo; aba.ms = t.ms;
+  if (t.corpo.origem_sem_ligacoes) aba.mensagens.push({ nivel: "aviso", texto: `Nenhum acontecimento que o propósito ${prop} alcança cita ${aba.entidade}. Talvez ela não exista.` });
+  if (t.corpo.acontecimentos_cortados) aba.mensagens.push({ nivel: "aviso", texto: "A lista de acontecimentos foi cortada pelo orçamento: as ligações abaixo são só a primeira página." });
+  if (t.corpo.interrompida) aba.mensagens.push({ nivel: "aviso", texto: `A travessia parou por ${t.corpo.interrompida}.` });
+
+  // 2. As relações da entidade: os efeitos dos tipos em que ela ocupa o papel.
+  const relacoes = new Set(), ligacoes = new Map();
+  for (const e of t.corpo.detalhe || []) {
+    const tipo = tipoDoDominio(e.tipo);
+    for (const ef of tipo?.efeitos || []) if (e.papeis[ef.papel] === aba.entidade) relacoes.add(ef.relacao);
+    const meuPapel = Object.keys(e.papeis).find(p => e.papeis[p] === aba.entidade);
+    const outros = { ...e.papeis };
+    for (const [k, v] of Object.entries(e.dados)) if (v.t === "referencia") outros[k] = v.v;
+    for (const [papel, ent] of Object.entries(outros)) {
+      if (ent === aba.entidade) continue;
+      const k = `${e.tipo}|${papel}`;
+      if (!ligacoes.has(k)) ligacoes.set(k, { tipo: e.tipo, papel, meuPapel, entidades: [] });
+      const g = ligacoes.get(k);
+      if (!g.entidades.includes(ent)) g.entidades.push(ent);
+    }
+  }
+  aba.ligacoes = [...ligacoes.values()];
+
+  // 3. Para cada relação, o valor vigente e o porquê.
+  const ordem = (estado.dominio?.relacoes || []).map(r => r.nome);
+  const lista = [...relacoes].sort((a, b) => ordem.indexOf(a) - ordem.indexOf(b));
+  aba.linhas = await Promise.all(lista.map(async relacao => {
+    const q = `entidade=${aba.entidade}&relacao=${relacao}&proposito=${encodeURIComponent(prop)}`;
+    aba.pedidos.push({ metodo: "GET", caminho: "/ler?" + q }, { metodo: "GET", caminho: "/por-que?" + q });
+    const [l, p] = await Promise.all([porta("GET", "/ler?" + q), porta("GET", "/por-que?" + q)]);
+    if (l.status !== 200) aba.mensagens.push({ nivel: "erro", texto: `/ler ${relacao}: ${l.corpo.erro}` });
+    return { relacao, valor: l.corpo.valor ?? null, entrada: p.corpo.entrada ?? null };
+  }));
+  aba.carregando = false;
+  if (!aba.linha && aba.linhas.length) { aba.linha = aba.linhas[0].relacao; selecionarLinhaFicha(aba, aba.linha, false); }
+  aba.mensagens.push({ nivel: "info", texto: `${aba.pedidos.length} pedidos à porta, com o propósito ${prop}.` });
+  desenhar();
+}
+
+function selecionarLinhaFicha(aba, relacao, redesenhar = true) {
+  aba.linha = relacao;
+  const linha = aba.linhas.find(l => l.relacao === relacao);
+  estado.selecao = linha ? { tipo: "valor", entidade: aba.entidade, ...linha } : null;
+  if (redesenhar) desenhar();
+}
+
+/* ---------- Executar ---------- */
+
+async function executar(aba = abaAtiva()) {
+  if (!aba || !estado.conexao) return;
+  if (aba.tipo === "ficha") { await carregarFicha(aba); return; }
+  if (!proposito()) { aba.mensagens = [{ nivel: "erro", texto: "Declare um propósito antes de executar: a porta só responde a quem diz para que quer o dado." }]; aba.sub = "mensagens"; desenhar(); return; }
+  aba.pedido = montarPedido(aba.op, aba.params);
+  aba.carregando = true; aba.mensagens = []; aba.operador = null; desenhar();
+  const r = await porta(aba.pedido.metodo, aba.pedido.caminho, aba.pedido.corpo);
+  aba.carregando = false; aba.ms = r.ms; aba.status = r.status;
+  if (r.status !== 200) {
+    aba.resposta = null;
+    aba.mensagens.push({ nivel: "erro", texto: `${r.status || "sem resposta"}: ${r.corpo?.erro ?? "erro desconhecido"}` });
+    aba.sub = "mensagens";
+  } else {
+    aba.resposta = r.corpo;
+    aba.mensagens.push({ nivel: "info", texto: `Consulta executada em ${r.ms} ms.` });
+    if (r.corpo.parcial) aba.mensagens.push({ nivel: "aviso", texto: "Nenhum valor tem todas as palavras: a busca devolveu os parciais, cada um com as palavras que lhe faltaram." });
+    if (r.corpo.cortado) aba.mensagens.push({ nivel: "aviso", texto: "A resposta foi cortada no máximo pedido." });
+    if (r.corpo.grupos_cortados) aba.mensagens.push({ nivel: "aviso", texto: "Há mais grupos que o máximo pedido." });
+    if (r.corpo.origem_sem_ligacoes) aba.mensagens.push({ nivel: "aviso", texto: "Nenhum acontecimento que o propósito alcança cita a origem. Talvez ela não exista." });
+    if (r.corpo.proximo != null) aba.mensagens.push({ nivel: "aviso", texto: `Há mais acontecimentos: a próxima página começa em pular = ${r.corpo.proximo}.` });
+    if (aba.sub === "mensagens") aba.sub = "resultado";
+  }
+  desenhar();
+  atualizarSaude();
+}
+
+/* ---------- Domínio e saúde ---------- */
+
+async function carregarDominio() {
+  const r = await porta("GET", "/dominio");
+  if (r.status !== 200) throw new Error(r.corpo?.erro || "a porta não respondeu");
+  estado.dominio = r.corpo;
+}
+async function carregarEspecies() {
+  estado.listas.clear();
+  const r = await porta("GET", `/especies?proposito=${encodeURIComponent(proposito())}`);
+  estado.especies = r.status === 200 ? r.corpo.especies : { erro: r.corpo?.erro || `a porta respondeu ${r.status}` };
+  if (Array.isArray(estado.especies)) for (const e of estado.especies) estado.recolhidos.add("s:" + e.especie);
+  desenharArvore();
+}
+async function carregarEntidades(especie) {
+  const lista = estado.listas.get(especie) || { itens: [], proximo: null, carregando: false, erro: null };
+  if (lista.carregando) return;
+  lista.carregando = true;
+  estado.listas.set(especie, lista);
+  desenharArvore();
+  const q = new URLSearchParams({ especie, proposito: proposito(), maximo: "50" });
+  if (lista.proximo) q.set("depois", lista.proximo);
+  const r = await porta("GET", `/entidades?${q}`);
+  lista.carregando = false;
+  if (r.status === 200) { lista.itens.push(...r.corpo.entidades); lista.proximo = r.corpo.proximo; lista.erro = null; }
+  else lista.erro = r.corpo?.erro || `a porta respondeu ${r.status}`;
+  desenharArvore();
+}
+async function atualizarSaude() {
+  const r = await porta("GET", "/saude");
+  estado.saude = r.status === 200 ? r.corpo : null;
+  desenharFrescor(); desenharStatus();
+}
+
+/* ---------- Desenho ---------- */
+
+function desenhar() {
+  const app = $("#app");
+  app.dataset.modo = estado.modo;
+  document.querySelectorAll('.segmento [data-modo]').forEach(b => b.setAttribute("aria-pressed", String(b.dataset.modo === estado.modo)));
+  $("#bt-executar").disabled = !estado.conexao || !abaAtiva();
+  $("#busca-rapida").hidden = !estado.conexao;
+  $("#onde").textContent = estado.conexao ? (estado.conexao.demo ? "demonstração" : (estado.conexao.endereco || location.host)) : "sem conexão";
+  $("#selo-demo").hidden = !estado.conexao?.demo;
+  desenharArvore(); desenharAbas(); desenharDoc(); desenharPorque(); desenharFrescor(); desenharStatus();
+}
+
+function no({ id, rotulo, icone, cls = "", forte = false, filhos = null, acao = "", dados = "", aux = "", titulo = "", selecionado = false }) {
+  const recolhido = estado.recolhidos.has(id);
+  const exp = filhos ? `aria-expanded="${!recolhido}"` : "";
+  return `<li role="treeitem" ${filhos ? `data-recolhido="${recolhido}"` : ""}>
+    <button type="button" class="no ${forte ? "forte" : ""}" ${exp} aria-selected="${selecionado}" data-no="${esc(id)}" ${acao ? `data-acao="${acao}"` : ""} ${dados} ${titulo ? `title="${esc(titulo)}"` : ""}>
+      ${filhos ? ic("seta", "seta") : `<span style="width:14px"></span>`}${ic(icone, cls)}<span>${esc(rotulo)}</span>${aux ? `<span class="aux">${esc(aux)}</span>` : ""}
+    </button>${filhos ? `<ul role="group">${filhos}</ul>` : ""}</li>`;
+}
+
+function desenharArvore() {
+  const el = $("#arvore");
+  if (!estado.conexao || !estado.dominio) { el.innerHTML = `<li class="vazio" style="padding:12px 14px">Conecte-se para ver o domínio.</li>`; return; }
+  const sel = estado.selecao;
+  const fichas = estado.abas.filter(a => a.tipo === "ficha");
+  const ents = fichas.map(a => no({ id: "e:" + a.entidade, rotulo: a.entidade, icone: "ent", cls: "ic-ent", forte: a.id === estado.ativa, acao: "abrir-ficha", dados: `data-entidade="${esc(a.entidade)}"`, selecionado: a.id === estado.ativa })).join("")
+    || `<li class="no" style="color:var(--texto-3)"><span style="width:14px"></span>nenhuma aberta</li>`;
+  const rels = estado.dominio.relacoes.map(r => no({ id: "r:" + r.nome, rotulo: r.nome, icone: "rel", cls: "ic-rel", acao: "ver-relacao", dados: `data-nome="${esc(r.nome)}"`, aux: r.tipo, titulo: r.significado, selecionado: sel?.tipo === "relacao" && sel.nome === r.nome })).join("");
+  const tipos = estado.dominio.tipos.map(t => no({ id: "t:" + t.nome, rotulo: t.nome, icone: "tipo", cls: "ic-tipo", acao: "ver-tipo", dados: `data-nome="${esc(t.nome)}"`, aux: t.fonte, titulo: t.significado, selecionado: sel?.tipo === "tipo" && sel.nome === t.nome })).join("");
+  el.innerHTML = no({ id: "raiz", rotulo: "Domínio", icone: "db", cls: "ic-db", forte: true, filhos:
+    no({ id: "especies", rotulo: "Entidades", icone: "pasta", cls: "ic-pasta", forte: true, filhos: especiesHtml() }) +
+    no({ id: "abertas", rotulo: "Entidades abertas", icone: "pasta", cls: "ic-pasta", forte: true, filhos: ents }) +
+    no({ id: "relacoes", rotulo: "Relações", icone: "pasta", cls: "ic-pasta", forte: true, filhos: rels, aux: "" }) +
+    no({ id: "tipos", rotulo: "Tipos de acontecimento", icone: "pasta", cls: "ic-pasta", forte: true, filhos: tipos }) });
+}
+
+const folha = texto => `<li class="no" style="color:var(--texto-3)"><span style="width:14px"></span>${esc(texto)}</li>`;
+/** O nome de uma entidade na lista: o rótulo, ou o identificador. Referência ao cofre nunca vira nome (spec 57, C8). */
+function nomeNaLista(item, especie) {
+  const v = item.rotulo, proprio = item.entidade.slice(especie.length + 1);
+  if (!v) return { nome: proprio, protegido: false };
+  if (typeof v.v === "string" && v.v.startsWith("cofre:")) return { nome: proprio, protegido: true };
+  return { nome: v.t === "quantia" ? `${(v.q / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2 })} ${v.u}` : String(v.v), protegido: false };
+}
+function especiesHtml() {
+  if (!estado.especies) return folha("carregando…");
+  if (!Array.isArray(estado.especies)) return folha(estado.especies.erro);
+  if (!estado.especies.length) return folha("nenhuma entidade ao alcance deste propósito");
+  return estado.especies.map(e => {
+    const id = "s:" + e.especie, lista = estado.listas.get(e.especie);
+    let filhos = null;
+    if (e.entidades > 0) {
+      filhos = !lista ? folha("carregando…") : lista.itens.map(item => {
+        const { nome, protegido } = nomeNaLista(item, e.especie);
+        return no({ id: "i:" + item.entidade, rotulo: nome, icone: protegido ? "cadeado" : "ent", cls: protegido ? "ic-cofre" : "ic-ent",
+          acao: "abrir-ficha", dados: `data-entidade="${esc(item.entidade)}"`,
+          aux: protegido ? "protegido" : item.rotulo ? item.entidade.slice(e.especie.length + 1) : "",
+          titulo: protegido ? `${item.entidade}: o rótulo é conteúdo pessoal, no cofre` : item.entidade,
+          selecionado: estado.abas.some(a => a.id === estado.ativa && a.entidade === item.entidade) });
+      }).join("")
+        + (lista.carregando ? folha("carregando…") : "")
+        + (lista.erro ? folha(lista.erro) : "")
+        + (!lista.carregando && lista.proximo ? no({ id: "m:" + e.especie, rotulo: "mais…", icone: "mais", cls: "ic-pasta", acao: "mais-entidades", dados: `data-especie="${esc(e.especie)}"` }) : "")
+        || folha("nenhuma");
+    }
+    return no({ id, rotulo: e.especie, icone: "pasta", cls: "ic-pasta", filhos, aux: e.entidades.toLocaleString("pt-BR"), titulo: e.significado || "" });
+  }).join("");
+}
+
+function desenharAbas() {
+  const el = $("#abas");
+  if (!estado.conexao) { el.innerHTML = ""; return; }
+  el.innerHTML = estado.abas.map(a => {
+    const titulo = a.tipo === "ficha" ? `${a.entidade} — Ficha` : `${a.titulo} — ${OPERACOES[a.op].rotulo}`;
+    return `<div class="aba" role="tab" tabindex="0" aria-selected="${a.id === estado.ativa}" data-acao="ativar" data-aba="${a.id}">${esc(titulo)}
+      <span class="fechar" role="button" aria-label="Fechar ${esc(titulo)}" data-acao="fechar" data-aba="${a.id}">${ic("fechar")}</span></div>`;
+  }).join("") + `<button class="aba-nova" type="button" data-acao="nova-consulta" aria-label="Nova consulta">${ic("mais")}</button>`;
+}
+
+function desenharDoc() {
+  const el = $("#doc");
+  if (!estado.conexao) { el.className = "doc so-cima"; el.innerHTML = conectarHtml(); return; }
+  const aba = abaAtiva();
+  if (!aba) {
+    el.className = "doc so-cima";
+    el.innerHTML = `<div class="vazio"><strong>Nada aberto.</strong>Busque um valor no Explorador, abra uma entidade por um link ou comece uma <button class="link" data-acao="nova-consulta">nova consulta</button>.</div>`;
+    return;
+  }
+  el.className = "doc";
+  el.innerHTML = `<div class="cima">${aba.tipo === "ficha" ? fichaCimaHtml(aba) : consultaCimaHtml(aba)}</div><div class="divisoria"></div><div class="baixo">${baixoHtml(aba)}</div>`;
+}
+
+function conectarHtml() {
+  return `<div class="conectar">
+    <h2>Conectar a uma porta</h2>
+    <p>O estúdio é um participante como outro qualquer: vê o que o token e o propósito permitem, e nada mais. O token fica só na memória desta aba.</p>
+    <form id="form-conexao">
+      <label>Endereço da porta<input name="endereco" placeholder="${esc(location.origin.startsWith("http") ? location.origin : "http://127.0.0.1:7400")}" autocomplete="off"></label>
+      <label>Token do participante<input name="token" type="password" autocomplete="off" required></label>
+      <label>Propósito<input name="proposito" required autocomplete="off" placeholder="o propósito concedido ao seu token, como consultar"></label>
+      <p class="erro" id="erro-conexao" role="alert" hidden></p>
+      <div class="linha">
+        <button class="bt-primario" type="submit">Conectar</button>
+        <button class="bt-secundario" type="button" data-acao="demo">Ver com dados de demonstração</button>
+      </div>
+    </form></div>`;
+}
+
+function campoHtml(aba, [nome, rotulo, , tipo]) {
+  const v = aba.params[nome];
+  if (tipo === "check") return `<label class="check"><input type="checkbox" data-campo="${nome}" ${v ? "checked" : ""}>${esc(rotulo)}</label>`;
+  if (tipo?.startsWith("select:")) return `<label>${esc(rotulo)}<select data-campo="${nome}">${tipo.slice(7).split(",").map(o => `<option ${o === v ? "selected" : ""}>${o}</option>`).join("")}</select></label>`;
+  return `<label>${esc(rotulo)}<input data-campo="${nome}" ${tipo === "number" ? 'type="number" min="0"' : ""} value="${esc(v)}" spellcheck="false" autocomplete="off"></label>`;
+}
+
+function consultaCimaHtml(aba) {
+  const def = OPERACOES[aba.op];
+  const pedido = montarPedido(aba.op, aba.params);
+  return `<form class="pedido-form" data-form="pedido">
+      <label>operação<select data-campo="__op">${Object.entries(OPERACOES).map(([k, o]) => `<option value="${k}" ${k === aba.op ? "selected" : ""}>${o.rotulo}</option>`).join("")}</select></label>
+      ${def.campos.map(c => campoHtml(aba, c)).join("")}
+    </form>
+    <div class="so-operar">${literalHtml(pedido)}</div>
+    <div class="so-investigar literal-curto" title="O pedido que será feito à porta">${esc(pedido.metodo)} ${esc(pedido.caminho)}${pedido.corpo ? " " + esc(JSON.stringify(pedido.corpo)) : ""}</div>`;
+}
+
+function fichaCimaHtml(aba) {
+  const cab = "";
+  if (aba.carregando && !aba.linhas.length) return cab + `<p class="carregando" style="color:var(--texto-2)">Lendo pela porta…</p>`;
+  if (!aba.linhas.length) return cab + `<div class="vazio"><strong>Nenhum valor visível.</strong>Com o propósito ${esc(proposito())}, nenhum acontecimento alcançável atribui valor a esta entidade.</div>`;
+  const linhas = aba.linhas.map(l => {
+    const e = l.entrada;
+    return `<tr aria-selected="${l.relacao === aba.linha}" data-acao="linha-ficha" data-relacao="${esc(l.relacao)}" tabindex="0">
+      <td>${esc(l.relacao)}</td><td>${valorHtml(l.valor)}</td>
+      <td>${e ? `<button class="link" type="button" data-acao="linha-ficha" data-relacao="${esc(l.relacao)}">#${esc(e.id)}</button>` : "—"}</td>
+      <td>${e ? esc(e.autor) : "—"}</td><td>${e ? esc(e.fonte) : "—"}</td><td>${e ? esc(dataHora(e.instante)) : "—"}</td></tr>`;
+  }).join("");
+  return cab + `<div class="moldura-grade"><table class="grade"><thead><tr>
+      <th>relação</th><th>valor vigente</th><th>acontecimento</th><th>autor</th><th>fonte</th><th>registrado em</th>
+    </tr></thead><tbody>${linhas}</tbody></table></div>`;
+}
+
+function baixoHtml(aba) {
+  const tabs = aba.tipo === "ficha"
+    ? [["ligacoes", "Ligações", "ligacao"], ["plano", "Plano de execução", "plano", true], ["mensagens", "Mensagens", "msg"]]
+    : [["resultado", "Resultado", "grade"], ["plano", "Plano de execução", "plano", true], ["mensagens", "Mensagens", "msg"]];
+  const cont = aba.mensagens.filter(m => m.nivel !== "info").length;
+  const barra = `<div class="subabas" role="tablist">${tabs.map(([id, rot, icone, operar]) =>
+    `<button type="button" role="tab" class="subaba ${operar ? "" : ""}" aria-selected="${aba.sub === id}" data-acao="sub" data-sub="${id}">${ic(icone)}${rot}${id === "mensagens" && cont ? `<span class="cont">(${cont})</span>` : ""}</button>`).join("")}</div>`;
+  let corpo;
+  if (aba.carregando) corpo = `<p class="carregando" style="padding:14px;color:var(--texto-2)">Esperando a porta…</p>`;
+  else if (aba.sub === "mensagens") corpo = mensagensHtml(aba);
+  else if (aba.sub === "plano") corpo = planoHtml(aba);
+  else if (aba.tipo === "ficha") corpo = ligacoesHtml(aba);
+  else corpo = resultadoHtml(aba);
+  return barra + `<div class="conteudo-baixo">${corpo}</div>`;
+}
+
+function ligacoesHtml(aba) {
+  if (!aba.ligacoes.length) return `<div class="vazio">Nenhuma ligação que o propósito alcance.</div>`;
+  return `<ul class="ligacoes">${aba.ligacoes.map(g => `<li>
+      <div class="no">${ic("tipo", "ic-tipo")}<span>${esc(g.tipo)}</span><span class="via">${esc(g.meuPapel || "")} → ${esc(g.papel)}</span></div>
+      <ul>${g.entidades.map(e => `<li>${ic("ent", "ic-ent")}${entidadeHtml(e)}</li>`).join("")}</ul></li>`).join("")}</ul>`;
+}
+
+function resultadoHtml(aba) {
+  const r = aba.resposta;
+  if (!r) return `<div class="vazio"><strong>Sem resultado ainda.</strong>Monte o pedido acima e execute (F5).</div>`;
+  const tabela = (cab, linhas, nums = []) => `<div class="moldura-grade"><table class="grade"><thead><tr><th class="n"></th>${cab.map((c, i) => `<th class="${nums.includes(i) ? "n" : ""}">${c}</th>`).join("")}</tr></thead>
+    <tbody>${linhas.map((l, i) => `<tr>${`<td class="idx">${i + 1}</td>`}${l.map((c, j) => `<td class="${nums.includes(j) ? "n" : ""}">${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+  switch (aba.op) {
+    case "buscar":
+      if (!r.achados.length) return `<div class="vazio">Nenhum valor de texto tem essas palavras.</div>`;
+      return tabela(["entidade", "relação", "valor", "faltaram"], r.achados.map(a => [entidadeHtml(a.entidade), esc(a.relacao), esc(a.valor), a.faltaram ? `<span class="faltaram">${esc(a.faltaram.join(", "))}</span>` : ""]));
+    case "ler": return tabela(["valor"], [[valorHtml(r.valor)]]);
+    case "por-que": {
+      const e = r.entrada;
+      if (!e) return `<div class="vazio">Nenhum acontecimento atribuiu essa relação.</div>`;
+      return tabela(["acontecimento", "tipo", "autor", "fonte", "propósito", "sensibilidade", "registrado em"], [[`#${esc(e.id)}`, esc(e.tipo), esc(e.autor), esc(e.fonte), esc(e.proposito), esc(e.sensibilidade), esc(dataHora(e.instante))]]);
+    }
+    case "agregar": {
+      const linhas = r.entidades.map(v => [entidadeHtml(v.entidade), valorHtml(v.ultimo), String(v.contagem), esc(dataHora(v.instante))]);
+      const total = `<p style="margin:10px 14px;color:var(--texto-2)">Total da porta: <strong style="color:var(--texto)">${r.total.entidades}</strong> entidades${r.total.soma != null ? ` · soma <strong style="color:var(--texto)">${reais(r.total.soma)}</strong>` : ""}${r.cortado ? " · lista cortada no máximo" : ""}</p>`;
+      return tabela(["entidade", "último valor", "contagem", "instante"], linhas, [1, 2]) + total;
+    }
+    case "atravessar": {
+      let html = "";
+      if (r.grupos?.length) html += tabela(["chave", "contagem", "soma"], r.grupos.map(g => [ehEntidade(g.chave) ? entidadeHtml(g.chave) : esc(g.chave), String(g.contagem), g.soma != null ? reais(g.soma) : "—"]), [1, 2]);
+      if (r.entidades) {
+        const ents = Object.entries(r.entidades).sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]));
+        html += `<h4 style="margin:12px 14px 6px;font-size:13px">Entidades alcançadas</h4>` + tabela(["entidade", "salto"], ents.map(([e, s]) => [entidadeHtml(e), String(s)]), [1]);
+      }
+      return html || `<div class="vazio">Nenhum acontecimento passou pelos filtros.</div>`;
+    }
+  }
+  return "";
+}
+
+function mensagensHtml(aba) {
+  if (!aba.mensagens.length) return `<div class="vazio">Nenhuma mensagem.</div>`;
+  const icone = { info: "info", aviso: "alerta", erro: "alerta" };
+  return `<ul class="mensagens">${aba.mensagens.map(m => `<li class="${m.nivel}">${ic(icone[m.nivel])}<span>${esc(m.texto)}</span></li>`).join("")}</ul>`;
+}
+
+/* Plano de execução: só o que a porta devolveu. */
+function operadoresDe(aba) {
+  if (aba.tipo === "ficha") {
+    const t = aba.travessia;
+    if (!t) return [];
+    return [
+      { id: "origem", nome: `Origem ${aba.entidade}`, icone: "ent", pe: "salto 0", det: [["entidade", aba.entidade]] },
+      { id: "s1", nome: "Salto 1: acontecimentos que a citam", icone: "salto", pe: `${t.atravessados} atravessados`, alerta: t.acontecimentos_cortados,
+        det: [["atravessados", String(t.atravessados)], ["lista cortada", t.acontecimentos_cortados ? "sim" : "não"], ["próxima página", t.proximo ?? "—"], ["interrompida", t.interrompida ?? "não"]] },
+      { id: "ler", nome: `Ler ${aba.linhas.length} relações`, icone: "indice", pe: "valor vigente + por quê", det: [["pedidos", `${aba.linhas.length * 2} (GET /ler e GET /por-que)`], ["onde", "decisor da partição"]] },
+      { id: "res", nome: "Ficha", icone: "grade", pe: `${aba.ms ?? "—"} ms na travessia`, det: [["pedidos à porta", String(aba.pedidos.length)]] },
+    ];
+  }
+  const r = aba.resposta, p = aba.pedido;
+  if (!r || !p) return [];
+  if (aba.op === "atravessar") {
+    const ops = [{ id: "origem", nome: `Origem ${p.corpo.origem}`, icone: "ent", pe: "salto 0", det: [["origem", p.corpo.origem], ["sem ligações", r.origem_sem_ligacoes ? "sim" : "não"]] }];
+    const saltos = p.corpo.saltos ?? 2;
+    for (let s = 1; s <= saltos; s++) {
+      const incompleto = s > r.ultimo_salto_completo;
+      const alcancados = r.entidades ? Object.entries(r.entidades).filter(([, k]) => k === s).map(([e]) => e) : null;
+      ops.push({ id: "s" + s, nome: `Salto ${s}${p.corpo.tipos?.length ? ": " + p.corpo.tipos.join(", ") : ""}`, icone: "salto",
+        pe: incompleto ? "não completou" : "completo", alerta: incompleto,
+        det: [["filtros", [p.corpo.tipos?.length && "tipos " + p.corpo.tipos.join(", "), p.corpo.com && "com " + p.corpo.com].filter(Boolean).join(" · ") || "nenhum"],
+              ["completou", incompleto ? "não" : "sim"],
+              ["entidades alcançadas", alcancados ? (alcancados.length ? alcancados.join(", ") : "nenhuma") : "não listadas (agrupando sem listar)"]] });
+    }
+    if (p.corpo.agrupar_por) ops.push({ id: "agrupar", nome: `Agrupar por ${p.corpo.agrupar_por.split(":")[1]}`, icone: "sigma",
+      pe: `${r.grupos.length} grupos${r.grupos_cortados ? ", cortados" : ""}`, alerta: r.grupos_cortados,
+      det: [["agrupar por", p.corpo.agrupar_por], ["somar", p.corpo.somar ?? "—"], ["grupos cortados", r.grupos_cortados ? "sim" : "não"]] });
+    ops.push({ id: "res", nome: "Resultado", icone: "grade", pe: `${aba.ms} ms`, alerta: r.proximo != null || !!r.interrompida,
+      det: [["atravessados", String(r.atravessados)], ["interrompida", r.interrompida ?? "não"], ["próxima página", r.proximo ?? "—"], ["lista cortada", r.acontecimentos_cortados ? "sim" : "não"]] });
+    return ops;
+  }
+  const leitor = { buscar: ["Índice de busca", "busca"], agregar: ["Projeção colunar", "colunar"], ler: ["Valor vigente", null], "por-que": ["Por quê do valor", null] }[aba.op];
+  const det = [["rota", `${p.metodo} ${p.caminho.split("?")[0]}`], ["leitor", leitor[1] ?? "decisor da partição"]];
+  if ("cortado" in r) det.push(["cortado", r.cortado ? "sim" : "não"]);
+  if ("parcial" in r) det.push(["parcial", r.parcial ? "sim" : "não"]);
+  if (r.total) det.push(["total da porta", `${r.total.entidades} entidades${r.total.soma != null ? ", soma " + reais(r.total.soma) : ""}`]);
+  return [
+    { id: "leitor", nome: leitor[0], icone: "indice", pe: leitor[1] ? `leitor ${leitor[1]}` : "decisor", alerta: r.cortado, det },
+    { id: "res", nome: "Resultado", icone: "grade", pe: `${aba.ms} ms`, det: [["status", String(aba.status)]] },
+  ];
+}
+
+function planoHtml(aba) {
+  const ops = operadoresDe(aba);
+  if (!ops.length) return `<div class="vazio">Execute o pedido para ver o plano.</div>`;
+  const sel = ops.find(o => o.id === aba.operador) || ops[ops.length - 1];
+  const cadeia = [...ops].reverse().map((o, i) => `${i ? `<span class="flecha" aria-hidden="true"><span class="ic-estatico" data-i="flecha" data-cls=""></span></span>` : ""}
+    <button type="button" class="operador" aria-pressed="${o === sel}" data-acao="operador" data-op="${o.id}">
+      <span class="topo">${ic(o.icone)}<span class="nome">${esc(o.nome)}</span></span>
+      <span class="pe ${o.alerta ? "alerta" : ""}">${esc(o.pe)}</span></button>`).join("");
+  const frescor = (aba.tipo === "ficha" ? aba.travessia : aba.resposta)?.frescor;
+  return `<div class="plano"><div class="cadeia">${cadeia}</div>
+    <div class="detalhe-operador"><h3>${esc(sel.nome)}</h3><dl class="props">${sel.det.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl></div>
+    ${frescor?.length ? `<div class="detalhe-operador"><h3>Até onde a vizinhança usada tinha lido</h3><dl class="props">${frescor.map(f => `<dt>${esc(f.fonte)}/p${f.indice}</dt><dd>posição ${f.posicao} · ${esc(dataHora(f.instante))}</dd>`).join("")}</dl></div>` : ""}
+  </div>`;
+}
+
+function desenharPorque() {
+  const el = $("#porque"), titulo = $("#titulo-porque");
+  const s = estado.selecao;
+  if (!estado.conexao) { titulo.textContent = "Por quê"; el.innerHTML = `<p class="nota">Cada valor que você abrir mostra aqui de onde veio: o acontecimento, quem o registrou, com que propósito e o que a relação significa.</p>`; return; }
+  if (!s) { titulo.textContent = "Por quê"; el.innerHTML = `<p class="nota">Selecione um valor numa ficha, uma relação ou um tipo de acontecimento no Explorador.</p>`; return; }
+  const props = linhas => `<dl class="props">${linhas.filter(Boolean).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>`;
+  if (s.tipo === "relacao") {
+    const r = relacaoDoDominio(s.nome);
+    titulo.textContent = `Relação — ${s.nome}`;
+    const tipos = estado.dominio.tipos.filter(t => t.efeitos.some(e => e.relacao === s.nome)).map(t => `<button class="link" data-acao="ver-tipo" data-nome="${esc(t.nome)}">${esc(t.nome)}</button>`).join("<br>");
+    el.innerHTML = `<div class="secao">${props([["Significado", esc(r.significado)], ["Tipo", esc(r.tipo)], ["Dona", esc(r.dona)], ["Atribuída por", `<span class="lista">${tipos || "—"}</span>`]])}</div>`;
+    return;
+  }
+  if (s.tipo === "tipo") {
+    const t = tipoDoDominio(s.nome);
+    titulo.textContent = `Tipo — ${s.nome}`;
+    el.innerHTML = `<div class="secao">${props([
+      ["Significado", esc(t.significado)], ["Fonte", esc(t.fonte)],
+      ["Papéis", `<span class="lista">${t.papeis.map(p => `<span><strong>${esc(p.papel)}</strong>${p.significado ? ": " + esc(p.significado) : ""}</span>`).join("")}</span>`],
+      ["Dados", `<span class="lista">${Object.entries(t.dados || {}).map(([k, v]) => `<span><strong>${esc(k)}</strong>: ${esc(v)}</span>`).join("") || "—"}</span>`],
+      ["Efeitos", `<span class="lista">${t.efeitos.map(e => `<span>${esc(e.papel)}.${esc(e.relacao)} ${esc(e.operacao)} ${esc(e.campo)}</span>`).join("")}</span>`],
+      ["Permissão", esc(t.permissao)]])}</div>`;
+    return;
+  }
+  const r = relacaoDoDominio(s.relacao), e = s.entrada, t = e && tipoDoDominio(e.tipo);
+  titulo.textContent = `Por quê — ${s.relacao}`;
+  el.innerHTML = `<div class="secao">${props([
+    ["Significado", esc(r?.significado ?? "—")], ["Tipo", esc(r?.tipo ?? "—")], ["Dona", esc(r?.dona ?? "—")],
+    e && ["Acontecimento", `<button class="link" data-acao="ver-tipo" data-nome="${esc(e.tipo)}">${esc(e.tipo)}</button> #${esc(e.id)}`],
+    e && ["Autor", esc(e.autor)], e && ["Fonte", esc(e.fonte)], e && ["Propósito", esc(e.proposito)],
+    e && ["Sensibilidade", esc(e.sensibilidade)], e && ["Registrado em", esc(dataHora(e.instante))],
+    e && ["Papéis", `<span class="lista">${Object.entries(e.papeis).map(([p, x]) => `<span>${esc(p)}: ${entidadeHtml(x)}</span>`).join("")}</span>`],
+    e && ["Dados", `<span class="lista">${Object.entries(e.dados).map(([k, v]) => `<span>${esc(k)}: ${valorHtml(v)}</span>`).join("")}</span>`],
+    t && ["Permissão", esc(t.permissao)],
+  ])}</div>`;
+}
+
+function desenharFrescor() {
+  const el = $("#frescor");
+  const a = estado.saude?.atraso;
+  if (!a) { el.innerHTML = `<p class="nota">${estado.conexao ? "A porta não informou a saúde." : "Sem conexão."}</p>`; return; }
+  const nomes = { vizinhanca: "vizinhança", busca: "busca", colunar: "colunar", avisos: "avisos" };
+  el.innerHTML = `<table class="grade frescor"><tbody>${Object.entries(nomes).map(([k, n]) =>
+    `<tr><td><strong>${n}</strong></td><td style="color:var(--texto-3)">atraso</td><td class="n ${a[k] ? "atraso" : ""}">${a[k] ?? "—"}</td></tr>`).join("")}</tbody></table>
+    <p class="nota" style="padding-top:8px">Atraso em entradas do fluxo que cada leitor ainda não leu.</p>`;
+}
+
+function desenharStatus() {
+  const el = $("#status");
+  if (!estado.conexao) { el.innerHTML = `<span>Sem conexão.</span>`; return; }
+  const a = estado.saude?.atraso || {};
+  const atrasados = Object.entries(a).filter(([k, v]) => ["vizinhanca", "busca", "colunar", "avisos"].includes(k) && v > 0).map(([k]) => k === "vizinhanca" ? "vizinhança" : k);
+  const aba = abaAtiva();
+  const linhas = aba?.tipo === "consulta" && aba.resposta ? (aba.resposta.achados?.length ?? aba.resposta.grupos?.length ?? aba.resposta.entidades?.length ?? (aba.resposta.entidades ? Object.keys(aba.resposta.entidades).length : 1)) : null;
+  el.innerHTML = `${atrasados.length ? ic("alerta", "alerta") : ic("check", "ok")}
+    <span>propósito: <strong>${esc(proposito() || "—")}</strong> · participante: <strong>${esc(estado.conexao.participante || "—")}</strong> · ${atrasados.length ? `leitor atrasado: ${atrasados.join(", ")}` : "leitores em dia (atraso 0)"}</span>
+    <span class="dir so-operar">${aba?.ms != null ? `<span>${aba.ms} ms</span>` : ""}${linhas != null ? `<span>${linhas} linhas</span>` : ""}</span>`;
+}
+
+/* ---------- Eventos ---------- */
+
+document.addEventListener("click", ev => {
+  const menuAberto = document.querySelector(".menu > div.aberto");
+  const botaoMenu = ev.target.closest(".menu > div > button");
+  if (botaoMenu) {
+    const div = botaoMenu.parentElement, abrir = !div.classList.contains("aberto");
+    menuAberto?.classList.remove("aberto"); menuAberto?.firstElementChild.setAttribute("aria-expanded", "false");
+    if (abrir) { div.classList.add("aberto"); botaoMenu.setAttribute("aria-expanded", "true"); }
+    return;
+  }
+  if (menuAberto) { menuAberto.classList.remove("aberto"); menuAberto.firstElementChild.setAttribute("aria-expanded", "false"); }
+
+  const alvo = ev.target.closest("[data-acao]");
+  if (!alvo) return;
+  const acao = alvo.dataset.acao;
+  const noArvore = alvo.closest(".no[aria-expanded]");
+  if (noArvore && ev.target.closest(".seta")) { alternarNo(noArvore.dataset.no); return; }
+  switch (acao) {
+    case "demo": conectarDemo(); break;
+    case "desconectar": estado.conexao = null; estado.abas = []; estado.ativa = null; estado.selecao = null; estado.saude = null; desenhar(); break;
+    case "nova-consulta": if (estado.conexao) { novaConsulta(); desenhar(); } break;
+    case "executar": executar(abaAtiva()); break;
+    case "atualizar": if (estado.conexao) carregarDominio().then(() => { desenhar(); atualizarSaude(); }); break;
+    case "modo": estado.modo = alvo.dataset.modo; desenhar(); break;
+    case "ativar": estado.ativa = alvo.dataset.aba; { const a = abaAtiva(); if (a?.tipo === "ficha" && a.linha) selecionarLinhaFicha(a, a.linha, false); } desenhar(); break;
+    case "fechar": {
+      ev.stopPropagation();
+      const i = estado.abas.findIndex(a => a.id === alvo.dataset.aba);
+      estado.abas.splice(i, 1);
+      if (estado.ativa === alvo.dataset.aba) estado.ativa = estado.abas[Math.max(0, i - 1)]?.id ?? null;
+      desenhar(); break;
+    }
+    case "abrir-ficha": abrirFicha(alvo.dataset.entidade); break;
+    case "mais-entidades": carregarEntidades(alvo.dataset.especie); break;
+    case "ver-relacao": if (noArvore) { alternarNo(noArvore.dataset.no); break; } estado.selecao = { tipo: "relacao", nome: alvo.dataset.nome }; desenhar(); break;
+    case "ver-tipo": if (noArvore) { alternarNo(noArvore.dataset.no); break; } estado.selecao = { tipo: "tipo", nome: alvo.dataset.nome }; desenhar(); break;
+    case "linha-ficha": selecionarLinhaFicha(abaAtiva(), alvo.dataset.relacao); break;
+    case "sub": abaAtiva().sub = alvo.dataset.sub; desenhar(); break;
+    case "operador": abaAtiva().operador = alvo.dataset.op; desenhar(); break;
+  }
+});
+
+document.addEventListener("click", ev => {
+  const n = ev.target.closest(".no[aria-expanded]");
+  if (n && !n.dataset.acao) alternarNo(n.dataset.no);
+});
+function alternarNo(id) {
+  estado.recolhidos.has(id) ? estado.recolhidos.delete(id) : estado.recolhidos.add(id);
+  // Abrir uma espécie pela primeira vez traz a primeira página (spec 57, C5).
+  if (id.startsWith("s:") && !estado.recolhidos.has(id) && !estado.listas.has(id.slice(2))) carregarEntidades(id.slice(2));
+  desenharArvore();
+}
+// Outro propósito alcança outras entidades: as espécies vêm de novo (spec 57, C9).
+$("#proposito").addEventListener("change", () => { if (estado.conexao) carregarEspecies(); });
+
+document.addEventListener("keydown", ev => {
+  if (ev.key === "F5") { ev.preventDefault(); executar(abaAtiva()); return; }
+  if (ev.key === "Escape") document.querySelector(".menu > div.aberto")?.classList.remove("aberto");
+  if ((ev.key === "Enter" || ev.key === " ") && ev.target.matches('tr[data-acao], .aba[role="tab"]')) { ev.preventDefault(); ev.target.click(); }
+  if ((ev.key === "ArrowDown" || ev.key === "ArrowUp") && ev.target.matches("tr[data-acao]")) {
+    ev.preventDefault();
+    const prox = ev.key === "ArrowDown" ? ev.target.nextElementSibling : ev.target.previousElementSibling;
+    if (prox) { prox.click(); requestAnimationFrame(() => document.querySelector(`tr[data-relacao="${prox.dataset.relacao}"]`)?.focus()); }
+  }
+});
+
+document.addEventListener("input", ev => {
+  const campo = ev.target.dataset?.campo;
+  const aba = abaAtiva();
+  if (ev.target.id === "proposito") { desenharStatus(); if (aba?.tipo === "consulta") atualizarLiteral(aba); return; }
+  if (!campo || !aba || aba.tipo !== "consulta") return;
+  if (campo === "__op") {
+    aba.op = ev.target.value;
+    aba.params = Object.fromEntries(OPERACOES[aba.op].campos.map(([n, , p]) => [n, p]));
+    aba.resposta = null; aba.pedido = null; aba.mensagens = [];
+    desenhar(); return;
+  }
+  aba.params[campo] = ev.target.type === "checkbox" ? ev.target.checked : ev.target.value;
+  atualizarLiteral(aba);
+});
+function atualizarLiteral(aba) {
+  const p = montarPedido(aba.op, aba.params);
+  const op = document.querySelector(".cima .so-operar"), inv = document.querySelector(".cima .so-investigar");
+  if (op) op.innerHTML = literalHtml(p);
+  if (inv) inv.textContent = `${p.metodo} ${p.caminho}${p.corpo ? " " + JSON.stringify(p.corpo) : ""}`;
+}
+
+document.addEventListener("submit", async ev => {
+  ev.preventDefault();
+  if (ev.target.id === "form-busca") {
+    const texto = $("#texto-busca").value.trim();
+    if (!texto) return;
+    const aba = novaConsulta("buscar", { texto, relacao: "", maximo: "50" });
+    desenhar(); executar(aba);
+  }
+  if (ev.target.id === "form-conexao") {
+    const f = new FormData(ev.target);
+    const endereco = String(f.get("endereco") || "").replace(/\/$/, "");
+    estado.conexao = { endereco, token: String(f.get("token")), participante: "", demo: false };
+    $("#proposito").value = String(f.get("proposito"));
+    // Numa porta real, os propósitos da demonstração não valem: sugere só o que foi declarado ao conectar.
+    $("#propositos").innerHTML = `<option value="${esc(String(f.get("proposito")))}">`;
+    try {
+      await carregarDominio();
+      carregarEspecies();
+      await atualizarSaude();
+      desenhar();
+    } catch (e) {
+      estado.conexao = null;
+      desenhar();
+      const p = $("#erro-conexao"); p.hidden = false; p.textContent = `Não deu para ler o domínio: ${e.message}.`;
+    }
+  }
+});
+
+async function conectarDemo() {
+  estado.conexao = { endereco: "", token: Demo.participante.token, participante: Demo.participante.nome, demo: true };
+  $("#proposito").value = "atendimento";
+  $("#propositos").innerHTML = Demo.propositos.map(p => `<option value="${p}">`).join("");
+  await carregarDominio();
+  carregarEspecies();
+  atualizarSaude();
+  const ficha = abrirFicha("pessoa:7");
+  if (estado.modo !== "operar") { desenhar(); return; }
+  const consulta = novaConsulta("atravessar");
+  const sub = new URLSearchParams(location.search).get("sub");
+  if (sub) consulta.sub = sub;
+  desenhar();
+  executar(consulta);
+}
+
+document.querySelectorAll(".ic-estatico").forEach(el => { el.outerHTML = ic(el.dataset.i, el.dataset.cls).replace("<svg ", `<svg style="${el.getAttribute("style") || ""}" `); });
+desenhar();
+{
+  const q = new URLSearchParams(location.search);
+  if (q.get("modo") === "operar") estado.modo = "operar";
+  if (q.has("demo")) conectarDemo();
+}
+</script>
+</body>
+</html>

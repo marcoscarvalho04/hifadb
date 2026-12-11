@@ -2,6 +2,7 @@
 //! agregado), numa thread própria (spec 28); os avisos têm a deles (spec 50). Eles leem o fluxo de todas as partições do ecossistema pela `Malha`: as
 //! daqui pelo decisor local, as de outros nós pela rede. Por isso ficam fora da thread do decisor.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
@@ -25,8 +26,15 @@ pub enum Leitura {
     Agregar(PorEntidade, Resposta<Ranking>),
     /// O que a vizinhança, a busca e a colunar ainda não leram.
     Atrasos(Resposta<Atrasos>),
+    /// Propósito: quantas entidades de cada espécie ele alcança (spec 56).
+    Especies(String, Resposta<BTreeMap<String, u64>>),
+    /// As entidades de uma espécie, com as ligações de cada uma, e a próxima página (spec 56).
+    Entidades(PedidoDeEntidades, Resposta<PaginaDeEntidades>),
     Parar,
 }
+
+/// Uma página de entidades: (identificador, ligações), e a última delas se há mais.
+pub type PaginaDeEntidades = (Vec<(String, u64)>, Option<String>);
 
 /// O que cada leitor ainda não leu.
 pub struct Atrasos {
@@ -43,6 +51,14 @@ pub struct Buscado {
     pub maximo: usize,
     /// Só entidades que aparecem num acontecimento junto desta (spec 48).
     pub com: Option<String>,
+}
+
+/// Uma página de entidades de uma espécie.
+pub struct PedidoDeEntidades {
+    pub especie: String,
+    pub proposito: String,
+    pub depois: Option<String>,
+    pub maximo: usize,
 }
 
 pub struct Leitores {
@@ -136,6 +152,19 @@ impl Leitores {
                 }
                 Leitura::Agregar(pedido, r) => {
                     let _ = r.send(self.colunar.por_entidade(&pedido).map_err(texto));
+                }
+                Leitura::Especies(proposito, r) => {
+                    let alcancadas = self.malha.dominio().propositos.get(&proposito);
+                    let _ = r.send(Ok(self.vizinhanca.especies(alcancadas)));
+                }
+                Leitura::Entidades(p, r) => {
+                    let alcancadas = self.malha.dominio().propositos.get(&p.proposito);
+                    let _ = r.send(Ok(self.vizinhanca.entidades(
+                        &p.especie,
+                        alcancadas,
+                        p.depois.as_deref(),
+                        p.maximo,
+                    )));
                 }
                 Leitura::Atrasos(r) => {
                     let _ = r.send(Ok(Atrasos {

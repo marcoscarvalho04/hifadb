@@ -153,14 +153,44 @@ pub fn responder(
     fechar: bool,
 ) -> io::Result<()> {
     let corpo = serde_json::to_vec(corpo).map_err(io::Error::other)?;
+    responder_com(
+        fluxo,
+        status,
+        "Content-Type: application/json\r\n",
+        &corpo,
+        fechar,
+    )
+}
+
+/// A política da página do visualizador (spec 57): nada de fora, e pedidos só à própria porta.
+const POLITICA_DA_PAGINA: &str = "default-src 'none'; script-src 'unsafe-inline'; \
+    style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; \
+    form-action 'none'; frame-ancestors 'none'";
+
+/// A página HTML, com a política que impede carregar algo de fora ou falar com outra origem.
+pub fn responder_pagina(fluxo: &mut TcpStream, pagina: &str, fechar: bool) -> io::Result<()> {
+    let cabecalhos = format!(
+        "Content-Type: text/html; charset=utf-8\r\nContent-Security-Policy: {POLITICA_DA_PAGINA}\r\n\
+         X-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\n"
+    );
+    responder_com(fluxo, 200, &cabecalhos, pagina.as_bytes(), fechar)
+}
+
+fn responder_com(
+    fluxo: &mut TcpStream,
+    status: u16,
+    cabecalhos: &str,
+    corpo: &[u8],
+    fechar: bool,
+) -> io::Result<()> {
     let conexao = if fechar { "close" } else { "keep-alive" };
     let mut saida = format!(
-        "HTTP/1.1 {status} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {conexao}\r\n\r\n",
+        "HTTP/1.1 {status} {}\r\n{cabecalhos}Content-Length: {}\r\nConnection: {conexao}\r\n\r\n",
         razao(status),
         corpo.len()
     )
     .into_bytes();
-    saida.extend_from_slice(&corpo);
+    saida.extend_from_slice(corpo);
     fluxo.write_all(&saida)?;
     fluxo.flush()
 }

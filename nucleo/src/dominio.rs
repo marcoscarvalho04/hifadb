@@ -309,6 +309,24 @@ pub struct Dominio {
     pub inferencia: Option<DeclaracaoDeInferencia>,
     /// Prefixos das entidades que são pessoas: o identificador delas só o cofre emite (spec 53).
     pub titulares: Vec<String>,
+    /// O que é cada espécie de entidade e a relação que lhe serve de rótulo (spec 56).
+    pub especies: BTreeMap<String, Especie>,
+}
+
+/// Uma espécie de entidade: o identificador sem o último segmento (`fornecedor:pj:0123` é `fornecedor:pj`).
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Especie {
+    #[serde(default)]
+    pub significado: String,
+    /// A relação cujo valor vigente nomeia a entidade numa lista.
+    pub rotulo: Option<String>,
+}
+
+/// A espécie de uma entidade: o identificador sem o último segmento.
+pub fn especie_de(entidade: &str) -> &str {
+    entidade
+        .rsplit_once(':')
+        .map_or(entidade, |(especie, _)| especie)
 }
 
 // ---------- forma declarada ----------
@@ -328,6 +346,8 @@ struct DominioDeclarado {
     inferencia: Option<DeclaracaoDeInferencia>,
     #[serde(default)]
     titulares: Vec<String>,
+    #[serde(default)]
+    especies: BTreeMap<String, Especie>,
 }
 
 #[derive(Deserialize)]
@@ -411,6 +431,7 @@ impl Dominio {
             acordos: declarado.acordos,
             inferencia: declarado.inferencia,
             titulares: declarado.titulares,
+            especies: declarado.especies,
             ..Dominio::default()
         };
         if let Some(p) = dominio
@@ -425,6 +446,16 @@ impl Dominio {
         for relacao in declarado.relacoes {
             let relacao = Self::relacao(relacao)?;
             dominio.relacoes.insert(relacao.nome.clone(), relacao);
+        }
+        if let Some((especie, rotulo)) = dominio.especies.iter().find_map(|(e, d)| {
+            d.rotulo
+                .as_ref()
+                .filter(|r| !dominio.relacoes.contains_key(*r))
+                .map(|r| (e, r))
+        }) {
+            return Err(format!(
+                "espécie {especie}: rótulo de relação desconhecida {rotulo}"
+            ));
         }
         for tipo in declarado.tipos {
             let tipo = dominio.tipo(tipo)?;

@@ -419,3 +419,19 @@ def test_spec55_c11_pessoa_juridica_continua_pelo_cnpj(porta, resolvidos):
     fornecedor = pj["papeis"]["fornecedor"]
     assert re.fullmatch(r"fornecedor:pj:\d{14}", fornecedor), fornecedor
     assert ler(porta, fornecedor, "nome_do_fornecedor") == pj["dados"]["nome"]
+
+
+def test_spec56_c11_camara_declara_as_especies(porta):
+    dominio = json.loads((RAIZ / "exemplos" / "camara" / "dominio.json").read_text(encoding="utf-8"))
+    especies = dominio["especies"]
+    esperadas = {"deputado", "partido", "votacao", "proposicao", "bancada", "fornecedor:pj", "fornecedor:pf",
+                 "fornecedor:sem_documento"}
+    assert set(especies) == esperadas
+    assert all(e["significado"] for e in especies.values())
+    for especie in ("deputado", "votacao", "proposicao", "fornecedor:pj", "fornecedor:pf"):
+        assert especies[especie]["rotulo"], especie
+    status, corpo = carregar.Porta(porta, "t-agente-camara").pedir(
+        "GET", "/entidades?especie=deputado&proposito=consultar&maximo=500")
+    assert status == 200, corpo
+    salles = next(e for e in corpo["entidades"] if e["entidade"] == SALLES)
+    assert salles["rotulo"] == {"t": "texto", "v": "Ricardo Salles"}
