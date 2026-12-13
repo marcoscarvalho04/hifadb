@@ -66,6 +66,21 @@ impl Diretorio {
         self.raiz.join("configuracao.json")
     }
 
+    /// Os eventos de hook que esperam o servidor, um arquivo por evento.
+    pub fn fila(&self) -> PathBuf {
+        self.raiz.join("fila")
+    }
+
+    /// O que cada sessão anotou para o próprio resumo.
+    pub fn sessoes(&self) -> PathBuf {
+        self.raiz.join("sessoes")
+    }
+
+    /// Os padrões de caminho que a captura não observa.
+    pub fn ignorar(&self) -> PathBuf {
+        self.raiz.join("ignorar")
+    }
+
     fn dominio(&self) -> PathBuf {
         self.raiz.join("dominio.json")
     }

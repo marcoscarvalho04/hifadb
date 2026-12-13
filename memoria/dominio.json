@@ -19,7 +19,7 @@
       "rotulo": "titulo"
     },
     "observacao": {
-      "significado": "Uma observação capturada durante uma sessão, como observacao:<sessao>/<n>. O conteúdo é pessoal e fica no cofre",
+      "significado": "Uma observação capturada durante uma sessão, como observacao:<sessao>/<impressão do evento>. O conteúdo é pessoal e fica no cofre, com a sessão como titular",
       "rotulo": "evento"
     },
     "handoff": {
@@ -223,6 +223,85 @@
         "tipo": "nota, decisao, regra, armadilha, procedimento ou sessao",
         "agente": "Quem escreveu a versão: o cliente MCP, como claude-code",
         "sessao": "A sessão em que a versão foi escrita, quando o agente a informa"
+      }
+    },
+    {
+      "nome": "sessao_iniciada",
+      "fonte": "memoria",
+      "papeis": ["sessao", "projeto"],
+      "ancora": "sessao",
+      "permissao": {
+        "texto": "Só a memória registra sessões.",
+        "autores": ["memoria"],
+        "proposito": "lembrar"
+      },
+      "efeitos": [
+        { "papel": "sessao", "relacao": "projeto", "operacao": "=", "campo": "projeto" },
+        { "papel": "sessao", "relacao": "inicio", "operacao": "=", "campo": "inicio" },
+        { "papel": "sessao", "relacao": "estado_da_sessao", "operacao": "=", "campo": "estado" }
+      ],
+      "significado": "Uma sessão do Claude Code começou num projeto. Retomar a sessão não registra outra vez.",
+      "significado_dos_papeis": {
+        "sessao": "A sessão, como sessao:<id da sessão do Claude Code>",
+        "projeto": "O projeto do diretório de trabalho da sessão, como projeto:<id>"
+      },
+      "significado_dos_dados": {
+        "projeto": "Referência ao projeto da sessão",
+        "inicio": "Quando o hook viu a sessão começar",
+        "estado": "aberta"
+      }
+    },
+    {
+      "nome": "observacao_registrada",
+      "fonte": "memoria",
+      "papeis": ["observacao", "sessao"],
+      "ancora": "observacao",
+      "permissao": {
+        "texto": "Só a memória registra observações.",
+        "autores": ["memoria"],
+        "proposito": "lembrar"
+      },
+      "efeitos": [
+        { "papel": "observacao", "relacao": "sessao", "operacao": "=", "campo": "sessao" },
+        { "papel": "observacao", "relacao": "evento", "operacao": "=", "campo": "evento" },
+        { "papel": "observacao", "relacao": "ferramenta", "operacao": "=", "campo": "ferramenta" },
+        { "papel": "observacao", "relacao": "origem", "operacao": "=", "campo": "origem" },
+        { "papel": "observacao", "relacao": "conteudo", "operacao": "=", "campo": "conteudo" }
+      ],
+      "significado": "Um hook do Claude Code observou um prompt, um uso de ferramenta ou uma compactação. O conteúdo saneado fica no cofre; aqui vai só a referência.",
+      "significado_dos_papeis": {
+        "observacao": "A observação, como observacao:<sessao>/<impressão do evento>",
+        "sessao": "A sessão em que ela foi capturada, como sessao:<id>"
+      },
+      "significado_dos_dados": {
+        "sessao": "Referência à sessão",
+        "evento": "O hook: UserPromptSubmit, PostToolUse ou PreCompact",
+        "ferramenta": "A ferramenta usada, num PostToolUse; vazio nos outros eventos",
+        "origem": "usuario (prompt), agente (ferramenta) ou sistema (compactação)",
+        "conteudo": "Referência ao conteúdo no cofre, como cofre:sessao:<id>/<n>"
+      }
+    },
+    {
+      "nome": "sessao_encerrada",
+      "fonte": "memoria",
+      "papeis": ["sessao"],
+      "ancora": "sessao",
+      "permissao": {
+        "texto": "Só a memória encerra sessões.",
+        "autores": ["memoria"],
+        "proposito": "lembrar"
+      },
+      "efeitos": [
+        { "papel": "sessao", "relacao": "fim", "operacao": "=", "campo": "fim" },
+        { "papel": "sessao", "relacao": "estado_da_sessao", "operacao": "=", "campo": "estado" },
+        { "papel": "sessao", "relacao": "resumo", "operacao": "=", "campo": "resumo" }
+      ],
+      "significado": "Uma sessão do Claude Code terminou. A página sessoes/<id> do projeto guarda o resumo completo.",
+      "significado_dos_papeis": { "sessao": "A sessão, como sessao:<id>" },
+      "significado_dos_dados": {
+        "fim": "Quando o hook viu a sessão terminar",
+        "estado": "encerrada",
+        "resumo": "Os prompts, os comandos e os arquivos editados, numa linha"
       }
     }
   ]

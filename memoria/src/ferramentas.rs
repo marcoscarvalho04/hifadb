@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use crate::cliente::Cliente;
 use crate::diretorio::{Diretorio, NOME_DO_PARTICIPANTE, PROPOSITO};
 use crate::projeto::{self, GLOBAL};
+use crate::saneador::sanear;
 
 pub const BUSCAR: &str = "memoria_buscar";
 pub const LER_PAGINA: &str = "memoria_ler_pagina";
@@ -136,6 +137,44 @@ pub fn definicoes() -> Value {
     ])
 }
 
+/// O que uma versão de página leva.
+pub struct EscritaDePagina<'a> {
+    pub projeto: &'a str,
+    pub caminho: &'a str,
+    pub titulo: &'a str,
+    pub corpo: &'a str,
+    pub tipo: &'a str,
+    pub agente: &'a str,
+    pub sessao: Option<&'a str>,
+}
+
+/// O acontecimento que grava uma versão de página. O título e o corpo passam pelo saneador: toda sessão futura lê a
+/// página, e um segredo colado nela por engano se espalharia por todas.
+pub fn escrita_de_pagina(escrita: &EscritaDePagina) -> Value {
+    let texto = |v: &str| json!({"t": "texto", "v": v});
+    let mut dados = json!({
+        "projeto": {"t": "referencia", "v": projeto::entidade(escrita.projeto)},
+        "caminho": texto(escrita.caminho),
+        "titulo": texto(&sanear(escrita.titulo)),
+        "corpo": texto(&sanear(escrita.corpo)),
+        "tipo": texto(escrita.tipo),
+        "agente": texto(escrita.agente),
+    });
+    if let Some(sessao) = escrita.sessao {
+        dados["sessao"] = json!({"t": "referencia", "v": format!("sessao:{sessao}")});
+    }
+    json!({
+        "tipo": TIPO_DO_ACONTECIMENTO,
+        "papeis": {
+            "pagina": entidade_da_pagina(escrita.projeto, escrita.caminho),
+            "projeto": projeto::entidade(escrita.projeto),
+        },
+        "dados": dados,
+        "autor": NOME_DO_PARTICIPANTE,
+        "proposito": PROPOSITO,
+    })
+}
+
 /// `None` quando a ferramenta não existe.
 pub fn chamar(nome: &str, argumentos: &Value, contexto: &Contexto) -> Option<Resultado> {
     let ferramenta: fn(&Value, &Contexto) -> Result<String, String> = match nome {
@@ -249,27 +288,14 @@ fn escrever_pagina(argumentos: &Value, contexto: &Contexto) -> Result<String, St
             TIPOS_DE_PAGINA.join(", ")
         ));
     }
-    let texto = |v: &str| json!({"t": "texto", "v": v});
-    let mut dados = json!({
-        "projeto": {"t": "referencia", "v": projeto::entidade(&projeto)},
-        "caminho": texto(caminho),
-        "titulo": texto(titulo),
-        "corpo": texto(corpo),
-        "tipo": texto(tipo),
-        "agente": texto(&contexto.agente),
-    });
-    if let Some(sessao) = opcional(argumentos, "sessao") {
-        dados["sessao"] = json!({"t": "referencia", "v": format!("sessao:{sessao}")});
-    }
-    let acontecimento = json!({
-        "tipo": TIPO_DO_ACONTECIMENTO,
-        "papeis": {
-            "pagina": entidade_da_pagina(&projeto, caminho),
-            "projeto": projeto::entidade(&projeto),
-        },
-        "dados": dados,
-        "autor": NOME_DO_PARTICIPANTE,
-        "proposito": PROPOSITO,
+    let acontecimento = escrita_de_pagina(&EscritaDePagina {
+        projeto: &projeto,
+        caminho,
+        titulo,
+        corpo,
+        tipo,
+        agente: &contexto.agente,
+        sessao: opcional(argumentos, "sessao"),
     });
     Memoria::abrir(contexto)?.pedir("POST", "/escrever", Some(&acontecimento))?;
     Ok(format!("página {caminho} gravada no projeto {projeto}"))
@@ -597,7 +623,7 @@ fn trecho(valor: &str, buscado: &str) -> String {
 }
 
 /// Milissegundos desde 1970 como data e hora UTC (ISO 8601), pelo algoritmo de dias civis de Howard Hinnant.
-fn instante_iso(milissegundos: i64) -> String {
+pub fn instante_iso(milissegundos: i64) -> String {
     let segundos = milissegundos.div_euclid(1000);
     let (dias, resto) = (segundos.div_euclid(86_400), segundos.rem_euclid(86_400));
     let z = dias + 719_468;
@@ -644,6 +670,28 @@ mod testes {
         assert!(!seguro.to_ascii_lowercase().contains("</memoria"));
         assert_eq!(seguro, "a &lt;/memoria> b &lt;/MEMORIA x");
         assert_eq!(atributo("a\"b<c&"), "a&quot;b&lt;c&amp;");
+    }
+
+    /// C15: o título e o corpo gravados por `memoria_escrever_pagina` passam pelo saneador.
+    #[test]
+    fn c15_pagina_escrita_e_saneada() {
+        let acontecimento = escrita_de_pagina(&EscritaDePagina {
+            projeto: "p",
+            caminho: "notas/x",
+            titulo: "chave sk-proj-abcdefghij1234567890",
+            corpo: "use password=hunter2 e ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+            tipo: "nota",
+            agente: "teste",
+            sessao: Some("s1"),
+        });
+        let dados = &acontecimento["dados"];
+        assert_eq!(dados["titulo"]["v"], "chave [removido:token]");
+        assert_eq!(
+            dados["corpo"]["v"],
+            "use password=[removido:segredo] e [removido:token]"
+        );
+        assert_eq!(dados["sessao"]["v"], "sessao:s1");
+        assert_eq!(acontecimento["papeis"]["pagina"], "pagina:p/notas/x");
     }
 
     #[test]

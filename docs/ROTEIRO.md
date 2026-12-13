@@ -296,3 +296,8 @@ consolidação chama o `claude` ou o `codex` já instalados.
 2. **60 C13 contra 65 C1.** A configuração gerada não declara `vetores`, e a 65 vetoriza dentro do processo.
    Resolução: o vetorizador dentro do processo é entregue à porta pelo código do binário `memoria`, e não pela chave
    `vetores` da configuração. A configuração gerada continua sem `vetores`, `nos`, `replica_de` e `arrendamento`.
+3. **62 C11 contra 64 C11.** O resumo da sessão (62) traz o primeiro e o último prompt, cortados, e as anotações em
+   `<dir>/sessoes/<id>/` os guardam em claro; depois de esquecer a sessão (64), nenhum texto de observação pode ficar
+   em claro em arquivo do diretório. Resolução: esquecer a sessão apaga `<dir>/sessoes/<id>/`, e os trechos de prompt
+   da página `sessoes/<id>` ficam no cofre, com a sessão como titular; o corpo da página no registro guarda só as
+   contagens e os arquivos editados, e a leitura junta os trechos decifrados enquanto a sessão não foi esquecida.

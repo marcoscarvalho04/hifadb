@@ -9,7 +9,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use porta::Porta;
 use serde::{Deserialize, Serialize};
 
+use crate::cliente::Cliente;
 use crate::diretorio::{Diretorio, gravar_privado};
+use crate::hook::{self, Drenagem};
 
 pub const VERSAO: &str = env!("CARGO_PKG_VERSION");
 
@@ -17,7 +19,7 @@ pub const VERSAO: &str = env!("CARGO_PKG_VERSION");
 const VOLTA: Duration = Duration::from_millis(100);
 
 /// O que `<dir>/servidor.json` guarda.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Anuncio {
     pub endereco: String,
     pub pid: u32,
@@ -66,6 +68,9 @@ pub fn servir(diretorio: &Diretorio) -> Result<(), Falha> {
         pid: std::process::id(),
         versao: VERSAO.into(),
     };
+    // A fila drena antes do anúncio: nenhum hook acha o servidor antes de os eventos que esperavam entrarem, e a
+    // ordem entre os da fila e os novos fica a de captura.
+    drenar_a_fila(diretorio, &anuncio, &token);
     gravar_privado(
         &diretorio.servidor(),
         &serde_json::to_vec(&anuncio).map_err(io::Error::other)?,
@@ -94,6 +99,24 @@ pub fn servir(diretorio: &Diretorio) -> Result<(), Falha> {
     registrar(diretorio, &format!("memoria encerrada por {motivo}"));
     drop(trava);
     Ok(())
+}
+
+fn drenar_a_fila(diretorio: &Diretorio, anuncio: &Anuncio, token: &str) {
+    let cliente = Cliente::de_anuncio(anuncio.clone(), token.to_string());
+    match hook::drenar(diretorio, &cliente) {
+        Ok(Drenagem {
+            aplicados: 0,
+            recusados: 0,
+        }) => {}
+        Ok(drenagem) => registrar(
+            diretorio,
+            &format!(
+                "fila drenada: {} eventos aplicados, {} postos em fila/recusados",
+                drenagem.aplicados, drenagem.recusados
+            ),
+        ),
+        Err(e) => registrar(diretorio, &format!("a fila não drenou até o fim: {e}")),
+    }
 }
 
 /// A trava vale enquanto o arquivo fica aberto, e o sistema a solta quando o processo morre de qualquer jeito.

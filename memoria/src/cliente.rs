@@ -27,14 +27,18 @@ pub struct Cliente {
 impl Cliente {
     /// O servidor no ar, ou um que este cliente sobe e espera responder.
     pub fn conectar(diretorio: &Diretorio) -> io::Result<Cliente> {
-        if let Some(cliente) = Cliente::no_ar(diretorio) {
+        Cliente::conectar_ate(diretorio, Instant::now() + ESPERA_PELA_SUBIDA)
+    }
+
+    /// Como `conectar`, mas sem esperar além de `prazo`: o servidor subido continua subindo depois dele.
+    pub fn conectar_ate(diretorio: &Diretorio, prazo: Instant) -> io::Result<Cliente> {
+        if let Some(cliente) = Cliente::no_ar(diretorio, prazo) {
             return Ok(cliente);
         }
         subir_em_segundo_plano(diretorio)?;
-        let prazo = Instant::now() + ESPERA_PELA_SUBIDA;
         // Outro cliente pode ter subido o servidor ao mesmo tempo: o que vale é haver um que responda.
         while Instant::now() < prazo {
-            if let Some(cliente) = Cliente::no_ar(diretorio) {
+            if let Some(cliente) = Cliente::no_ar(diretorio, prazo) {
                 return Ok(cliente);
             }
             thread::sleep(Duration::from_millis(50));
@@ -48,18 +52,24 @@ impl Cliente {
         ))
     }
 
-    /// O servidor anunciado, se ele responde com o token deste diretório. Um anúncio deixado por processo morto não
-    /// responde e conta como nenhum.
-    fn no_ar(diretorio: &Diretorio) -> Option<Cliente> {
-        let anuncio: Anuncio =
-            serde_json::from_slice(&fs::read(diretorio.servidor()).ok()?).ok()?;
-        let token = diretorio.ler_token().ok()?;
-        let cliente = Cliente {
+    /// Um cliente do servidor que o próprio processo serve, antes de ele se anunciar.
+    pub fn de_anuncio(anuncio: Anuncio, token: String) -> Cliente {
+        Cliente {
             anuncio,
             token,
             http: http::Cliente::novo(),
-        };
-        match cliente.pedir_com_prazo("GET", "/saude", None, TEMPO_DE_CONFERENCIA) {
+        }
+    }
+
+    /// O servidor anunciado, se ele responde com o token deste diretório. Um anúncio deixado por processo morto não
+    /// responde e conta como nenhum.
+    fn no_ar(diretorio: &Diretorio, prazo: Instant) -> Option<Cliente> {
+        let anuncio: Anuncio =
+            serde_json::from_slice(&fs::read(diretorio.servidor()).ok()?).ok()?;
+        let token = diretorio.ler_token().ok()?;
+        let cliente = Cliente::de_anuncio(anuncio, token);
+        let prazo = prazo.min(Instant::now() + TEMPO_DE_CONFERENCIA);
+        match cliente.pedir_ate("GET", "/saude", None, prazo) {
             Ok((200, _)) => Some(cliente),
             _ => None,
         }
@@ -72,6 +82,21 @@ impl Cliente {
         corpo: Option<&Value>,
     ) -> io::Result<(u16, Value)> {
         self.pedir_com_prazo(metodo, alvo, corpo, TEMPO_DE_PEDIDO)
+    }
+
+    /// Um pedido que desiste em `prazo`.
+    pub fn pedir_ate(
+        &self,
+        metodo: &str,
+        alvo: &str,
+        corpo: Option<&Value>,
+        prazo: Instant,
+    ) -> io::Result<(u16, Value)> {
+        let restante = prazo.saturating_duration_since(Instant::now());
+        if restante.is_zero() {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "o prazo acabou"));
+        }
+        self.pedir_com_prazo(metodo, alvo, corpo, restante)
     }
 
     fn pedir_com_prazo(

@@ -1,12 +1,18 @@
 //! `memoria servir`: o servidor do diretório da memória. `memoria estado`: o que há nele, subindo o servidor se
-//! preciso. `memoria mcp`: as ferramentas da memória para o Claude Code. `memoria instalar --mcp`: o registro delas.
+//! preciso. `memoria mcp`: as ferramentas da memória para o Claude Code. `memoria hook`: a captura de uma sessão,
+//! chamada pelos hooks. `memoria instalar --mcp | --hooks` e `memoria desinstalar`: o registro no Claude Code.
 
+mod captura;
 mod cliente;
 mod diretorio;
 mod ferramentas;
+mod hook;
+mod ignorar;
 mod instalar;
 mod mcp;
 mod projeto;
+mod resumo;
+mod saneador;
 mod servidor;
 
 use std::io;
@@ -19,7 +25,7 @@ use diretorio::{Diretorio, PROPOSITO};
 use ferramentas::Contexto;
 use servidor::Falha;
 
-const USO: &str = "uso: memoria <servir | estado | mcp | instalar --mcp [--sim]>";
+const USO: &str = "uso: memoria <servir | estado | mcp | hook | instalar [--mcp [--sim]] [--hooks] | desinstalar>";
 
 /// O agente de cada escrita até o cliente MCP dizer o próprio nome no `initialize`.
 const AGENTE_DESCONHECIDO: &str = "desconhecido";
@@ -30,8 +36,12 @@ fn main() -> ExitCode {
         eprintln!("{USO}");
         return ExitCode::from(2);
     };
-    if subcomando == "instalar" {
-        return instalar::instalar(&argumentos[1..]);
+    match subcomando.as_str() {
+        // O hook resolve o diretório por conta própria: nem um diretório inválido pode fazê-lo sair com erro.
+        "hook" => return hook::executar(),
+        "instalar" => return instalar::instalar(&argumentos[1..]),
+        "desinstalar" => return instalar::desinstalar(),
+        _ => {}
     }
     let diretorio = match diretorio::do_ambiente() {
         Ok(raiz) => Diretorio::new(raiz),

@@ -1,0 +1,214 @@
+//! O resumo de uma sessão, montado sem modelo de linguagem. Cada hook anota em `<dir>/sessoes/<id>/` o pouco que o
+//! resumo pede, e o `SessionEnd` o monta dali: ler de volta o conteúdo das observações exigiria abrir o cofre uma vez
+//! por arquivo editado, deixando um rastro de leitura para cada um, e não caberia no prazo do hook.
+//!
+//! Só o primeiro e o último prompt ficam escritos, já saneados e cortados, que é o que a página da sessão publica.
+
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::diretorio::{Diretorio, gravar_privado};
+
+/// Os caracteres de cada prompt que o resumo mostra.
+pub const CARACTERES_DO_PROMPT: usize = 200;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ResumoDaSessao {
+    pub prompts: u64,
+    pub comandos: u64,
+    /// Na ordem da primeira edição, sem repetir.
+    pub arquivos: Vec<String>,
+    pub primeiro_prompt: Option<String>,
+    pub ultimo_prompt: Option<String>,
+}
+
+/// Uma linha de `anotacoes.jsonl`. Acrescentar uma linha por vez deixa dois hooks paralelos da mesma sessão (dois
+/// `PostToolUse` de ferramentas em paralelo) anotarem sem que um apague o outro.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Anotacao {
+    Prompt,
+    Comando,
+    Arquivo(String),
+}
+
+pub struct Anotacoes {
+    pasta: PathBuf,
+}
+
+impl Anotacoes {
+    pub fn da_sessao(diretorio: &Diretorio, sessao: &str) -> Anotacoes {
+        Anotacoes {
+            pasta: diretorio.sessoes().join(sessao),
+        }
+    }
+
+    fn linhas(&self) -> PathBuf {
+        self.pasta.join("anotacoes.jsonl")
+    }
+
+    fn primeiro(&self) -> PathBuf {
+        self.pasta.join("primeiro_prompt")
+    }
+
+    fn ultimo(&self) -> PathBuf {
+        self.pasta.join("ultimo_prompt")
+    }
+
+    fn acrescentar(&self, anotacao: &Anotacao) -> io::Result<()> {
+        fs::create_dir_all(&self.pasta)?;
+        let mut linha = serde_json::to_vec(anotacao).map_err(io::Error::other)?;
+        linha.push(b'\n');
+        // Uma escrita só por linha: em modo de acréscimo, as linhas de processos diferentes não se misturam.
+        OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.linhas())?
+            .write_all(&linha)
+    }
+
+    pub fn prompt(&self, texto: &str) -> io::Result<()> {
+        self.acrescentar(&Anotacao::Prompt)?;
+        let cortado = cortar_em_caracteres(texto, CARACTERES_DO_PROMPT);
+        if !self.primeiro().exists() {
+            gravar_privado(&self.primeiro(), cortado.as_bytes())?;
+        }
+        gravar_privado(&self.ultimo(), cortado.as_bytes())
+    }
+
+    pub fn comando(&self) -> io::Result<()> {
+        self.acrescentar(&Anotacao::Comando)
+    }
+
+    pub fn arquivo(&self, caminho: &str) -> io::Result<()> {
+        self.acrescentar(&Anotacao::Arquivo(caminho.to_string()))
+    }
+
+    /// O que foi anotado. Uma linha ilegível (cortada por uma queda) é pulada.
+    pub fn resumo(&self) -> ResumoDaSessao {
+        let mut resumo = ResumoDaSessao {
+            primeiro_prompt: fs::read_to_string(self.primeiro()).ok(),
+            ultimo_prompt: fs::read_to_string(self.ultimo()).ok(),
+            ..ResumoDaSessao::default()
+        };
+        let texto = fs::read_to_string(self.linhas()).unwrap_or_default();
+        for anotacao in texto
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Anotacao>(l).ok())
+        {
+            match anotacao {
+                Anotacao::Prompt => resumo.prompts += 1,
+                Anotacao::Comando => resumo.comandos += 1,
+                Anotacao::Arquivo(caminho) => {
+                    if !resumo.arquivos.contains(&caminho) {
+                        resumo.arquivos.push(caminho);
+                    }
+                }
+            }
+        }
+        resumo
+    }
+}
+
+pub fn cortar_em_caracteres(texto: &str, maximo: usize) -> String {
+    match texto.char_indices().nth(maximo) {
+        Some((fim, _)) => format!("{}…", &texto[..fim]),
+        None => texto.to_string(),
+    }
+}
+
+pub fn titulo(sessao: &str) -> String {
+    format!("Sessão {sessao}")
+}
+
+/// Uma linha para a relação `resumo` da sessão.
+pub fn linha(resumo: &ResumoDaSessao) -> String {
+    format!(
+        "{} prompts, {} comandos, {} arquivos editados",
+        resumo.prompts,
+        resumo.comandos,
+        resumo.arquivos.len()
+    )
+}
+
+/// O corpo da página `sessoes/<id>`, em markdown.
+pub fn corpo(sessao: &str, resumo: &ResumoDaSessao) -> String {
+    let mut corpo = format!(
+        "# {}\n\n- prompts: {}\n- comandos: {}\n- arquivos editados: {}\n",
+        titulo(sessao),
+        resumo.prompts,
+        resumo.comandos,
+        resumo.arquivos.len()
+    );
+    for arquivo in &resumo.arquivos {
+        corpo.push_str(&format!("  - {arquivo}\n"));
+    }
+    let nenhum = "(nenhum)".to_string();
+    corpo.push_str(&format!(
+        "\n## Primeiro prompt\n\n{}\n\n## Último prompt\n\n{}\n",
+        resumo.primeiro_prompt.as_ref().unwrap_or(&nenhum),
+        resumo.ultimo_prompt.as_ref().unwrap_or(&nenhum),
+    ));
+    corpo
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    fn pasta(nome: &str) -> Diretorio {
+        let raiz =
+            std::env::temp_dir().join(format!("memoria-resumo-{nome}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&raiz);
+        Diretorio::new(raiz)
+    }
+
+    /// C11: o resumo conta os prompts e os comandos, lista os arquivos sem repetir e guarda o primeiro e o último
+    /// prompt cortados em 200 caracteres.
+    #[test]
+    fn c11_resumo_das_anotacoes() {
+        let diretorio = pasta("c11");
+        let anotacoes = Anotacoes::da_sessao(&diretorio, "s1");
+        let longo = "x".repeat(250);
+        anotacoes.prompt(&longo).unwrap();
+        anotacoes.comando().unwrap();
+        anotacoes.arquivo("src/a.rs").unwrap();
+        anotacoes.arquivo("src/b.rs").unwrap();
+        anotacoes.arquivo("src/a.rs").unwrap();
+        anotacoes.comando().unwrap();
+        anotacoes.prompt("último").unwrap();
+        let resumo = anotacoes.resumo();
+        assert_eq!(resumo.prompts, 2);
+        assert_eq!(resumo.comandos, 2);
+        assert_eq!(resumo.arquivos, ["src/a.rs", "src/b.rs"]);
+        assert_eq!(
+            resumo.primeiro_prompt.as_deref(),
+            Some(format!("{}…", "x".repeat(200)).as_str())
+        );
+        assert_eq!(resumo.ultimo_prompt.as_deref(), Some("último"));
+        let corpo = corpo("s1", &resumo);
+        assert!(corpo.contains("- prompts: 2"), "{corpo}");
+        assert!(corpo.contains("- comandos: 2"), "{corpo}");
+        assert!(corpo.contains("  - src/b.rs"), "{corpo}");
+        let _ = fs::remove_dir_all(&diretorio.raiz);
+    }
+
+    /// C11: sem anotação, um resumo vazio.
+    #[test]
+    fn c11_sessao_sem_anotacao() {
+        let diretorio = pasta("vazia");
+        assert_eq!(
+            Anotacoes::da_sessao(&diretorio, "s2").resumo(),
+            ResumoDaSessao::default()
+        );
+    }
+
+    #[test]
+    fn corte_em_caracteres_e_nao_em_bytes() {
+        assert_eq!(cortar_em_caracteres("ação", 2), "aç…");
+        assert_eq!(cortar_em_caracteres("ação", 4), "ação");
+    }
+}
