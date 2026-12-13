@@ -1,6 +1,9 @@
 //! `memoria hook`: lê do stdin a entrada de um hook do Claude Code e a entrega à memória. Nunca atrapalha a sessão:
 //! sai sempre com código 0, em menos de 2 s, aconteça o que acontecer. Se o servidor não responde em 1,5 s, o evento
 //! vai para `<dir>/fila/`, que o servidor drena ao subir.
+//!
+//! No `SessionStart`, com o servidor no ar, o hook também fecha como interrompidas as sessões do projeto que ficaram
+//! abertas e escreve no stdout o briefing, que o Claude Code põe no contexto da sessão. O stdout só recebe isso.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -13,12 +16,16 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::captura::{self, Conteudo, Evento, Falha};
-use crate::cliente::Cliente;
+use serde_json::{Value, json};
+
+use crate::briefing;
+use crate::captura::{self, Conteudo, Evento, Falha, SESSAO_ABERTA};
+use crate::cliente::{Cliente, ComPrazo, Pedidos};
 use crate::diretorio::{self, Diretorio, gravar_privado};
 use crate::ignorar::Ignorar;
 use crate::projeto;
 use crate::resumo::Anotacoes;
+use porta::http::codificar;
 
 /// O mais que o hook espera o servidor, contando a subida dele.
 const PRAZO_DO_SERVIDOR: Duration = Duration::from_millis(1_500);
@@ -42,7 +49,8 @@ pub fn executar() -> ExitCode {
         let _ = enviar.send(resultado);
     });
     match receber.recv_timeout(PRAZO_DO_PROCESSO.saturating_sub(inicio.elapsed())) {
-        Ok(Ok(())) => {}
+        Ok(Ok(None)) => {}
+        Ok(Ok(Some(saida))) => println!("{saida}"),
         Ok(Err(e)) => eprintln!("memoria hook: {e}"),
         Err(_) => eprintln!("memoria hook: o prazo acabou e o evento ficou de fora"),
     }
@@ -53,7 +61,8 @@ fn desligada(valor: Option<&OsStr>) -> bool {
     valor.is_some_and(|v| !v.is_empty() && v != "0")
 }
 
-fn capturar_e_entregar(inicio: Instant) -> Result<(), String> {
+/// O que o hook escreve no stdout, se escreve.
+fn capturar_e_entregar(inicio: Instant) -> Result<Option<String>, String> {
     let diretorio = Diretorio::new(diretorio::do_ambiente().map_err(|e| e.to_string())?);
     let mut texto = String::new();
     io::stdin()
@@ -63,10 +72,105 @@ fn capturar_e_entregar(inicio: Instant) -> Result<(), String> {
     let ignorar = Ignorar::do_arquivo(&diretorio.ignorar());
     let Some(mut evento) = captura::capturar(&entrada, &ignorar, agora(), projeto::do_diretorio)?
     else {
-        return Ok(());
+        return Ok(None);
     };
     anotar(&diretorio, &mut evento);
-    entregar(&diretorio, &evento, inicio + PRAZO_DO_SERVIDOR)
+    let prazo = inicio + PRAZO_DO_SERVIDOR;
+    let cliente = entregar(&diretorio, &evento, prazo)?;
+    match (&evento.conteudo, cliente) {
+        (Conteudo::SessionStart, Some(cliente)) => {
+            let memoria = ComPrazo {
+                cliente: &cliente,
+                prazo,
+            };
+            if let Err(e) = interromper_abertas(&diretorio, &memoria, &evento) {
+                eprintln!("memoria hook: não fechei as sessões interrompidas: {e}");
+            }
+            briefar(&memoria, &evento.projeto).map(Some)
+        }
+        _ => Ok(None),
+    }
+}
+
+/// A saída do `SessionStart` que o Claude Code lê: o briefing vai para o contexto da sessão.
+fn briefar(memoria: &impl Pedidos, projeto: &str) -> Result<String, String> {
+    let resposta = memoria.pedir_json(
+        "GET",
+        &format!("{}?projeto={}", briefing::ROTA, codificar(projeto, false)),
+        None,
+    )?;
+    let briefing = resposta["briefing"]
+        .as_str()
+        .ok_or_else(|| format!("a memória não devolveu o briefing: {resposta}"))?;
+    Ok(json!({
+        "hookSpecificOutput": {
+            "hookEventName": "SessionStart",
+            "additionalContext": briefing,
+        }
+    })
+    .to_string())
+}
+
+/// Fecha como interrompidas as sessões do projeto que ficaram abertas, com o resumo do que anotaram.
+fn interromper_abertas(
+    diretorio: &Diretorio,
+    memoria: &ComPrazo,
+    evento: &Evento,
+) -> Result<(), String> {
+    let entradas = memoria.atravessar(
+        &[projeto::entidade(&evento.projeto)],
+        &["sessao_iniciada", "sessao_encerrada"],
+        2,
+    )?;
+    for sessao in sessoes_sem_fim(&entradas, &evento.projeto, &evento.sessao) {
+        // O índice da travessia pode não ter chegado a um `SessionEnd` recém-gravado: o decisor confirma.
+        let estado = memoria.ler(&format!("sessao:{sessao}"), "estado_da_sessao")?;
+        if estado["v"] != SESSAO_ABERTA {
+            continue;
+        }
+        let interrompida = Evento {
+            projeto: evento.projeto.clone(),
+            instante: agora(),
+            conteudo: Conteudo::SessaoInterrompida {
+                resumo: Anotacoes::da_sessao(diretorio, &sessao).resumo(),
+            },
+            sessao,
+        };
+        match captura::aplicar(&interrompida, memoria.cliente, memoria.prazo) {
+            Ok(()) => {}
+            Err(Falha::Recusada(motivo)) => return Err(motivo),
+            Err(Falha::Indisponivel(_)) => {
+                enfileirar(diretorio, &interrompida).map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// As sessões do projeto, fora a atual, que começaram e não têm fim na travessia.
+fn sessoes_sem_fim(entradas: &[Value], projeto: &str, atual: &str) -> Vec<String> {
+    let do_projeto = projeto::entidade(projeto);
+    let mut iniciadas = Vec::new();
+    let mut encerradas = Vec::new();
+    for entrada in entradas {
+        let Some(sessao) = entrada["papeis"]["sessao"]
+            .as_str()
+            .and_then(|s| s.strip_prefix("sessao:"))
+        else {
+            continue;
+        };
+        match entrada["tipo"].as_str() {
+            Some("sessao_iniciada") if entrada["papeis"]["projeto"] == do_projeto.as_str() => {
+                iniciadas.push(sessao.to_string());
+            }
+            Some("sessao_encerrada") => encerradas.push(sessao.to_string()),
+            _ => {}
+        }
+    }
+    iniciadas.sort();
+    iniciadas.dedup();
+    iniciadas.retain(|s| s != atual && !encerradas.contains(s));
+    iniciadas
 }
 
 fn agora() -> i64 {
@@ -101,17 +205,24 @@ fn anotar(diretorio: &Diretorio, evento: &mut Evento) {
             *resumo = anotacoes.resumo();
             Ok(())
         }
-        Conteudo::SessionStart | Conteudo::PreCompact { .. } => Ok(()),
+        Conteudo::SessionStart
+        | Conteudo::PreCompact { .. }
+        | Conteudo::SessaoInterrompida { .. } => Ok(()),
     };
     if let Err(e) = anotado {
         eprintln!("memoria hook: não anotei o resumo da sessão: {e}");
     }
 }
 
-fn entregar(diretorio: &Diretorio, evento: &Evento, prazo: Instant) -> Result<(), String> {
+/// Grava o evento e devolve o cliente do servidor que o aceitou; sem servidor, o evento vai para a fila.
+fn entregar(
+    diretorio: &Diretorio,
+    evento: &Evento,
+    prazo: Instant,
+) -> Result<Option<Cliente>, String> {
     let falha = match Cliente::conectar_ate(diretorio, prazo) {
         Ok(cliente) => match captura::aplicar(evento, &cliente, prazo) {
-            Ok(()) => return Ok(()),
+            Ok(()) => return Ok(Some(cliente)),
             Err(falha) => falha,
         },
         Err(e) => Falha::Indisponivel(e),
@@ -119,7 +230,7 @@ fn entregar(diretorio: &Diretorio, evento: &Evento, prazo: Instant) -> Result<()
     match falha {
         Falha::Recusada(motivo) => Err(format!("a memória recusou o evento: {motivo}")),
         Falha::Indisponivel(_) => enfileirar(diretorio, evento)
-            .map(drop)
+            .map(|_| None)
             .map_err(|e| format!("o evento não entrou na fila: {e}")),
     }
 }
@@ -220,6 +331,25 @@ mod testes {
         assert!(!desligada(Some(OsStr::new("0"))));
         assert!(!desligada(Some(OsStr::new(""))));
         assert!(!desligada(None));
+    }
+
+    /// Spec 63, C14: as sessões do projeto sem fim, fora a atual e as de outro projeto.
+    #[test]
+    fn spec63_c14_sessoes_sem_fim() {
+        let iniciada = |sessao: &str, projeto: &str| {
+            json!({"tipo": "sessao_iniciada",
+                   "papeis": {"sessao": format!("sessao:{sessao}"), "projeto": format!("projeto:{projeto}")}})
+        };
+        let encerrada = |sessao: &str| json!({"tipo": "sessao_encerrada", "papeis": {"sessao": format!("sessao:{sessao}")}});
+        let entradas = [
+            iniciada("velha", "p"),
+            iniciada("fechada", "p"),
+            encerrada("fechada"),
+            iniciada("atual", "p"),
+            iniciada("alheia", "q"),
+            iniciada("outra", "p"),
+        ];
+        assert_eq!(sessoes_sem_fim(&entradas, "p", "atual"), ["outra", "velha"]);
     }
 
     /// C10: a fila lista só os eventos completos, em ordem de nome.

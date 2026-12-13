@@ -78,6 +78,18 @@ fn decodificar(texto: &str) -> Option<String> {
 }
 
 /// Lê um pedido inteiro. Corpo acima de `LIMITE_DO_CORPO` volta `Grande` sem ser lido.
+/// O caminho e a consulta de um alvo (`/ler?entidade=a%2Fb`), já decodificados; `None` se o percent-encoding é
+/// inválido.
+pub fn separar_alvo(alvo: &str) -> Option<(String, BTreeMap<String, String>)> {
+    let (caminho, consulta) = alvo.split_once('?').unwrap_or((alvo, ""));
+    let mut pares = BTreeMap::new();
+    for par in consulta.split('&').filter(|p| !p.is_empty()) {
+        let (k, v) = par.split_once('=').unwrap_or((par, ""));
+        pares.insert(decodificar(k)?, decodificar(v)?);
+    }
+    Some((decodificar(caminho)?, pares))
+}
+
 pub fn ler_pedido(leitor: &mut BufReader<TcpStream>) -> Result<Pedido, Falha> {
     let mut lidos = 0;
     let inicial = linha(leitor, &mut lidos)?;
@@ -92,15 +104,7 @@ pub fn ler_pedido(leitor: &mut BufReader<TcpStream>) -> Result<Pedido, Falha> {
     if !versao.starts_with("HTTP/1.") {
         return Err(Falha::Malformado);
     }
-    let (caminho, consulta) = alvo.split_once('?').unwrap_or((alvo, ""));
-    let mut pares = BTreeMap::new();
-    for par in consulta.split('&').filter(|p| !p.is_empty()) {
-        let (k, v) = par.split_once('=').unwrap_or((par, ""));
-        pares.insert(
-            decodificar(k).ok_or(Falha::Malformado)?,
-            decodificar(v).ok_or(Falha::Malformado)?,
-        );
-    }
+    let (caminho, pares) = separar_alvo(alvo).ok_or(Falha::Malformado)?;
     let mut cabecalhos = HashMap::new();
     loop {
         let l = linha(leitor, &mut lidos)?;
@@ -121,7 +125,7 @@ pub fn ler_pedido(leitor: &mut BufReader<TcpStream>) -> Result<Pedido, Falha> {
     leitor.read_exact(&mut corpo).map_err(Falha::Io)?;
     Ok(Pedido {
         metodo: metodo.to_string(),
-        caminho: decodificar(caminho).ok_or(Falha::Malformado)?,
+        caminho,
         consulta: pares,
         cabecalhos,
         corpo,

@@ -9,6 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use porta::Porta;
 use serde::{Deserialize, Serialize};
 
+use crate::briefing;
 use crate::cliente::Cliente;
 use crate::diretorio::{Diretorio, gravar_privado};
 use crate::hook::{self, Drenagem};
@@ -62,7 +63,10 @@ pub fn servir(diretorio: &Diretorio) -> Result<(), Falha> {
     let (configuracao, ocioso_minutos) = diretorio.gerar_configuracao(&token)?;
     let ociosidade = Duration::from_secs_f64(ocioso_minutos * 60.0);
     sinal::instalar();
-    let porta = Porta::iniciar(configuracao)?;
+    let porta = Porta::iniciar_com_rotas(
+        configuracao,
+        briefing::rotas(diretorio.briefing_caracteres()),
+    )?;
     let anuncio = Anuncio {
         endereco: porta.endereco().to_string(),
         pid: std::process::id(),

@@ -2,10 +2,12 @@
 //! preciso. `memoria mcp`: as ferramentas da memória para o Claude Code. `memoria hook`: a captura de uma sessão,
 //! chamada pelos hooks. `memoria instalar --mcp | --hooks` e `memoria desinstalar`: o registro no Claude Code.
 
+mod briefing;
 mod captura;
 mod cliente;
 mod diretorio;
 mod ferramentas;
+mod handoff;
 mod hook;
 mod ignorar;
 mod instalar;

@@ -31,8 +31,9 @@ const CAMPOS_DE_CAMINHO: [&str; 3] = ["file_path", "notebook_path", "path"];
 
 /// Quem escreve a página de resumo: o hook roda dentro de uma sessão do Claude Code.
 const AGENTE_DO_HOOK: &str = "claude-code";
-const SESSAO_ABERTA: &str = "aberta";
-const SESSAO_ENCERRADA: &str = "encerrada";
+pub const SESSAO_ABERTA: &str = "aberta";
+pub const SESSAO_ENCERRADA: &str = "encerrada";
+pub const SESSAO_INTERROMPIDA: &str = "interrompida";
 
 /// Um evento de hook pronto para gravar. É também o que vai para a fila e o que a chave de idempotência resume.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -61,6 +62,10 @@ pub enum Conteudo {
         resumo: String,
     },
     SessionEnd {
+        resumo: ResumoDaSessao,
+    },
+    /// Uma sessão que ficou aberta sem `SessionEnd`, fechada pelo `SessionStart` seguinte do mesmo projeto.
+    SessaoInterrompida {
         resumo: ResumoDaSessao,
     },
 }
@@ -227,29 +232,43 @@ pub fn aplicar(evento: &Evento, cliente: &Cliente, prazo: Instant) -> Result<(),
         } => observacao("PostToolUse", ferramenta, "agente", resumo),
         Conteudo::PreCompact { resumo } => observacao("PreCompact", "", "sistema", resumo),
         Conteudo::SessionEnd { resumo } => {
-            porta.escrever(json!({
-                "tipo": "sessao_encerrada",
-                "papeis": {"sessao": sessao},
-                "dados": {
-                    "fim": {"t": "instante", "v": evento.instante},
-                    "estado": {"t": "texto", "v": SESSAO_ENCERRADA},
-                    "resumo": {"t": "texto", "v": resumo::linha(resumo)},
-                },
-                "chave": format!("{chave}/sessao_encerrada"),
-            }))?;
-            let mut pagina = escrita_de_pagina(&EscritaDePagina {
-                projeto: &evento.projeto,
-                caminho: &format!("sessoes/{}", evento.sessao),
-                titulo: &resumo::titulo(&evento.sessao),
-                corpo: &resumo::corpo(&evento.sessao, resumo),
-                tipo: "sessao",
-                agente: AGENTE_DO_HOOK,
-                sessao: Some(&evento.sessao),
-            });
-            pagina["chave"] = json!(format!("{chave}/pagina"));
-            porta.escrever(pagina)
+            encerrar(&porta, evento, &chave, resumo, SESSAO_ENCERRADA)
+        }
+        Conteudo::SessaoInterrompida { resumo } => {
+            encerrar(&porta, evento, &chave, resumo, SESSAO_INTERROMPIDA)
         }
     }
+}
+
+/// Fecha a sessão com o estado dado e grava a página `sessoes/<id>` com o resumo.
+fn encerrar(
+    porta: &Porta,
+    evento: &Evento,
+    chave: &str,
+    resumo: &ResumoDaSessao,
+    estado: &str,
+) -> Result<(), Falha> {
+    porta.escrever(json!({
+        "tipo": "sessao_encerrada",
+        "papeis": {"sessao": format!("sessao:{}", evento.sessao)},
+        "dados": {
+            "fim": {"t": "instante", "v": evento.instante},
+            "estado": {"t": "texto", "v": estado},
+            "resumo": {"t": "texto", "v": resumo::linha(resumo)},
+        },
+        "chave": format!("{chave}/sessao_encerrada"),
+    }))?;
+    let mut pagina = escrita_de_pagina(&EscritaDePagina {
+        projeto: &evento.projeto,
+        caminho: &format!("sessoes/{}", evento.sessao),
+        titulo: &resumo::titulo(&evento.sessao),
+        corpo: &resumo::corpo(&evento.sessao, resumo),
+        tipo: "sessao",
+        agente: AGENTE_DO_HOOK,
+        sessao: Some(&evento.sessao),
+    });
+    pagina["chave"] = json!(format!("{chave}/pagina"));
+    porta.escrever(pagina)
 }
 
 /// FNV-1a de 64 bits do evento serializado. Precisa ser a mesma em qualquer versão do binário, porque a fila pode ser

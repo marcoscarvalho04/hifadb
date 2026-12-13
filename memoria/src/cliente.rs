@@ -6,10 +6,10 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use porta::http;
-use serde_json::Value;
+use porta::http::{self, codificar};
+use serde_json::{Value, json};
 
-use crate::diretorio::Diretorio;
+use crate::diretorio::{Diretorio, PROPOSITO};
 use crate::servidor::Anuncio;
 
 /// O mais que um cliente espera o servidor que ele subiu começar a responder.
@@ -115,6 +115,95 @@ impl Cliente {
             corpo.as_deref(),
             tempo,
         )
+    }
+}
+
+/// Pedidos à porta da memória, pela rede ou de dentro do servidor, pela rota que monta o briefing. Um status que não é
+/// 200 volta como erro, com o motivo que a porta deu.
+pub trait Pedidos {
+    fn pedir_json(&self, metodo: &str, alvo: &str, corpo: Option<&Value>) -> Result<Value, String>;
+
+    /// O valor vigente de uma relação, como a porta o dá (`{"t": …, "v": …}`), ou nulo.
+    fn ler(&self, entidade: &str, relacao: &str) -> Result<Value, String> {
+        let resposta = self.pedir_json(
+            "GET",
+            &format!(
+                "/ler?entidade={}&relacao={relacao}&proposito={PROPOSITO}",
+                codificar(entidade, false)
+            ),
+            None,
+        )?;
+        Ok(resposta["valor"].clone())
+    }
+
+    /// As entradas dos acontecimentos destes tipos ligados às origens, até `saltos` de distância, na ordem da
+    /// travessia. Os orçamentos são largos: uma lista cortada esconderia páginas sem avisar ninguém.
+    fn atravessar(
+        &self,
+        origens: &[String],
+        tipos: &[&str],
+        saltos: u32,
+    ) -> Result<Vec<Value>, String> {
+        let pedido = json!({
+            "origens": origens,
+            "proposito": PROPOSITO,
+            "saltos": saltos,
+            "tipos": tipos,
+            "detalhe": true,
+            "acontecimentos": 1_000_000,
+            "entidades": 1_000_000,
+            "tempo_ms": 5_000,
+        });
+        let resposta = self.pedir_json("POST", "/atravessar", Some(&pedido))?;
+        Ok(resposta["detalhe"].as_array().cloned().unwrap_or_default())
+    }
+}
+
+/// O erro de um pedido que a porta não respondeu com 200.
+pub fn recusa(status: u16, resposta: &Value) -> String {
+    let motivo = resposta["motivo"]
+        .as_str()
+        .or(resposta["erro"].as_str())
+        .map_or_else(|| resposta.to_string(), str::to_string);
+    format!("a memória recusou ({status}): {motivo}")
+}
+
+fn conferir((status, resposta): (u16, Value)) -> Result<Value, String> {
+    if status == 200 {
+        Ok(resposta)
+    } else {
+        Err(recusa(status, &resposta))
+    }
+}
+
+impl Pedidos for Cliente {
+    fn pedir_json(&self, metodo: &str, alvo: &str, corpo: Option<&Value>) -> Result<Value, String> {
+        conferir(
+            self.pedir(metodo, alvo, corpo)
+                .map_err(|e| format!("a memória não respondeu: {e}"))?,
+        )
+    }
+}
+
+/// Um cliente cujos pedidos desistem todos no mesmo prazo: o do hook.
+pub struct ComPrazo<'a> {
+    pub cliente: &'a Cliente,
+    pub prazo: Instant,
+}
+
+impl Pedidos for ComPrazo<'_> {
+    fn pedir_json(&self, metodo: &str, alvo: &str, corpo: Option<&Value>) -> Result<Value, String> {
+        conferir(
+            self.cliente
+                .pedir_ate(metodo, alvo, corpo, self.prazo)
+                .map_err(|e| format!("a memória não respondeu: {e}"))?,
+        )
+    }
+}
+
+impl Pedidos for porta::Interna<'_> {
+    fn pedir_json(&self, metodo: &str, alvo: &str, corpo: Option<&Value>) -> Result<Value, String> {
+        conferir(self.pedir(metodo, alvo, corpo))
     }
 }
 

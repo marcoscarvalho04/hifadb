@@ -300,9 +300,100 @@
       "significado_dos_papeis": { "sessao": "A sessão, como sessao:<id>" },
       "significado_dos_dados": {
         "fim": "Quando o hook viu a sessão terminar",
-        "estado": "encerrada",
+        "estado": "encerrada; interrompida quando a sessão ficou aberta sem SessionEnd e o SessionStart seguinte do projeto a fechou",
         "resumo": "Os prompts, os comandos e os arquivos editados, numa linha"
       }
+    },
+    {
+      "nome": "pagina_fixada",
+      "fonte": "memoria",
+      "papeis": ["pagina", "projeto"],
+      "ancora": "pagina",
+      "permissao": {
+        "texto": "Só a memória fixa páginas.",
+        "autores": ["memoria"],
+        "proposito": "lembrar"
+      },
+      "efeitos": [
+        { "papel": "pagina", "relacao": "fixada", "operacao": "=", "campo": "fixada" }
+      ],
+      "significado": "Uma página foi fixada, ou deixou de ser. A página fixada entra no briefing de toda sessão do projeto; fixada em _global, no de todos os projetos.",
+      "significado_dos_papeis": {
+        "pagina": "A página, como pagina:<projeto>/<caminho>",
+        "projeto": "O projeto da página, como projeto:<id>"
+      },
+      "significado_dos_dados": { "fixada": "true para fixar, false para soltar" }
+    },
+    {
+      "nome": "handoff_aberto",
+      "fonte": "memoria",
+      "papeis": ["handoff", "projeto"],
+      "ancora": "handoff",
+      "permissao": {
+        "texto": "Só a memória abre handoffs.",
+        "autores": ["memoria"],
+        "proposito": "lembrar"
+      },
+      "efeitos": [
+        { "papel": "handoff", "relacao": "projeto", "operacao": "=", "campo": "projeto" },
+        { "papel": "handoff", "relacao": "texto_do_handoff", "operacao": "=", "campo": "texto" },
+        { "papel": "handoff", "relacao": "aberto", "operacao": "+=", "campo": "um" },
+        { "papel": "handoff", "relacao": "prazo", "operacao": "=", "campo": "vence_em" }
+      ],
+      "prazo_campo": "duracao",
+      "ao_vencer": "handoff_vencido",
+      "significado": "Uma sessão deixou trabalho para a próxima retomar. O handoff espera até o prazo; ao vencer, o próprio registro o fecha.",
+      "significado_dos_papeis": {
+        "handoff": "O handoff, como handoff:<id>",
+        "projeto": "O projeto em que o handoff foi deixado, como projeto:<id>"
+      },
+      "significado_dos_dados": {
+        "projeto": "Referência ao projeto",
+        "texto": "O que a próxima sessão precisa saber",
+        "um": "1 handoff",
+        "vence_em": "O instante em que o handoff vence",
+        "duracao": "Quanto tempo o handoff espera, em milissegundos"
+      }
+    },
+    {
+      "nome": "handoff_aceito",
+      "fonte": "memoria",
+      "papeis": ["handoff", "projeto"],
+      "ancora": "handoff",
+      "permissao": {
+        "texto": "Só a memória aceita handoffs.",
+        "autores": ["memoria"],
+        "proposito": "lembrar"
+      },
+      "efeitos": [
+        { "papel": "handoff", "relacao": "aberto", "operacao": "-=", "campo": "um" }
+      ],
+      "significado": "Uma sessão retomou o handoff. A invariante de aberto recusa a segunda aceitação, e a aceitação de um handoff vencido.",
+      "significado_dos_papeis": {
+        "handoff": "O handoff, como handoff:<id>",
+        "projeto": "O projeto do handoff, como projeto:<id>"
+      },
+      "significado_dos_dados": { "um": "1 handoff", "sessao": "A sessão que aceitou, quando o agente a informa" }
+    },
+    {
+      "nome": "handoff_vencido",
+      "fonte": "memoria",
+      "papeis": ["handoff", "projeto"],
+      "ancora": "handoff",
+      "permissao": {
+        "texto": "Só a própria memória vence um handoff, ao chegar o prazo.",
+        "autores": ["fonte:memoria"],
+        "proposito": "vencimento_de_prazo"
+      },
+      "efeitos": [
+        { "papel": "handoff", "relacao": "aberto", "operacao": "-=", "campo": "um" }
+      ],
+      "significado": "O prazo do handoff chegou sem ninguém o retomar. Se ele já foi aceito, a invariante de aberto recusa o vencimento, e nada muda.",
+      "significado_dos_papeis": {
+        "handoff": "O handoff, como handoff:<id>",
+        "projeto": "O projeto do handoff, como projeto:<id>"
+      },
+      "significado_dos_dados": { "um": "1 handoff" }
     }
   ]
 }

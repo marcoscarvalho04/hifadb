@@ -3,12 +3,14 @@
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use porta::http::codificar;
 use serde_json::{Value, json};
 
-use crate::cliente::Cliente;
+use crate::cliente::{Cliente, Pedidos};
 use crate::diretorio::{Diretorio, NOME_DO_PARTICIPANTE, PROPOSITO};
+use crate::handoff::{self, Handoff};
 use crate::projeto::{self, GLOBAL};
 use crate::saneador::sanear;
 
@@ -17,6 +19,9 @@ pub const LER_PAGINA: &str = "memoria_ler_pagina";
 pub const ESCREVER_PAGINA: &str = "memoria_escrever_pagina";
 pub const RECENTES: &str = "memoria_recentes";
 pub const POR_QUE: &str = "memoria_por_que";
+pub const HANDOFF_ABRIR: &str = "memoria_handoff_abrir";
+pub const HANDOFF_ACEITAR: &str = "memoria_handoff_aceitar";
+pub const HANDOFF_LISTAR: &str = "memoria_handoff_listar";
 
 const TIPO_DO_ACONTECIMENTO: &str = "pagina_escrita";
 const TIPOS_DE_PAGINA: [&str; 6] = [
@@ -134,6 +139,42 @@ pub fn definicoes() -> Value {
                 "required": ["caminho"],
             },
         },
+        {
+            "name": HANDOFF_ABRIR,
+            "description": "Deixa um handoff no projeto: o que a próxima sessão precisa saber para retomar o trabalho. \
+                            Ele aparece no briefing das sessões seguintes até ser aceito ou vencer. Devolve o id.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "texto": {"type": "string", "description": "O que a próxima sessão precisa saber."},
+                    "prazo_segundos": {
+                        "type": "integer", "minimum": 1,
+                        "description": "Quanto tempo o handoff espera. Padrão: 7 dias.",
+                    },
+                    "projeto": projeto,
+                },
+                "required": ["texto"],
+            },
+        },
+        {
+            "name": HANDOFF_ACEITAR,
+            "description": format!(
+                "Retoma um handoff aberto: devolve o texto e o fecha. Um handoff só é aceito uma vez. {AVISO_DE_DADO}"
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "description": "O id do handoff."},
+                    "sessao": {"type": "string", "description": "Id da sessão que retoma o handoff."},
+                },
+                "required": ["id"],
+            },
+        },
+        {
+            "name": HANDOFF_LISTAR,
+            "description": format!("Lista os handoffs abertos do projeto, com id e texto. {AVISO_DE_DADO}"),
+            "inputSchema": {"type": "object", "properties": {"projeto": projeto}},
+        },
     ])
 }
 
@@ -183,6 +224,9 @@ pub fn chamar(nome: &str, argumentos: &Value, contexto: &Contexto) -> Option<Res
         ESCREVER_PAGINA => escrever_pagina,
         RECENTES => recentes,
         POR_QUE => por_que,
+        HANDOFF_ABRIR => handoff_abrir,
+        HANDOFF_ACEITAR => handoff_aceitar,
+        HANDOFF_LISTAR => handoff_listar,
         _ => return None,
     };
     Some(match ferramenta(argumentos, contexto) {
@@ -356,6 +400,66 @@ fn por_que(argumentos: &Value, contexto: &Contexto) -> Result<String, String> {
     ))
 }
 
+fn handoff_abrir(argumentos: &Value, contexto: &Contexto) -> Result<String, String> {
+    let projeto = projeto_de(argumentos, contexto);
+    let texto = obrigatorio(argumentos, "texto")?;
+    let segundos = argumentos["prazo_segundos"]
+        .as_u64()
+        .unwrap_or(handoff::PRAZO_PADRAO_SEGUNDOS)
+        .clamp(1, i64::MAX as u64 / 1_000);
+    let aberto = handoff::abrir(
+        &Memoria::abrir(contexto)?,
+        &projeto,
+        texto,
+        agora(),
+        segundos as i64 * 1_000,
+    )?;
+    Ok(format!(
+        "handoff aberto: {}\nprojeto: {projeto}\nvence em: {}",
+        aberto.id,
+        instante_iso(aberto.vence_em)
+    ))
+}
+
+fn handoff_aceitar(argumentos: &Value, contexto: &Contexto) -> Result<String, String> {
+    let id = obrigatorio(argumentos, "id")?;
+    let aceito = handoff::aceitar(
+        &Memoria::abrir(contexto)?,
+        id,
+        opcional(argumentos, "sessao"),
+        agora(),
+    )?;
+    Ok(envelope_do_handoff(&aceito))
+}
+
+fn handoff_listar(argumentos: &Value, contexto: &Contexto) -> Result<String, String> {
+    let projeto = projeto_de(argumentos, contexto);
+    let abertos = handoff::abertos(&Memoria::abrir(contexto)?, &projeto, agora())?;
+    if abertos.is_empty() {
+        return Ok(format!("nenhum handoff aberto no projeto {projeto}"));
+    }
+    Ok(abertos
+        .iter()
+        .map(envelope_do_handoff)
+        .collect::<Vec<_>>()
+        .join("\n\n"))
+}
+
+fn envelope_do_handoff(handoff: &Handoff) -> String {
+    format!(
+        "<memoria handoff=\"{}\" vence=\"{}\">\n{}\n</memoria>",
+        atributo(&handoff.id),
+        instante_iso(handoff.vence_em),
+        sem_fechamento(&handoff.texto),
+    )
+}
+
+fn agora() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
 /// Uma página como a memória a tem agora.
 struct Pagina {
     projeto: String,
@@ -414,6 +518,12 @@ struct Memoria {
     cliente: Cliente,
 }
 
+impl Pedidos for Memoria {
+    fn pedir_json(&self, metodo: &str, alvo: &str, corpo: Option<&Value>) -> Result<Value, String> {
+        self.pedir(metodo, alvo, corpo)
+    }
+}
+
 impl Memoria {
     fn abrir(contexto: &Contexto) -> Result<Memoria, String> {
         Cliente::conectar(&contexto.diretorio)
@@ -422,18 +532,7 @@ impl Memoria {
     }
 
     fn pedir(&self, metodo: &str, alvo: &str, corpo: Option<&Value>) -> Result<Value, String> {
-        let (status, resposta) = self
-            .cliente
-            .pedir(metodo, alvo, corpo)
-            .map_err(|e| format!("a memória não respondeu: {e}"))?;
-        if status == 200 {
-            return Ok(resposta);
-        }
-        let motivo = resposta["motivo"]
-            .as_str()
-            .or(resposta["erro"].as_str())
-            .map_or_else(|| resposta.to_string(), str::to_string);
-        Err(format!("a memória recusou ({status}): {motivo}"))
+        self.cliente.pedir_json(metodo, alvo, corpo)
     }
 
     /// O texto vigente de uma relação de texto ou referência.
@@ -576,14 +675,14 @@ fn envelope(pagina: &Pagina, conteudo: &str) -> String {
     )
 }
 
-fn atributo(valor: &str) -> String {
+pub fn atributo(valor: &str) -> String {
     valor
         .replace('&', "&amp;")
         .replace('"', "&quot;")
         .replace('<', "&lt;")
 }
 
-fn sem_fechamento(conteudo: &str) -> String {
+pub fn sem_fechamento(conteudo: &str) -> String {
     const FECHAMENTO: &str = "</memoria";
     // `to_ascii_lowercase` preserva o tamanho em bytes: as posições valem para o original.
     let minusculo = conteudo.to_ascii_lowercase();

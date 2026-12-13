@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use porta::Configuracao;
 use serde_json::{Value, json};
 
+use crate::briefing;
+
 /// O domínio vai dentro do binário: a memória de uma versão nunca abre com o domínio de outra.
 pub const DOMINIO: &str = include_str!("../dominio.json");
 
@@ -111,21 +113,36 @@ impl Diretorio {
         Ok(fs::read_to_string(self.token())?.trim().to_string())
     }
 
-    /// Os minutos sem pedido depois dos quais o servidor encerra: o que a configuração anterior declarou, se declarou.
-    pub fn ocioso_minutos(&self) -> f64 {
+    fn configuracao_anterior(&self) -> Value {
         fs::read(self.configuracao())
             .ok()
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-            .and_then(|c| c["ocioso_minutos"].as_f64())
+            .unwrap_or(Value::Null)
+    }
+
+    /// Os minutos sem pedido depois dos quais o servidor encerra: o que a configuração anterior declarou, se declarou.
+    pub fn ocioso_minutos(&self) -> f64 {
+        self.configuracao_anterior()["ocioso_minutos"]
+            .as_f64()
             .filter(|m| *m > 0.0)
             .unwrap_or(OCIOSO_MINUTOS_PADRAO)
     }
 
+    /// O tamanho máximo do briefing do `SessionStart`, em caracteres.
+    pub fn briefing_caracteres(&self) -> usize {
+        self.configuracao_anterior()["briefing_caracteres"]
+            .as_u64()
+            .filter(|c| *c > 0)
+            .map_or(briefing::CARACTERES_PADRAO, |c| c as usize)
+    }
+
     /// Grava o domínio embutido e a configuração da porta, e devolve a configuração. Ela é refeita a cada subida para
-    /// acompanhar o binário; só `ocioso_minutos` é mantido, porque é a única escolha do usuário.
+    /// acompanhar o binário; só `ocioso_minutos` e `briefing_caracteres` são mantidos, porque são as escolhas do
+    /// usuário.
     pub fn gerar_configuracao(&self, token: &str) -> io::Result<(Configuracao, f64)> {
         fs::write(self.dominio(), DOMINIO)?;
         let ocioso_minutos = self.ocioso_minutos();
+        let briefing_caracteres = self.briefing_caracteres();
         let texto = json!({
             "endereco": "127.0.0.1:0",
             "diretorio": self.registro(),
@@ -133,6 +150,7 @@ impl Diretorio {
             "particoes": {FONTE: 1},
             "participantes": {token: {"nome": NOME_DO_PARTICIPANTE, "propositos": [PROPOSITO]}},
             "ocioso_minutos": ocioso_minutos,
+            "briefing_caracteres": briefing_caracteres,
         });
         // A configuração carrega o token: só o dono lê.
         gravar_privado(

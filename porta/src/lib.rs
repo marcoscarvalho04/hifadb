@@ -162,6 +162,45 @@ struct Contexto {
     /// O cofre, só numa porta única (specs 53 e 54).
     cofre: Option<cofre::Cofre>,
     atividade: Arc<Atividade>,
+    /// As rotas de quem embute a porta (spec 63), pelo caminho.
+    rotas: Rotas,
+}
+
+/// Uma rota acrescentada por quem embute a porta (spec 63). Ela responde compondo as rotas da própria porta pela
+/// `Interna`, sem passar pela rede, e com a identidade e os propósitos de quem a chamou.
+pub type Rota = Arc<dyn Fn(&Pedido, &Interna) -> (u16, Value) + Send + Sync>;
+/// Caminho -> rota acrescentada. Um caminho que a porta já atende continua sendo dela.
+pub type Rotas = BTreeMap<String, Rota>;
+
+/// As rotas da porta, chamadas de dentro de uma rota acrescentada com o token de quem a chamou.
+pub struct Interna<'a> {
+    pedido: &'a Pedido,
+    contexto: &'a Contexto,
+}
+
+impl Interna<'_> {
+    /// Um pedido às rotas da porta, como se viesse pela rede: `alvo` é o caminho com a consulta.
+    pub fn pedir(&self, metodo: &str, alvo: &str, corpo: Option<&Value>) -> (u16, Value) {
+        let Some((caminho, consulta)) = http::separar_alvo(alvo) else {
+            return (400, erro("alvo com percent-encoding inválido"));
+        };
+        let cabecalhos = self
+            .pedido
+            .cabecalhos
+            .get("authorization")
+            .map(|token| HashMap::from([("authorization".to_string(), token.clone())]))
+            .unwrap_or_default();
+        let interno = Pedido {
+            metodo: metodo.to_string(),
+            caminho,
+            consulta,
+            cabecalhos,
+            corpo: corpo
+                .map(|c| serde_json::to_vec(c).unwrap_or_default())
+                .unwrap_or_default(),
+        };
+        rotear(&interno, self.contexto)
+    }
 }
 
 /// Quando chegou o último pedido: quem embute a porta decide se encerra por ociosidade (spec 60).
@@ -405,7 +444,12 @@ pub struct Porta {
 }
 
 impl Porta {
-    pub fn iniciar(mut configuracao: Configuracao) -> io::Result<Porta> {
+    pub fn iniciar(configuracao: Configuracao) -> io::Result<Porta> {
+        Porta::iniciar_com_rotas(configuracao, Rotas::new())
+    }
+
+    /// Como `iniciar`, com as rotas de quem embute a porta.
+    pub fn iniciar_com_rotas(mut configuracao: Configuracao, rotas: Rotas) -> io::Result<Porta> {
         let texto = std::fs::read_to_string(&configuracao.dominio)?;
         let dominio =
             Dominio::de_json(&texto).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
@@ -544,6 +588,7 @@ impl Porta {
             atendidas: Arc::clone(&atendidas),
             cofre,
             atividade: Arc::clone(&atividade),
+            rotas,
         });
         let _ = contexto.eu.set(Arc::downgrade(&contexto));
         let todas = Malha::nova(
@@ -1469,7 +1514,11 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
         "/semelhantes",
     ];
     if !rotas.contains(&pedido.caminho.as_str()) {
-        return Err((404, erro("rota desconhecida")));
+        let Some(rota) = contexto.rotas.get(&pedido.caminho) else {
+            return Err((404, erro("rota desconhecida")));
+        };
+        autenticar(pedido, contexto)?;
+        return Ok(rota(pedido, &Interna { pedido, contexto }));
     }
     let quem = autenticar(pedido, contexto)?;
     let escreve = matches!(
