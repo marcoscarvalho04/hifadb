@@ -533,6 +533,32 @@ fn c10_valor_novo_substitui_o_antigo() {
 }
 
 #[test]
+fn c10_valor_em_branco_tira_o_antigo_e_nao_vai_ao_servidor() {
+    let s = ServidorFalso::novo();
+    let a = ambiente(&s);
+    let p = pedidos(&a);
+    let mut entregue = pedido_de("pedido:1", &p);
+    entregue["dados"]["situacao"] = texto("  ");
+    escrever(&a, vec![entregue]);
+    em_dia(&a);
+    assert!(s.recebidos().iter().all(|t| !t.trim().is_empty()));
+    let lista = achados(
+        &a,
+        &[
+            ("texto", "aguardando pagamento"),
+            ("proposito", "atendimento"),
+        ],
+    );
+    assert!(
+        lista
+            .iter()
+            .all(|e| e["entidade"] != json!("pedido:1")
+                || e["relacao"] != json!("situacao_do_pedido")),
+        "{lista:?}"
+    );
+}
+
+#[test]
 fn c11_texto_vetorizado_nao_volta_ao_servidor() {
     let s = ServidorFalso::novo();
     let mut a = ambiente(&s);

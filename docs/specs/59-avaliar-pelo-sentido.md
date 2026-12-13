@@ -34,6 +34,8 @@ correção automática.
   rodadas anteriores continuem comparáveis.
 - **O alvo é achado pelo texto dele, não pelo nome**: ementa de proposição ou descrição de votação. A pergunta descreve
   o assunto com outras palavras; o gabarito pode pedir um passo a mais (quem é o autor, quantos votaram Sim).
+- **O alvo é a única proposição do seu tipo com aquela ementa**: emendas de plenário costumam repetir a ementa do
+  projeto, e aí a pergunta não acha uma só. O gerador recusa esse alvo.
 - **A base `rag` é o RAG comum feito com as mesmas peças**: os mesmos vetores de `/semelhantes`, os 10 primeiros, sem
   filtro de espécie, e os documentos montados pela porta. O modelo, o esforço e a ferramenta `responder` são os do
   agente.

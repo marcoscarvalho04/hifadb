@@ -247,3 +247,22 @@ e o orçamento padrão é o da decisão 6. Duas pedem spec:
    "protegido"; ler o conteúdo pela página fica fora de escopo.
 6. **A prova do navegador é um roteiro no repositório, rodado à mão** (spec 57). `porta/tests/navegador/provar57.mjs`
    precisa do Edge e de uma porta no ar, então não entra no `cargo test`.
+
+## Decisões tomadas sem gate (achar pelo sentido, specs 58–59)
+
+1. **Todo valor de texto não pessoal ganha vetor, e um vetor por texto** (spec 58). Não há marca nova no domínio. O
+   mesmo texto em várias entidades (emendas com a ementa do projeto) é vetorizado uma vez. Texto em branco não ganha
+   vetor e tira o valor antigo da relação.
+2. **O modelo fica fora da porta, num servidor local** (spec 58). `vetores/servir.py` roda o `BAAI/bge-m3` na CPU,
+   lido do cache do Hugging Face com a rede desligada. A porta só conhece o endereço (`"vetores"` no `no.json`), e o
+   núcleo só conhece `preparar` e `concluir`: não fala com a rede nem ganha dependência.
+3. **A thread dos vetores atende consultas entre um pedaço de 32 textos e outro** (spec 58). A primeira versão só
+   atendia entre voltas, e o `/saude` chegou a esperar 21 s com o índice atrasado; com pedaços, ficou entre 0,3 s e
+   1,5 s.
+4. **O C15 da spec 58 ficou não atendido, e o critério não foi mudado** (spec 58). Com "reforma tributária", nenhuma
+   ementa do IBS aparece entre as 50 primeiras; as paráfrases acham o alvo no topo. Juntar a busca por palavras com a
+   por sentido na mesma ordenação, ou mudar de modelo, é decisão do humano.
+5. **O alvo de uma pergunta por sentido é o único do seu tipo com aquela ementa** (spec 59). Quatro perguntas da
+   primeira rodada não identificavam uma emenda só e foram trocadas; as outras nove não mudaram.
+6. **A base `rag` usa o manual do agente e documentos por entidade** (spec 59). Cada documento traz a ficha (`/ler` de
+   cada relação), o valor que casou e até 20 acontecimentos ligados, cortado em 3.000 caracteres.

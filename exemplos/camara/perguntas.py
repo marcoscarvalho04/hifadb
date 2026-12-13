@@ -116,9 +116,9 @@ VOTOS = ("SELECT COUNT(*) FROM votos v JOIN objetos_votados o ON o.votacao_id = 
          "WHERE o.proposicao_id = '{alvo}' AND v.voto = '{voto}'")
 PERGUNTAS_POR_SENTIDO = [
     ("s01", "autoria",
-     "Quais deputados são autores da emenda de plenário que corrige automaticamente, pelo piso salarial, o limite de "
-     "renda de quem não precisa pagar IR?",
-     "EMP 1 => PL 81/2024", "faixa de isenção", AUTORES, None, None),
+     "Quais deputados assinaram a emenda de plenário que dá mais trinta dias para servidores dos antigos territórios "
+     "federais escolherem passar aos quadros da União?",
+     "EMP 5 => PL 1213/2024", "prazo de opção", AUTORES, None, None),
     ("s02", "autoria",
      "Quem é o autor da emenda à regulamentação da reforma tributária que torna os aplicativos e sites de vendas "
      "responsáveis pelos novos tributos sobre o consumo?",
@@ -127,13 +127,15 @@ PERGUNTAS_POR_SENTIDO = [
      "Quem propôs a emenda que só deixa o novo imposto incidir numa etapa única sobre combustíveis gasosos depois que o "
      "imposto estadual sobre circulação de mercadorias deixar de existir?",
      "EMP 464 => PLP 68/2024", "tributação monofásica", AUTORES, None, None),
-    ("s04", "autoria",
-     "Quais deputados assinaram a emenda ao regimento que trata do afastamento provisório de um parlamentar das suas "
-     "funções, como medida de urgência?",
-     "EMP 2 => PRC 32/2024", "suspensão do exercício do mandato", AUTORES, None, None),
-    ("s05", "autoria",
-     "Quais deputados assinaram a emenda de plenário sobre a clonagem de gado e de outros bichos de criação?",
-     "EMP 1 => PL 5010/2013", "clones de animais", AUTORES, None, None),
+    ("s04", "votacao",
+     "Em quantas votações nominais de 2024 foram objeto as emendas do Senado ao projeto sobre como deputados e "
+     "senadores indicam e fazem executar verbas do orçamento federal?",
+     "EMS 175/2024", "execução de emendas parlamentares", None,
+     "SELECT COUNT(DISTINCT votacao_id) FROM objetos_votados WHERE proposicao_id = '{alvo}'", "numero"),
+    ("s05", "votacao",
+     "Quantos deputados votaram Sim no substitutivo do Senado ao projeto que mexe na lei que pune agentes públicos por "
+     "desonestidade na gestão?",
+     "EMS 1269/2022", "improbidade administrativa", None, VOTOS.replace("{voto}", "Sim"), "numero"),
     ("s06", "autoria",
      "Quem apresentou a emenda que suspende por um ano as multas de motoristas que não pagaram o pedágio cobrado sem "
      "cancela?",
@@ -142,10 +144,11 @@ PERGUNTAS_POR_SENTIDO = [
      "Quem propôs, na regulamentação da reforma tributária, a emenda para aliviar os impostos sobre casas, "
      "apartamentos e terrenos?",
      "EMP 296 => PLP 68/2024", "carga tributária imobiliária", AUTORES, None, None),
-    ("s08", "autoria",
-     "Quais deputados assinaram a emenda que permite abater mais depressa o desgaste de máquinas e equipamentos novos "
-     "usados em certas atividades?",
-     "EMP 11 => PL 2/2024", "depreciação acelerada", AUTORES, None, None),
+    ("s08", "votacao",
+     "Em quantas votações nominais de 2024 entrou o substitutivo do Senado ao projeto que redefine as regras da última "
+     "etapa da educação básica?",
+     "EMS 5230/2023", "ensino médio", None,
+     "SELECT COUNT(DISTINCT votacao_id) FROM objetos_votados WHERE proposicao_id = '{alvo}'", "numero"),
     ("s09", "autoria",
      "Quais deputados propuseram incluir o campo e os pequenos produtores rurais entre as políticas que as emendas de "
      "bancada podem financiar?",
@@ -173,11 +176,18 @@ PERGUNTAS_POR_SENTIDO = [
 
 
 def alvo(banco: sqlite3.Connection, sigla: str, trecho: str) -> str:
-    """O identificador da proposição de `sigla` cuja ementa tem `trecho`: uma e só uma."""
-    linhas = banco.execute("SELECT id FROM proposicoes WHERE sigla = ? AND ementa LIKE ?",
+    """O identificador da proposição de `sigla` cuja ementa tem `trecho`: uma e só uma, e a única do seu tipo com
+    aquela ementa."""
+    linhas = banco.execute("SELECT id, ementa FROM proposicoes WHERE sigla = ? AND ementa LIKE ?",
                            (sigla, f"%{trecho}%")).fetchall()
     assert len(linhas) == 1, f"{sigla} / {trecho}: {len(linhas)} proposições"
-    return linhas[0][0]
+    id_, ementa = linhas[0]
+    # A pergunta só descreve o assunto: se outra proposição do mesmo tipo tem a mesma ementa, ela não acha uma só.
+    tipo = sigla.split()[0]
+    iguais = banco.execute("SELECT COUNT(*) FROM proposicoes WHERE ementa = ? AND sigla LIKE ?",
+                           (ementa, f"{tipo} %")).fetchone()[0]
+    assert iguais == 1, f"{sigla}: {iguais} proposições {tipo} com a mesma ementa"
+    return id_
 
 
 def gabarito_de(banco: sqlite3.Connection, id_: str, sql_entidades, sql_valor, forma) -> dict:

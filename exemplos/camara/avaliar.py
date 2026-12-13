@@ -7,6 +7,7 @@ Uso: uv run --group agente python exemplos/camara/avaliar.py [--base ecossistema
        [--conjunto sentido]    (as perguntas por sentido, exemplos/camara/perguntas_por_sentido.json; spec 59)
        [--sentido]             (a base ecossistema com a ferramenta semelhantes; spec 59)
        [--base rag]            (o RAG comum: os documentos de /semelhantes e uma chamada só ao modelo; spec 59)
+       [--so-relatorio]        (não roda nada: refaz o relatório com todas as execuções gravadas na rodada)
 
 A porta precisa estar no ar com a carga da spec 42, e `dados/camara/camara.sqlite` montado.
 """
@@ -48,6 +49,18 @@ def rodar(cliente, bases: dict, perguntas: list[dict], pasta: Path, paralelo: in
 
     with ThreadPoolExecutor(paralelo) as executor:
         return list(executor.map(uma, tarefas))
+
+
+def gravadas(pasta: Path, perguntas: list[dict]) -> list[agente.Execucao]:
+    """Todas as execuções gravadas numa rodada, de qualquer base, para as perguntas dadas."""
+    ids = {p["id"] for p in perguntas}
+    saida = []
+    for arquivo in sorted(pasta.glob("*.json")):
+        dados = json.loads(arquivo.read_text(encoding="utf-8"))
+        if dados.get("pergunta") in ids:
+            dados.pop("transcricao", None)
+            saida.append(agente.Execucao(**dados))
+    return saida
 
 
 def anteriores(rodada: str, perguntas: list[dict]) -> list[agente.Execucao]:
@@ -168,20 +181,25 @@ def main():
     args.add_argument("--sem-manual", action="store_true")
     args.add_argument("--conjunto", default="nomes", choices=sorted(CONJUNTOS))
     args.add_argument("--sentido", action="store_true")
+    args.add_argument("--so-relatorio", action="store_true")
     a = args.parse_args()
     perguntas = json.loads((Path(__file__).resolve().parent / CONJUNTOS[a.conjunto]).read_text(encoding="utf-8"))
     if a.perguntas:
         escolhidas = set(a.perguntas.split(","))
         perguntas = [p for p in perguntas if p["id"] in escolhidas]
-    bases = montar_bases(a.base, a.endereco, a.sem_manual, a.sentido)
     pasta = RAIZ / "dados" / "camara" / "rodadas" / a.rodada
-    execucoes = rodar(agente.cliente(), bases, perguntas, pasta, sem_manual=a.sem_manual)
+    if a.so_relatorio:
+        execucoes = gravadas(pasta, perguntas)
+    else:
+        bases = montar_bases(a.base, a.endereco, a.sem_manual, a.sentido)
+        execucoes = rodar(agente.cliente(), bases, perguntas, pasta, sem_manual=a.sem_manual)
     if a.anterior:
         execucoes += anteriores(a.anterior, perguntas)
     texto = relatorio(execucoes, perguntas, a.rodada, a.sem_manual, CONJUNTOS[a.conjunto])
     (pasta / "relatorio.md").write_text(texto, encoding="utf-8")
     if a.relatorio:
         a.relatorio.write_text(texto, encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8")
     print(texto)
 
 

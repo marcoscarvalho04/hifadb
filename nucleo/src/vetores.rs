@@ -167,7 +167,10 @@ impl Vetores {
             let Ok(linha) = serde_json::from_str::<Linha>(&linha?) else {
                 continue;
             };
-            if let (Some(valor), Some(vetor)) = (&linha.valor, &linha.vetor) {
+            // Um texto em branco gravado por uma versão anterior não volta ao índice.
+            if let (Some(valor), Some(vetor)) = (&linha.valor, &linha.vetor)
+                && !valor.trim().is_empty()
+            {
                 let vetor = decodificar(vetor)
                     .ok_or_else(|| invalido(format!("vetor ilegível para {}", linha.entidade)))?;
                 vetores.dimensao.get_or_insert(vetor.len());
@@ -284,7 +287,8 @@ impl Vetores {
         let mut vistos = HashSet::new();
         for linha in novas {
             let Some(valor) = &linha.valor else { continue };
-            if self.esquecidos.contains(&linha.entidade)
+            if valor.trim().is_empty()
+                || self.esquecidos.contains(&linha.entidade)
                 || esquecidos_aqui.contains(linha.entidade.as_str())
                 || self.por_texto.contains_key(valor)
                 || !vistos.insert(valor.as_str())
@@ -304,7 +308,9 @@ impl Vetores {
             self.esquecer(linha.entidade);
             return;
         };
+        // Um texto em branco não tem sentido para achar: não ganha vetor, e o valor antigo da relação sai.
         let Some(vetor) = self.por_texto.get(&valor).cloned() else {
+            self.vigentes.remove(&(linha.entidade, linha.relacao));
             return;
         };
         self.vigentes.insert(

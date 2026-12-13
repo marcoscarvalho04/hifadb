@@ -389,3 +389,11 @@ def test_spec59_c7_conjunto_sentido_e_uma_coluna_por_base(tmp_path):
 def test_spec59_sistema_da_base_com_semelhantes_e_o_do_ecossistema():
     assert agente.texto_de_sistema("ecossistema+semelhantes", False) == agente.texto_de_sistema("ecossistema", False)
     assert agente.RAG in agente.texto_de_sistema("rag", False)
+
+
+def test_spec59_c8_relatorio_junta_as_bases_gravadas_na_rodada(tmp_path):
+    for base in ("rag", "ecossistema+semelhantes"):
+        agente.gravar(agente.Execucao(pergunta="s01", base=base, acerto=True), tmp_path)
+    agente.gravar(agente.Execucao(pergunta="p01", base="rag"), tmp_path)
+    es = avaliar.gravadas(tmp_path, [{"id": "s01"}])
+    assert sorted(e.base for e in es) == ["ecossistema+semelhantes", "rag"]

@@ -3,20 +3,20 @@
     "id": "s01",
     "categoria": "autoria",
     "com_identificador": false,
-    "texto": "Quais deputados são autores da emenda de plenário que corrige automaticamente, pelo piso salarial, o limite de renda de quem não precisa pagar IR?",
+    "texto": "Quais deputados assinaram a emenda de plenário que dá mais trinta dias para servidores dos antigos territórios federais escolherem passar aos quadros da União?",
     "alvo": {
-      "entidade": "proposicao:2418733",
-      "sigla": "EMP 1 => PL 81/2024",
-      "trecho": "faixa de isenção"
+      "entidade": "proposicao:2434503",
+      "sigla": "EMP 5 => PL 1213/2024",
+      "trecho": "prazo de opção"
     },
     "sql": {
-      "entidades": "SELECT 'deputado:' || deputado_id FROM autorias WHERE proposicao_id = '2418733'",
+      "entidades": "SELECT 'deputado:' || deputado_id FROM autorias WHERE proposicao_id = '2434503'",
       "valor": null
     },
     "gabarito": {
       "entidades": [
-        "deputado:178854",
-        "deputado:220701"
+        "deputado:178835",
+        "deputado:220573"
       ]
     }
   },
@@ -62,44 +62,42 @@
   },
   {
     "id": "s04",
-    "categoria": "autoria",
+    "categoria": "votacao",
     "com_identificador": false,
-    "texto": "Quais deputados assinaram a emenda ao regimento que trata do afastamento provisório de um parlamentar das suas funções, como medida de urgência?",
+    "texto": "Em quantas votações nominais de 2024 foram objeto as emendas do Senado ao projeto sobre como deputados e senadores indicam e fazem executar verbas do orçamento federal?",
     "alvo": {
-      "entidade": "proposicao:2439899",
-      "sigla": "EMP 2 => PRC 32/2024",
-      "trecho": "suspensão do exercício do mandato"
+      "entidade": "proposicao:2470097",
+      "sigla": "EMS 175/2024",
+      "trecho": "execução de emendas parlamentares"
     },
     "sql": {
-      "entidades": "SELECT 'deputado:' || deputado_id FROM autorias WHERE proposicao_id = '2439899'",
-      "valor": null
+      "entidades": null,
+      "valor": "SELECT COUNT(DISTINCT votacao_id) FROM objetos_votados WHERE proposicao_id = '2470097'"
     },
     "gabarito": {
-      "entidades": [
-        "deputado:204536",
-        "deputado:220576"
-      ]
+      "valor": {
+        "numero": 3
+      }
     }
   },
   {
     "id": "s05",
-    "categoria": "autoria",
+    "categoria": "votacao",
     "com_identificador": false,
-    "texto": "Quais deputados assinaram a emenda de plenário sobre a clonagem de gado e de outros bichos de criação?",
+    "texto": "Quantos deputados votaram Sim no substitutivo do Senado ao projeto que mexe na lei que pune agentes públicos por desonestidade na gestão?",
     "alvo": {
-      "entidade": "proposicao:2462570",
-      "sigla": "EMP 1 => PL 5010/2013",
-      "trecho": "clones de animais"
+      "entidade": "proposicao:2405720",
+      "sigla": "EMS 1269/2022",
+      "trecho": "improbidade administrativa"
     },
     "sql": {
-      "entidades": "SELECT 'deputado:' || deputado_id FROM autorias WHERE proposicao_id = '2462570'",
-      "valor": null
+      "entidades": null,
+      "valor": "SELECT COUNT(*) FROM votos v JOIN objetos_votados o ON o.votacao_id = v.votacao_id WHERE o.proposicao_id = '2405720' AND v.voto = 'Sim'"
     },
     "gabarito": {
-      "entidades": [
-        "deputado:178835",
-        "deputado:178986"
-      ]
+      "valor": {
+        "numero": 343
+      }
     }
   },
   {
@@ -144,23 +142,22 @@
   },
   {
     "id": "s08",
-    "categoria": "autoria",
+    "categoria": "votacao",
     "com_identificador": false,
-    "texto": "Quais deputados assinaram a emenda que permite abater mais depressa o desgaste de máquinas e equipamentos novos usados em certas atividades?",
+    "texto": "Em quantas votações nominais de 2024 entrou o substitutivo do Senado ao projeto que redefine as regras da última etapa da educação básica?",
     "alvo": {
-      "entidade": "proposicao:2422000",
-      "sigla": "EMP 11 => PL 2/2024",
-      "trecho": "depreciação acelerada"
+      "entidade": "proposicao:2443626",
+      "sigla": "EMS 5230/2023",
+      "trecho": "ensino médio"
     },
     "sql": {
-      "entidades": "SELECT 'deputado:' || deputado_id FROM autorias WHERE proposicao_id = '2422000'",
-      "valor": null
+      "entidades": null,
+      "valor": "SELECT COUNT(DISTINCT votacao_id) FROM objetos_votados WHERE proposicao_id = '2443626'"
     },
     "gabarito": {
-      "entidades": [
-        "deputado:204374",
-        "deputado:220534"
-      ]
+      "valor": {
+        "numero": 2
+      }
     }
   },
   {

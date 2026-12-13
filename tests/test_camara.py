@@ -488,3 +488,20 @@ def test_spec59_c3_alvo_achado_por_um_trecho_que_a_pergunta_nao_traz():
         trecho = p["alvo"]["trecho"]
         assert trecho and _normal(trecho) not in _normal(p["texto"]), p["id"]
         assert p["alvo"]["entidade"].split(":", 1)[1] in (p["sql"]["entidades"] or p["sql"]["valor"])
+
+
+def test_spec59_c3_alvo_e_o_unico_do_seu_tipo_com_aquela_ementa():
+    banco = RAIZ / "dados" / "camara" / "camara.sqlite"
+    if not banco.exists():
+        pytest.skip("dados/camara/camara.sqlite não montado")
+    conexao = sqlite3.connect(banco)
+    for p in _por_sentido():
+        tipo = p["alvo"]["sigla"].split()[0]
+        id_ = p["alvo"]["entidade"].split(":", 1)[1]
+        iguais = conexao.execute(
+            "SELECT COUNT(*) FROM proposicoes WHERE sigla LIKE ? AND ementa = "
+            "(SELECT ementa FROM proposicoes WHERE id = ?)", (f"{tipo} %", id_)).fetchone()[0]
+        assert iguais == 1, p["id"]
+    import perguntas as gerador
+    with pytest.raises(AssertionError, match="mesma ementa"):
+        gerador.alvo(conexao, "EMP 11 => PL 2/2024", "depreciação acelerada")
