@@ -287,3 +287,12 @@ consolidação chama o `claude` ou o `codex` já instalados.
 | 65-memoria-sentido-no-binario | Embeddings dentro do binário (candle), busca palavra + sentido por RRF | 64 |
 | 66-memoria-consolidar | Páginas duráveis escritas por `claude -p` ou `codex exec`, sem chave de API | 63 |
 | 67-memoria-avaliacao | Perguntas com gabarito ao Claude Code com e sem a memória | 65, 66 |
+
+### Leitura do lote 60–67 (tensões com implementação que atende os dois lados)
+
+1. **61 C3 contra 63, 64 e 65.** A 61 lista cinco ferramentas, e as specs seguintes acrescentam outras
+   (`memoria_handoff_*`, `memoria_restaurar`, `memoria_semelhantes`). Resolução: `tools/list` contém as cinco da 61;
+   as ferramentas das specs seguintes se somam a elas, e nenhuma é retirada.
+2. **60 C13 contra 65 C1.** A configuração gerada não declara `vetores`, e a 65 vetoriza dentro do processo.
+   Resolução: o vetorizador dentro do processo é entregue à porta pelo código do binário `memoria`, e não pela chave
+   `vetores` da configuração. A configuração gerada continua sem `vetores`, `nos`, `replica_de` e `arrendamento`.
