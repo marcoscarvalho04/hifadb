@@ -266,3 +266,24 @@ e o orçamento padrão é o da decisão 6. Duas pedem spec:
    primeira rodada não identificavam uma emenda só e foram trocadas; as outras nove não mudaram.
 6. **A base `rag` usa o manual do agente e documentos por entidade** (spec 59). Cada documento traz a ficha (`/ler` de
    cada relação), o valor que casou e até 20 acontecimentos ligados, cortado em 3.000 caracteres.
+
+## Sétima etapa: memória para agentes (specs 60–67)
+
+O ecossistema vira a base de uma memória de longo prazo para o Claude Code: um binário `memoria`, compilado na própria
+máquina, com servidor local sob demanda, ferramentas MCP, captura pelos hooks, briefing e handoffs, esquecimento,
+busca pelo sentido dentro do binário e consolidação por um executor de linha de comando.
+
+Decisões do humano (2026-12-13): o cliente é o Claude Code; a máquina de uso é um MacBook, onde o projeto é
+recompilado; a memória fica só nessa máquina, sem sincronizar; a primeira versão não usa modelo de linguagem, e a
+consolidação chama o `claude` ou o `codex` já instalados.
+
+| Spec | O que entrega | Depende de |
+|---|---|---|
+| 60-memoria-servidor-local | Binário `memoria`, domínio, servidor único por diretório, sob demanda e com fim por ociosidade | 56 |
+| 61-memoria-ferramentas-mcp | `memoria mcp` em stdio: buscar, ler, escrever, recentes, por-que | 60 |
+| 62-memoria-captura | `memoria hook`: sessões e observações pelos hooks, saneador, fila, instalação | 61 |
+| 63-memoria-briefing-e-handoff | Briefing no `SessionStart`, handoffs aceitos uma vez só pelo núcleo | 62 |
+| 64-memoria-esquecimento | Acessos, arquivamento, vencimento, esquecimento de sessão pelo cofre | 63 |
+| 65-memoria-sentido-no-binario | Embeddings dentro do binário (candle), busca palavra + sentido por RRF | 64 |
+| 66-memoria-consolidar | Páginas duráveis escritas por `claude -p` ou `codex exec`, sem chave de API | 63 |
+| 67-memoria-avaliacao | Perguntas com gabarito ao Claude Code com e sem a memória | 65, 66 |
