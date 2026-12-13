@@ -11,4 +11,9 @@ nucleo = { path = "../nucleo" }
 cofre = { path = "../cofre" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-ureq = { version = "2", default-features = false, features = ["tls"] }
+ureq = { version = "2", default-features = false }
+
+[features]
+default = ["tls"]
+# O HTTPS do arrendamento no GCS (spec 33). Sem ele, a porta não depende de compilador C para o alvo (spec 60).
+tls = ["ureq/tls"]

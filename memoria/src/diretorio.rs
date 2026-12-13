@@ -1,0 +1,199 @@
+//! O diretório da memória: onde ele fica, o token, as permissões e a configuração da porta gerada a cada subida.
+
+use std::ffi::OsString;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use porta::Configuracao;
+use serde_json::{Value, json};
+
+/// O domínio vai dentro do binário: a memória de uma versão nunca abre com o domínio de outra.
+pub const DOMINIO: &str = include_str!("../dominio.json");
+
+pub const NOME_DO_PARTICIPANTE: &str = "memoria";
+pub const PROPOSITO: &str = "lembrar";
+pub const FONTE: &str = "memoria";
+pub const OCIOSO_MINUTOS_PADRAO: f64 = 30.0;
+
+/// Os bytes do token, antes de virarem hexadecimal.
+const BYTES_DO_TOKEN: usize = 32;
+
+/// `MEMORIA_DIR` quando existe; senão `~/.memoria`.
+pub fn resolver(memoria_dir: Option<OsString>, casa: Option<PathBuf>) -> io::Result<PathBuf> {
+    match (memoria_dir, casa) {
+        (Some(dir), _) if !dir.is_empty() => Ok(PathBuf::from(dir)),
+        (_, Some(casa)) => Ok(casa.join(".memoria")),
+        _ => Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "sem MEMORIA_DIR e sem pasta pessoal: não há onde guardar a memória",
+        )),
+    }
+}
+
+pub fn do_ambiente() -> io::Result<PathBuf> {
+    resolver(std::env::var_os("MEMORIA_DIR"), std::env::home_dir())
+}
+
+/// Os arquivos de um diretório da memória.
+#[derive(Clone, Debug)]
+pub struct Diretorio {
+    pub raiz: PathBuf,
+}
+
+impl Diretorio {
+    pub fn new(raiz: PathBuf) -> Diretorio {
+        Diretorio { raiz }
+    }
+
+    pub fn trava(&self) -> PathBuf {
+        self.raiz.join("trava")
+    }
+
+    pub fn token(&self) -> PathBuf {
+        self.raiz.join("token")
+    }
+
+    pub fn servidor(&self) -> PathBuf {
+        self.raiz.join("servidor.json")
+    }
+
+    pub fn log(&self) -> PathBuf {
+        self.raiz.join("servidor.log")
+    }
+
+    pub fn configuracao(&self) -> PathBuf {
+        self.raiz.join("configuracao.json")
+    }
+
+    fn dominio(&self) -> PathBuf {
+        self.raiz.join("dominio.json")
+    }
+
+    fn registro(&self) -> PathBuf {
+        self.raiz.join("registro")
+    }
+
+    /// Cria o diretório, só do dono em unix (0700).
+    pub fn preparar(&self) -> io::Result<()> {
+        fs::create_dir_all(&self.raiz)?;
+        restringir_diretorio(&self.raiz)
+    }
+
+    /// O token do diretório, criado na primeira vez.
+    pub fn token_ou_criar(&self) -> io::Result<String> {
+        match fs::read_to_string(self.token()) {
+            Ok(token) => return Ok(token.trim().to_string()),
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            Err(_) => {}
+        }
+        let token = hex(&cofre::bytes_aleatorios::<BYTES_DO_TOKEN>());
+        gravar_privado(&self.token(), token.as_bytes())?;
+        Ok(token)
+    }
+
+    pub fn ler_token(&self) -> io::Result<String> {
+        Ok(fs::read_to_string(self.token())?.trim().to_string())
+    }
+
+    /// Os minutos sem pedido depois dos quais o servidor encerra: o que a configuração anterior declarou, se declarou.
+    pub fn ocioso_minutos(&self) -> f64 {
+        fs::read(self.configuracao())
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .and_then(|c| c["ocioso_minutos"].as_f64())
+            .filter(|m| *m > 0.0)
+            .unwrap_or(OCIOSO_MINUTOS_PADRAO)
+    }
+
+    /// Grava o domínio embutido e a configuração da porta, e devolve a configuração. Ela é refeita a cada subida para
+    /// acompanhar o binário; só `ocioso_minutos` é mantido, porque é a única escolha do usuário.
+    pub fn gerar_configuracao(&self, token: &str) -> io::Result<(Configuracao, f64)> {
+        fs::write(self.dominio(), DOMINIO)?;
+        let ocioso_minutos = self.ocioso_minutos();
+        let texto = json!({
+            "endereco": "127.0.0.1:0",
+            "diretorio": self.registro(),
+            "dominio": self.dominio(),
+            "particoes": {FONTE: 1},
+            "participantes": {token: {"nome": NOME_DO_PARTICIPANTE, "propositos": [PROPOSITO]}},
+            "ocioso_minutos": ocioso_minutos,
+        });
+        // A configuração carrega o token: só o dono lê.
+        gravar_privado(
+            &self.configuracao(),
+            serde_json::to_string_pretty(&texto)?.as_bytes(),
+        )?;
+        let configuracao = Configuracao::de_arquivo(&self.configuracao())?;
+        Ok((configuracao, ocioso_minutos))
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Grava num temporário criado já só do dono (0600 em unix) e troca de uma vez: o conteúdo nunca fica legível a
+/// outros, nem pela metade.
+pub fn gravar_privado(caminho: &Path, conteudo: &[u8]) -> io::Result<()> {
+    let temporario = caminho.with_extension("tmp");
+    let _ = fs::remove_file(&temporario);
+    let mut opcoes = OpenOptions::new();
+    opcoes.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opcoes.mode(0o600);
+    }
+    let mut arquivo: File = opcoes.open(&temporario)?;
+    arquivo.write_all(conteudo)?;
+    arquivo.sync_all()?;
+    fs::rename(&temporario, caminho)
+}
+
+#[cfg(unix)]
+fn restringir_diretorio(caminho: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(caminho, fs::Permissions::from_mode(0o700))
+}
+
+#[cfg(not(unix))]
+fn restringir_diretorio(_: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    /// C4: com `MEMORIA_DIR`, é ele.
+    #[test]
+    fn c4_memoria_dir_vale_quando_existe() {
+        let dir = resolver(Some("/tmp/x".into()), Some("/home/a".into())).unwrap();
+        assert_eq!(dir, PathBuf::from("/tmp/x"));
+    }
+
+    /// C4: sem `MEMORIA_DIR`, é `~/.memoria`.
+    #[test]
+    fn c4_sem_memoria_dir_e_a_pasta_pessoal() {
+        let dir = resolver(None, Some("/home/a".into())).unwrap();
+        assert_eq!(dir, PathBuf::from("/home/a").join(".memoria"));
+    }
+
+    /// C5: o token tem 32 bytes aleatórios e não muda depois de criado.
+    #[test]
+    fn c5_token_de_32_bytes_criado_uma_vez() {
+        let raiz = std::env::temp_dir().join(format!("memoria-token-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&raiz);
+        let d = Diretorio::new(raiz.clone());
+        d.preparar().unwrap();
+        let token = d.token_ou_criar().unwrap();
+        assert_eq!(token.len(), 2 * BYTES_DO_TOKEN);
+        assert!(token.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(d.token_ou_criar().unwrap(), token);
+        let outro = Diretorio::new(raiz.join("outro"));
+        outro.preparar().unwrap();
+        assert_ne!(outro.token_ou_criar().unwrap(), token);
+        let _ = fs::remove_dir_all(&raiz);
+    }
+}

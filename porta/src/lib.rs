@@ -161,6 +161,33 @@ struct Contexto {
     atendidas: Arc<Atendidas>,
     /// O cofre, só numa porta única (specs 53 e 54).
     cofre: Option<cofre::Cofre>,
+    atividade: Arc<Atividade>,
+}
+
+/// Quando chegou o último pedido: quem embute a porta decide se encerra por ociosidade (spec 60).
+struct Atividade {
+    inicio: Instant,
+    /// Milissegundos desde `inicio` até o último pedido.
+    ultimo_pedido: AtomicU64,
+}
+
+impl Atividade {
+    fn nova() -> Atividade {
+        Atividade {
+            inicio: Instant::now(),
+            ultimo_pedido: AtomicU64::new(0),
+        }
+    }
+
+    fn registrar(&self) {
+        let agora = self.inicio.elapsed().as_millis() as u64;
+        self.ultimo_pedido.fetch_max(agora, Ordering::Relaxed);
+    }
+
+    fn ociosa_ha(&self) -> Duration {
+        let ultimo = Duration::from_millis(self.ultimo_pedido.load(Ordering::Relaxed));
+        self.inicio.elapsed().saturating_sub(ultimo)
+    }
 }
 
 /// Os contadores do agrupamento desde que o nó subiu (spec 39, ARQUITETURA 15, questão 1).
@@ -371,6 +398,7 @@ pub struct Porta {
     vetores: Option<Sender<PedidoDeVetores>>,
     parando: Arc<AtomicBool>,
     atendidas: Arc<Atendidas>,
+    atividade: Arc<Atividade>,
     aceitador: Option<JoinHandle<()>>,
     decisor: Option<JoinHandle<()>>,
     auxiliares: Vec<JoinHandle<()>>,
@@ -480,6 +508,7 @@ impl Porta {
         let endereco = ouvinte.local_addr()?;
         let cliente = Arc::new(http::Cliente::novo());
         let atendidas = Arc::new(Atendidas::default());
+        let atividade = Arc::new(Atividade::nova());
         if let Some(origem) = configuracao.replica_de.clone() {
             let (ordens, papel, parando) = (ordens.clone(), papel.clone(), Arc::clone(&parando));
             let cliente = Arc::clone(&cliente);
@@ -514,6 +543,7 @@ impl Porta {
             cliente,
             atendidas: Arc::clone(&atendidas),
             cofre,
+            atividade: Arc::clone(&atividade),
         });
         let _ = contexto.eu.set(Arc::downgrade(&contexto));
         let todas = Malha::nova(
@@ -603,6 +633,7 @@ impl Porta {
             vetores,
             parando,
             atendidas,
+            atividade,
             aceitador: Some(aceitador),
             decisor: Some(decisor),
             auxiliares,
@@ -611,6 +642,11 @@ impl Porta {
 
     pub fn endereco(&self) -> SocketAddr {
         self.endereco
+    }
+
+    /// Há quanto tempo não chega pedido nenhum, ou, sem pedido algum, há quanto tempo a porta subiu.
+    pub fn ociosa_ha(&self) -> Duration {
+        self.atividade.ociosa_ha()
     }
 
     /// Para de aceitar conexões; o decisor responde o que já chegou e fecha o ecossistema.
@@ -935,7 +971,11 @@ fn atender_conexao(conexao: TcpStream, contexto: &Contexto) {
     };
     let mut leitor = BufReader::new(conexao);
     loop {
-        let (status, corpo, fechar) = match http::ler_pedido(&mut leitor) {
+        let lido = http::ler_pedido(&mut leitor);
+        if lido.is_ok() {
+            contexto.atividade.registrar();
+        }
+        let (status, corpo, fechar) = match lido {
             // Parando, o nó não responde: quem chamou leva o pedido à réplica (spec 32).
             Ok(_) if contexto.atendidas.parando.load(Ordering::SeqCst) => return,
             // A página do visualizador não pede token: os dados que ela mostra, sim (spec 57).

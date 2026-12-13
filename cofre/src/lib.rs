@@ -118,6 +118,14 @@ fn associados(titular: &str, referencia: &str, finalidade: &str) -> String {
     format!("{titular}|{referencia}|{finalidade}")
 }
 
+/// Bytes da fonte de aleatoriedade do sistema, a mesma das chaves do cofre: quem precisa de um segredo (o token da
+/// memória, spec 60) não traz outra dependência para isso.
+pub fn bytes_aleatorios<const N: usize>() -> [u8; N] {
+    let mut bytes = [0u8; N];
+    OsRng.fill_bytes(&mut bytes);
+    bytes
+}
+
 fn gravar_atomicamente(caminho: &Path, conteudo: &[u8]) -> io::Result<()> {
     let temporario = caminho.with_extension("tmp");
     let mut arquivo = File::create(&temporario)?;

@@ -1,0 +1,197 @@
+{
+  "fontes": {
+    "memoria": {}
+  },
+  "propositos": {
+    "lembrar": ["comum"]
+  },
+  "especies": {
+    "projeto": {
+      "significado": "Um projeto em que os agentes trabalham, pelo remoto do git sem o host (git@github.com:a/b.git é projeto:a/b) ou, sem remoto, pelo nome da pasta. projeto:_global é reservado ao que vale para todos os projetos",
+      "rotulo": "nome"
+    },
+    "sessao": {
+      "significado": "Uma sessão de trabalho de um agente num projeto, pelo id da sessão do Claude Code",
+      "rotulo": "resumo"
+    },
+    "pagina": {
+      "significado": "Uma página de memória de um projeto, como pagina:<projeto>/<caminho>: nota, decisão, regra, armadilha, procedimento ou o resumo de uma sessão",
+      "rotulo": "titulo"
+    },
+    "observacao": {
+      "significado": "Uma observação capturada durante uma sessão, como observacao:<sessao>/<n>. O conteúdo é pessoal e fica no cofre",
+      "rotulo": "evento"
+    },
+    "handoff": {
+      "significado": "Um repasse de trabalho deixado num projeto para a próxima sessão retomar",
+      "rotulo": "texto_do_handoff"
+    }
+  },
+  "relacoes": [
+    {
+      "nome": "nome",
+      "significado": "Nome legível do projeto",
+      "tipo": "texto",
+      "dona": "memoria"
+    },
+    {
+      "nome": "raiz",
+      "significado": "Pasta raiz do projeto na máquina, onde o agente trabalhou por último",
+      "tipo": "texto",
+      "dona": "memoria"
+    },
+    {
+      "nome": "projeto",
+      "significado": "O projeto a que a sessão, a página ou o handoff pertence",
+      "tipo": { "referencia": "projeto" },
+      "dona": "memoria"
+    },
+    {
+      "nome": "inicio",
+      "significado": "Quando a sessão começou",
+      "tipo": "instante",
+      "dona": "memoria"
+    },
+    {
+      "nome": "fim",
+      "significado": "Quando a sessão terminou",
+      "tipo": "instante",
+      "dona": "memoria"
+    },
+    {
+      "nome": "resumo",
+      "significado": "O que a sessão fez, em poucas linhas",
+      "tipo": "texto",
+      "dona": "memoria",
+      "perfil_de_uso": "textual"
+    },
+    {
+      "nome": "estado_da_sessao",
+      "significado": "Situação da sessão: aberta, encerrada ou interrompida",
+      "tipo": "texto",
+      "dona": "memoria"
+    },
+    {
+      "nome": "caminho",
+      "significado": "Caminho da página dentro do projeto, como decisoes/banco",
+      "tipo": "texto",
+      "dona": "memoria"
+    },
+    {
+      "nome": "titulo",
+      "significado": "Título da página",
+      "tipo": "texto",
+      "dona": "memoria",
+      "perfil_de_uso": "textual"
+    },
+    {
+      "nome": "corpo",
+      "significado": "Texto da página, em markdown",
+      "tipo": "texto",
+      "dona": "memoria",
+      "perfil_de_uso": "textual"
+    },
+    {
+      "nome": "tipo_da_pagina",
+      "significado": "Que página é: nota, decisao, regra, armadilha, procedimento ou sessao",
+      "tipo": "texto",
+      "dona": "memoria"
+    },
+    {
+      "nome": "fixada",
+      "significado": "A página fixada aparece antes das outras e nunca é arquivada por desuso",
+      "tipo": "booleano",
+      "dona": "memoria"
+    },
+    {
+      "nome": "expira",
+      "significado": "Quando a página deixa de valer",
+      "tipo": "instante",
+      "dona": "memoria"
+    },
+    {
+      "nome": "acessos",
+      "significado": "Quantas vezes a página foi lida",
+      "tipo": { "quantia": "acessos" },
+      "dona": "memoria"
+    },
+    {
+      "nome": "sessao",
+      "significado": "A sessão em que a observação foi capturada",
+      "tipo": { "referencia": "sessao" },
+      "dona": "memoria"
+    },
+    {
+      "nome": "evento",
+      "significado": "O gancho do Claude Code que produziu a observação, como PostToolUse",
+      "tipo": "texto",
+      "dona": "memoria"
+    },
+    {
+      "nome": "ferramenta",
+      "significado": "A ferramenta usada no evento observado, se houve uma",
+      "tipo": "texto",
+      "dona": "memoria"
+    },
+    {
+      "nome": "origem",
+      "significado": "Quem produziu a observação: o agente, o usuário ou o sistema",
+      "tipo": "texto",
+      "dona": "memoria"
+    },
+    {
+      "nome": "conteudo",
+      "significado": "O conteúdo saneado da observação. É conteúdo pessoal: no grafo fica a referência ao cofre",
+      "tipo": "texto",
+      "dona": "memoria",
+      "pessoal": true
+    },
+    {
+      "nome": "texto_do_handoff",
+      "significado": "O que a próxima sessão precisa saber para retomar o trabalho",
+      "tipo": "texto",
+      "dona": "memoria",
+      "perfil_de_uso": "textual"
+    },
+    {
+      "nome": "aberto",
+      "significado": "Se o handoff ainda espera ser retomado: 1 aberto, 0 retomado ou vencido",
+      "tipo": { "quantia": "handoff" },
+      "dona": "memoria",
+      "invariantes": [
+        {
+          "nome": "aberto_nunca_negativo",
+          "texto": "aberto nunca fica negativo.",
+          "comparacao": ">=",
+          "limite": { "t": "quantia", "q": 0, "u": "handoff" }
+        }
+      ]
+    },
+    {
+      "nome": "prazo",
+      "significado": "Até quando o handoff espera ser retomado",
+      "tipo": "instante",
+      "dona": "memoria"
+    }
+  ],
+  "tipos": [
+    {
+      "nome": "projeto_registrado",
+      "fonte": "memoria",
+      "papeis": ["projeto"],
+      "ancora": "projeto",
+      "permissao": {
+        "texto": "Só a memória registra projetos.",
+        "autores": ["memoria"],
+        "proposito": "lembrar"
+      },
+      "efeitos": [
+        { "papel": "projeto", "relacao": "nome", "operacao": "=", "campo": "nome" },
+        { "papel": "projeto", "relacao": "raiz", "operacao": "=", "campo": "raiz" }
+      ],
+      "significado": "Um projeto visto pela memória: o nome e a pasta onde o agente trabalha.",
+      "significado_dos_papeis": { "projeto": "O projeto, como projeto:<id>" },
+      "significado_dos_dados": { "nome": "Nome legível do projeto", "raiz": "Pasta raiz do projeto na máquina" }
+    }
+  ]
+}
