@@ -2,6 +2,7 @@
 name = "cofre"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 description = "Cofre por titular e finalidade, e o leitor de esquecimento"
 publish = false
 

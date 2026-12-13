@@ -3,6 +3,7 @@ name = "ecossistema"
 version = "0.1.0"
 description = "Protótipo do núcleo de partição do ecossistema de informação"
 requires-python = ">=3.12"
+license = "MIT"
 dependencies = []
 
 [dependency-groups]

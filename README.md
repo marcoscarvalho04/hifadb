@@ -191,3 +191,7 @@ O Rust usa o linker MSVC e precisa das bibliotecas x64 do Visual Studio (compone
 
 No terminal do Windows, acentos numa URL passada ao `curl` podem sair na codificação do console, e a porta recusa o
 pedido como malformado. Codifique os parâmetros em UTF-8, ou faça o pedido a partir de um script.
+
+## Licença
+
+Distribuído sob a licença MIT. Veja [LICENSE](LICENSE).

@@ -2,6 +2,7 @@
 name = "porta"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 description = "Porta do ecossistema: HTTP/1.1 com JSON, identidade, propósito e lotes de chamadores concorrentes"
 publish = false
 
