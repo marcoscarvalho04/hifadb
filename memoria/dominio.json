@@ -192,6 +192,38 @@
       "significado": "Um projeto visto pela memória: o nome e a pasta onde o agente trabalha.",
       "significado_dos_papeis": { "projeto": "O projeto, como projeto:<id>" },
       "significado_dos_dados": { "nome": "Nome legível do projeto", "raiz": "Pasta raiz do projeto na máquina" }
+    },
+    {
+      "nome": "pagina_escrita",
+      "fonte": "memoria",
+      "papeis": ["pagina", "projeto"],
+      "ancora": "pagina",
+      "permissao": {
+        "texto": "Só a memória escreve páginas.",
+        "autores": ["memoria"],
+        "proposito": "lembrar"
+      },
+      "efeitos": [
+        { "papel": "pagina", "relacao": "projeto", "operacao": "=", "campo": "projeto" },
+        { "papel": "pagina", "relacao": "caminho", "operacao": "=", "campo": "caminho" },
+        { "papel": "pagina", "relacao": "titulo", "operacao": "=", "campo": "titulo" },
+        { "papel": "pagina", "relacao": "corpo", "operacao": "=", "campo": "corpo" },
+        { "papel": "pagina", "relacao": "tipo_da_pagina", "operacao": "=", "campo": "tipo" }
+      ],
+      "significado": "Uma página escrita ou reescrita. Cada escrita é uma versão: a anterior continua no registro.",
+      "significado_dos_papeis": {
+        "pagina": "A página, como pagina:<projeto>/<caminho>",
+        "projeto": "O projeto da página, como projeto:<id>"
+      },
+      "significado_dos_dados": {
+        "projeto": "Referência ao projeto da página",
+        "caminho": "Caminho da página dentro do projeto",
+        "titulo": "Título da página",
+        "corpo": "Texto da página, em markdown",
+        "tipo": "nota, decisao, regra, armadilha, procedimento ou sessao",
+        "agente": "Quem escreveu a versão: o cliente MCP, como claude-code",
+        "sessao": "A sessão em que a versão foi escrita, quando o agente a informa"
+      }
     }
   ]
 }

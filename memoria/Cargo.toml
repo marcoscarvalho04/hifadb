@@ -10,8 +10,7 @@ publish = false
 # Sem `tls`: o arrendamento no GCS não serve a um usuário só, e o HTTPS dele exigiria compilador C para o alvo.
 porta = { path = "../porta", default-features = false }
 cofre = { path = "../cofre" }
+# A mesma separação em palavras do índice de busca, para achar o trecho de uma página.
+nucleo = { path = "../nucleo" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-
-[dev-dependencies]
-nucleo = { path = "../nucleo" }

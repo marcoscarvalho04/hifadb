@@ -1,8 +1,12 @@
 //! `memoria servir`: o servidor do diretório da memória. `memoria estado`: o que há nele, subindo o servidor se
-//! preciso.
+//! preciso. `memoria mcp`: as ferramentas da memória para o Claude Code. `memoria instalar --mcp`: o registro delas.
 
 mod cliente;
 mod diretorio;
+mod ferramentas;
+mod instalar;
+mod mcp;
+mod projeto;
 mod servidor;
 
 use std::io;
@@ -12,11 +16,23 @@ use serde_json::{Map, Value, json};
 
 use cliente::Cliente;
 use diretorio::{Diretorio, PROPOSITO};
+use ferramentas::Contexto;
 use servidor::Falha;
 
-const USO: &str = "uso: memoria <servir | estado>";
+const USO: &str = "uso: memoria <servir | estado | mcp | instalar --mcp [--sim]>";
+
+/// O agente de cada escrita até o cliente MCP dizer o próprio nome no `initialize`.
+const AGENTE_DESCONHECIDO: &str = "desconhecido";
 
 fn main() -> ExitCode {
+    let argumentos: Vec<String> = std::env::args().skip(1).collect();
+    let Some(subcomando) = argumentos.first() else {
+        eprintln!("{USO}");
+        return ExitCode::from(2);
+    };
+    if subcomando == "instalar" {
+        return instalar::instalar(&argumentos[1..]);
+    }
     let diretorio = match diretorio::do_ambiente() {
         Ok(raiz) => Diretorio::new(raiz),
         Err(e) => {
@@ -24,12 +40,29 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match std::env::args().nth(1).as_deref() {
-        Some("servir") => servir(&diretorio),
-        Some("estado") => estado(&diretorio),
+    match subcomando.as_str() {
+        "servir" => servir(&diretorio),
+        "estado" => estado(&diretorio),
+        "mcp" => mcp(diretorio),
         _ => {
             eprintln!("{USO}");
             ExitCode::from(2)
+        }
+    }
+}
+
+fn mcp(diretorio: Diretorio) -> ExitCode {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());
+    let contexto = Contexto {
+        diretorio,
+        projeto: projeto::do_diretorio(&cwd),
+        agente: AGENTE_DESCONHECIDO.into(),
+    };
+    match mcp::servir(io::stdin().lock(), io::stdout().lock(), contexto) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("memoria mcp encerrou: {e}");
+            ExitCode::FAILURE
         }
     }
 }

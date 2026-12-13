@@ -207,7 +207,8 @@ pub fn alvo(pedido: &Pedido) -> String {
     alvo
 }
 
-pub(crate) fn codificar(texto: &str, caminho: bool) -> String {
+/// Um texto em percent-encoding, para ir no caminho (`caminho`, que mantém `/`) ou num valor da consulta.
+pub fn codificar(texto: &str, caminho: bool) -> String {
     let mut saida = String::with_capacity(texto.len());
     for b in texto.bytes() {
         if b.is_ascii_alphanumeric()
