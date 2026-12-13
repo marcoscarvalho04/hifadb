@@ -28,6 +28,12 @@ busca junta palavra e sentido numa ordenação só.
   dentro dos seus prazos.
 - [ ] **C13** `[performance]` — Vetorizar 100 textos de 200 caracteres leva menos de 10 s na máquina de
   desenvolvimento. O tempo no Mac fica registrado na medição.
+- [ ] **C14** `[performance]` — `memoria_escrever_pagina` e os hooks não esperam a vetorização. A página é aceita na
+  hora, a busca por palavra já a acha, e a busca por sentido passa a achá-la quando o índice alcança o fluxo
+  (`atraso.vetores` em `memoria estado`).
+- [ ] **C15** `[performance]` — A vetorização usa no máximo `sentido.threads` threads (padrão: metade dos núcleos,
+  no mínimo 1). Em unix, a thread de vetores roda com prioridade reduzida (`nice` 10), para não disputar a CPU com o
+  uso da máquina.
 
 ## Contrato técnico
 - **O modelo padrão é o `intfloat/multilingual-e5-small`** (384 dimensões, multilíngue, cerca de 470 MB em
