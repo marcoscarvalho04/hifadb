@@ -4,6 +4,9 @@ Uso: uv run --group agente python exemplos/camara/avaliar.py [--base ecossistema
        [--rodada nome] [--relatorio docs/medicoes/<data>-agente.md] [--endereco 127.0.0.1:7400]
        [--anterior <rodada>]   (põe as execuções do ecossistema daquela rodada ao lado, para comparar; spec 47)
        [--sem-manual]          (os agentes sem o texto escrito à mão sobre os dados; spec 52)
+       [--conjunto sentido]    (as perguntas por sentido, exemplos/camara/perguntas_por_sentido.json; spec 59)
+       [--sentido]             (a base ecossistema com a ferramenta semelhantes; spec 59)
+       [--base rag]            (o RAG comum: os documentos de /semelhantes e uma chamada só ao modelo; spec 59)
 
 A porta precisa estar no ar com a carga da spec 42, e `dados/camara/camara.sqlite` montado.
 """
@@ -17,9 +20,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agente  # noqa: E402
-from ferramentas import Ecossistema, Sqlite  # noqa: E402
+from ferramentas import Ecossistema, Rag, Sqlite  # noqa: E402
 
 RAIZ = Path(__file__).resolve().parents[2]
+# Os conjuntos de perguntas: as da spec 47, com nomes, e as por sentido, da spec 59.
+CONJUNTOS = {"nomes": "perguntas.json", "sentido": "perguntas_por_sentido.json"}
 # Claude Sonnet 5.5, dólares por milhão de tokens.
 PRECO = {"entrada": 2.00, "saida": 10.00, "cache_lido": 0.10, "cache_gravado": 2.50}
 
@@ -59,7 +64,8 @@ def anteriores(rodada: str, perguntas: list[dict]) -> list[agente.Execucao]:
     return saida
 
 
-def relatorio(execucoes: list[agente.Execucao], perguntas: list[dict], rodada: str, sem_manual: bool = False) -> str:
+def relatorio(execucoes: list[agente.Execucao], perguntas: list[dict], rodada: str, sem_manual: bool = False,
+              arquivo: str = CONJUNTOS["nomes"]) -> str:
     por_id = {p["id"]: p for p in perguntas}
     bases = sorted({e.base for e in execucoes})
     linhas = [
@@ -68,7 +74,7 @@ def relatorio(execucoes: list[agente.Execucao], perguntas: list[dict], rodada: s
         f"Gerado por `exemplos/camara/avaliar.py` (spec 43), rodada `{rodada}`. Modelo `{agente.MODELO}`, esforço "
         f"`{agente.ESFORCO}`, até {agente.MAXIMO_DE_CHAMADAS} chamadas de ferramenta por pergunta, resultados cortados "
         f"em {20_000} caracteres. {len(perguntas)} perguntas com gabarito calculado no SQLite "
-        "(`exemplos/camara/perguntas.json`); a correção compara entidades e valor, sem outro modelo julgando. As "
+        f"(`exemplos/camara/{arquivo}`); a correção compara entidades e valor, sem outro modelo julgando. As "
         "transcrições ficam em `dados/camara/rodadas/`.",
         "",
         *(["**Sem manual** (spec 52): os agentes não recebem o texto escrito à mão sobre os dados. O do ecossistema "
@@ -110,33 +116,69 @@ def relatorio(execucoes: list[agente.Execucao], perguntas: list[dict], rodada: s
                            f"{'✅' if e.acerto else '❌'} {len(e.chamadas)} ch., {e.segundos:.0f} s")
         linhas.append(f"| {p['id']} | {p['categoria']} | {'sim' if p['com_identificador'] else 'não'} | "
                       + " | ".join(celulas) + " |")
+    linhas += textos_dos_semelhantes(execucoes, perguntas)
     return "\n".join(linhas) + "\n"
+
+
+def textos_dos_semelhantes(execucoes: list[agente.Execucao], perguntas: list[dict]) -> list[str]:
+    """Pergunta a pergunta, com que textos cada base chamou `semelhantes` (spec 59, C10)."""
+    bases = sorted({e.base for e in execucoes if any(c["ferramenta"] == "semelhantes" for c in e.chamadas)}
+                   | {e.base for e in execucoes if e.base == "rag" or e.base.endswith("+semelhantes")})
+    if not bases:
+        return []
+    linhas = ["", "## Os textos dados a `semelhantes`", "",
+              "| Pergunta | " + " | ".join(bases) + " |", "|---|" + "---|" * len(bases)]
+    for p in perguntas:
+        celulas = []
+        for b in bases:
+            e = next((e for e in execucoes if e.base == b and e.pergunta == p["id"]), None)
+            textos = [] if e is None else [c["entrada"].get("texto", "") for c in e.chamadas
+                                            if c["ferramenta"] == "semelhantes"]
+            celulas.append("—" if e is None else ("não chamou" if not textos else
+                           "; ".join(f"“{t.replace('|', '/')}”" for t in textos)))
+        linhas.append(f"| {p['id']} | " + " | ".join(celulas) + " |")
+    return linhas
+
+
+def montar_bases(escolha: str, endereco: str, sem_manual: bool = False, sentido: bool = False) -> dict:
+    nomes = ["ecossistema", "sqlite"] if escolha == "ambas" else escolha.split(",")
+    desconhecidas = set(nomes) - {"ecossistema", "sqlite", "rag"}
+    if desconhecidas:
+        raise SystemExit(f"base desconhecida: {', '.join(sorted(desconhecidas))}")
+    bases = {}
+    for nome in nomes:
+        if nome == "ecossistema":
+            bases["ecossistema+semelhantes" if sentido else "ecossistema"] = Ecossistema(endereco, sem_manual, sentido)
+        elif nome == "sqlite":
+            bases["sqlite"] = Sqlite(RAIZ / "dados" / "camara" / "camara.sqlite")
+        else:
+            bases["rag"] = Rag(endereco)
+    return bases
 
 
 def main():
     args = argparse.ArgumentParser()
-    args.add_argument("--base", default="ambas", choices=["ambas", "ecossistema", "sqlite"])
+    args.add_argument("--base", default="ambas",
+                      help="ambas, ou uma lista separada por vírgula de ecossistema, sqlite e rag")
     args.add_argument("--perguntas")
     args.add_argument("--rodada", default=datetime.now().strftime("%Y%m%d-%H%M%S"))
     args.add_argument("--relatorio", type=Path)
     args.add_argument("--endereco", default="127.0.0.1:7400")
     args.add_argument("--anterior")
     args.add_argument("--sem-manual", action="store_true")
+    args.add_argument("--conjunto", default="nomes", choices=sorted(CONJUNTOS))
+    args.add_argument("--sentido", action="store_true")
     a = args.parse_args()
-    perguntas = json.loads((Path(__file__).resolve().parent / "perguntas.json").read_text(encoding="utf-8"))
+    perguntas = json.loads((Path(__file__).resolve().parent / CONJUNTOS[a.conjunto]).read_text(encoding="utf-8"))
     if a.perguntas:
         escolhidas = set(a.perguntas.split(","))
         perguntas = [p for p in perguntas if p["id"] in escolhidas]
-    bases = {}
-    if a.base in ("ambas", "ecossistema"):
-        bases["ecossistema"] = Ecossistema(a.endereco, a.sem_manual)
-    if a.base in ("ambas", "sqlite"):
-        bases["sqlite"] = Sqlite(RAIZ / "dados" / "camara" / "camara.sqlite")
+    bases = montar_bases(a.base, a.endereco, a.sem_manual, a.sentido)
     pasta = RAIZ / "dados" / "camara" / "rodadas" / a.rodada
     execucoes = rodar(agente.cliente(), bases, perguntas, pasta, sem_manual=a.sem_manual)
     if a.anterior:
         execucoes += anteriores(a.anterior, perguntas)
-    texto = relatorio(execucoes, perguntas, a.rodada, a.sem_manual)
+    texto = relatorio(execucoes, perguntas, a.rodada, a.sem_manual, CONJUNTOS[a.conjunto])
     (pasta / "relatorio.md").write_text(texto, encoding="utf-8")
     if a.relatorio:
         a.relatorio.write_text(texto, encoding="utf-8")

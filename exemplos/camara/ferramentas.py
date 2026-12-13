@@ -75,6 +75,37 @@ DOMINIO = {
 }
 
 
+SEMELHANTES = {
+    "name": "semelhantes",
+    "description": (
+        "Acha as entidades pelo sentido de um texto, e não pelas palavras (GET /semelhantes): compara o texto com os "
+        "valores de texto (nome, sigla, ementa, descrição) por vetores de um modelo de linguagem. Serve para quando "
+        "você sabe do que a coisa trata, mas não as palavras que ela usa (ex.: semelhantes('armazenar gás carbônico no "
+        "subsolo', especie='proposicao')). Devolve as entidades da mais à menos semelhante, cada uma uma vez, com o "
+        "valor que casou, a `semelhanca` (de -1 a 1) e o `rotulo`. `especie` restringe a uma espécie (deputado, "
+        "proposicao, votacao, fornecedor:pj); `maximo` (padrão 10, até 50). Semelhança alta não é prova: confira o "
+        "valor antes de usar a entidade."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "texto": {"type": "string"},
+            "especie": {"type": "string"},
+            "maximo": {"type": "integer"},
+        },
+        "required": ["texto"],
+        "additionalProperties": False,
+    },
+    "strict": True,
+}
+
+# O RAG comum (spec 59): os documentos são as entidades que `/semelhantes` traz para a pergunta, cada uma com os
+# acontecimentos que a citam.
+DOCUMENTOS_DO_RAG = 10
+ACONTECIMENTOS_POR_DOCUMENTO = 20
+CARACTERES_POR_DOCUMENTO = 3_000
+
+
 class Ecossistema:
     """A porta do ecossistema: `buscar`, `ler`, `por_que`, `atravessar`, `agregar`; sem manual, também `dominio`."""
 
@@ -197,13 +228,15 @@ class Ecossistema:
         "strict": True,
     })
 
-    def __init__(self, endereco: str, sem_manual: bool = False):
+    def __init__(self, endereco: str, sem_manual: bool = False, sentido: bool = False):
         import http.client
 
         host, porta = endereco.rsplit(":", 1)
         self._conexao = lambda: http.client.HTTPConnection(host, int(porta), timeout=60)
         if sem_manual:
             self.definicoes = [DOMINIO, *type(self).definicoes]
+        if sentido:
+            self.definicoes = [*self.definicoes, SEMELHANTES]
 
     def _pedir(self, metodo: str, caminho: str, corpo=None) -> tuple[int, object]:
         conexao = self._conexao()
@@ -232,6 +265,12 @@ class Ecossistema:
                 if entrada.get(campo):
                     parametros[campo] = entrada[campo]
             status, corpo = self._pedir("GET", f"/buscar?{urllib.parse.urlencode(parametros)}")
+        elif nome == "semelhantes":
+            parametros = {"texto": entrada["texto"], "proposito": PROPOSITO}
+            for campo in ("especie", "maximo"):
+                if entrada.get(campo):
+                    parametros[campo] = entrada[campo]
+            status, corpo = self._pedir("GET", f"/semelhantes?{urllib.parse.urlencode(parametros)}")
         elif nome == "agregar":
             parametros = {"relacao": entrada["relacao"], "proposito": PROPOSITO}
             for campo in ("ordem", "valor", "entidades", "maximo"):
@@ -257,6 +296,57 @@ class Ecossistema:
             return f"ferramenta desconhecida: {nome}", True
         texto = json.dumps(legivel(corpo), ensure_ascii=False)
         return cortar(texto if status == 200 else f"status {status}: {texto}"), status != 200
+
+
+class Rag:
+    """O RAG comum (spec 59): busca pelo sentido da pergunta e entrega os documentos ao modelo, que responde sem
+    ferramentas. As peças são as do ecossistema: os vetores de `/semelhantes` e as travessias da porta."""
+
+    definicoes: list = []
+
+    def __init__(self, endereco: str):
+        self.porta = Ecossistema(endereco)
+        self._relacoes: list[str] | None = None
+
+    def relacoes(self) -> list[str]:
+        """As relações do domínio, para montar a ficha de cada entidade."""
+        if self._relacoes is None:
+            _, dominio = self.porta._pedir("GET", "/dominio")
+            self._relacoes = [r["nome"] for r in dominio["relacoes"]]
+        return self._relacoes
+
+    def ficha(self, entidade: str) -> dict:
+        """Os valores vigentes da entidade: as relações que ela tem, lidas uma a uma."""
+        valores = {}
+        for relacao in self.relacoes():
+            consulta = urllib.parse.urlencode({"entidade": entidade, "relacao": relacao, "proposito": PROPOSITO})
+            status, corpo = self.porta._pedir("GET", f"/ler?{consulta}")
+            if status == 200 and corpo.get("valor") is not None:
+                valores[relacao] = corpo["valor"]
+        return valores
+
+    def documentos(self, texto: str) -> tuple[str, dict]:
+        """O contexto da pergunta, e a chamada a `semelhantes` que o trouxe, para o registro da execução."""
+        consulta = urllib.parse.urlencode({"texto": texto, "proposito": PROPOSITO, "maximo": DOCUMENTOS_DO_RAG})
+        status, corpo = self.porta._pedir("GET", f"/semelhantes?{consulta}")
+        chamada = {"ferramenta": "semelhantes", "entrada": {"texto": texto, "maximo": DOCUMENTOS_DO_RAG},
+                   "erro": status != 200}
+        if status != 200:
+            return f"(a busca pelo sentido falhou: {status} {corpo})", chamada
+        partes = []
+        for achado in corpo["semelhantes"]:
+            entidade = achado["entidade"]
+            _, ligado = self.porta._pedir("POST", "/atravessar", {
+                "origem": entidade, "saltos": 1, "detalhe": True, "proposito": PROPOSITO,
+                "acontecimentos": ACONTECIMENTOS_POR_DOCUMENTO})
+            cabecalho = (f"## {entidade} — {legivel(achado['rotulo'])}\n"
+                         f"Achado por {achado['relacao']}: {achado['valor']}\n"
+                         f"Ficha: {json.dumps(legivel(self.ficha(entidade)), ensure_ascii=False)}\n"
+                         "Ligações: ")
+            corpo_do_documento = json.dumps(legivel(ligado), ensure_ascii=False)
+            partes.append((cabecalho + corpo_do_documento)[:CARACTERES_POR_DOCUMENTO])
+        chamada["caracteres"] = sum(len(p) for p in partes)
+        return "\n\n".join(partes), chamada
 
 
 class Sqlite:

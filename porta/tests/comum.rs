@@ -75,6 +75,7 @@ impl Ambiente {
             limiar_de_cotas: 500,
             regiao: None,
             residencia: BTreeMap::new(),
+            vetores: None,
         };
         ajustar(&mut configuracao);
         let porta = Porta::iniciar(configuracao.clone()).unwrap();

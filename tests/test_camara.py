@@ -435,3 +435,56 @@ def test_spec56_c11_camara_declara_as_especies(porta):
     assert status == 200, corpo
     salles = next(e for e in corpo["entidades"] if e["entidade"] == SALLES)
     assert salles["rotulo"] == {"t": "texto", "v": "Ricardo Salles"}
+
+
+# Spec 59-avaliar-pelo-sentido: as perguntas por sentido não trazem o que as acharia pelas palavras.
+def _por_sentido():
+    return json.loads((RAIZ / "exemplos" / "camara" / "perguntas_por_sentido.json").read_text(encoding="utf-8"))
+
+
+def _normal(texto):
+    import unicodedata
+    return unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode().lower()
+
+
+def test_spec59_c1_doze_perguntas_ou_mais_com_gabarito():
+    perguntas = _por_sentido()
+    assert len(perguntas) >= 12
+    assert [p["id"] for p in perguntas] == [f"s{i:02}" for i in range(1, len(perguntas) + 1)]
+    for p in perguntas:
+        assert p["gabarito"].get("entidades") or p["gabarito"].get("valor"), p["id"]
+        assert p["sql"]["entidades"] or p["sql"]["valor"], p["id"]
+
+
+def test_spec59_c1_gabaritos_recalculados_no_sqlite_sao_os_gravados():
+    banco = RAIZ / "dados" / "camara" / "camara.sqlite"
+    if not banco.exists():
+        pytest.skip("dados/camara/camara.sqlite não montado")
+    import perguntas as gerador
+    assert gerador.gabaritos_por_sentido(sqlite3.connect(banco)) == _por_sentido()
+
+
+def test_spec59_c2_sem_identificador_nome_ou_sigla():
+    banco = RAIZ / "dados" / "camara" / "camara.sqlite"
+    conexao = sqlite3.connect(banco) if banco.exists() else None
+    for p in _por_sentido():
+        texto = _normal(p["texto"])
+        proibidos = [p["alvo"]["entidade"], p["alvo"]["entidade"].split(":", 1)[1], *p["gabarito"].get("entidades", [])]
+        # A sigla do alvo e a da proposição principal ("PL 81/2024" em "EMP 1 => PL 81/2024").
+        proibidos += [parte.strip() for parte in p["alvo"]["sigla"].split("=>")]
+        if conexao:
+            for entidade in p["gabarito"].get("entidades", []):
+                id_ = entidade.split(":", 1)[1]
+                nome = conexao.execute("SELECT nome FROM deputados WHERE id = ?", (id_,)).fetchone()
+                if nome:
+                    proibidos.append(nome[0])
+        for proibido in proibidos:
+            assert _normal(proibido) not in texto, (p["id"], proibido)
+
+
+def test_spec59_c3_alvo_achado_por_um_trecho_que_a_pergunta_nao_traz():
+    for p in _por_sentido():
+        assert p["alvo"]["entidade"].startswith("proposicao:")
+        trecho = p["alvo"]["trecho"]
+        assert trecho and _normal(trecho) not in _normal(p["texto"]), p["id"]
+        assert p["alvo"]["entidade"].split(":", 1)[1] in (p["sql"]["entidades"] or p["sql"]["valor"])

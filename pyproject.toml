@@ -10,6 +10,11 @@ agente = [
     "anthropic>=2.18.0",
 ]
 dev = ["pytest>=8"]
+# O servidor de vetores (spec 58): o modelo roda na CPU, a partir do cache local.
+vetores = [
+    "torch>=2.5",
+    "transformers>=4.45",
+]
 
 [build-system]
 requires = ["hatchling"]

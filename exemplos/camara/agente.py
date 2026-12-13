@@ -105,7 +105,18 @@ fornecedor:pj:49914912000168); na resposta, use sempre o prefixo.
 }
 
 
+# O RAG comum (spec 59): o modelo recebe os documentos achados pelo sentido da pergunta e responde numa chamada só.
+RAG = """\
+Abaixo da pergunta vêm os documentos que uma busca pelo sentido achou para ela: cada um é uma entidade, com o valor que
+casou e os acontecimentos ligados a ela. Você não tem outras ferramentas além de `responder`: responda com o que está
+nos documentos.
+"""
+
+
 def texto_de_sistema(base_nome: str, sem_manual: bool) -> str:
+    if base_nome == "rag":
+        return DOMINIO + "\n" + RAG
+    base_nome = base_nome.removesuffix("+semelhantes")
     if sem_manual:
         return COMO_RESPONDER + "\n" + SEM_MANUAL[base_nome]
     return DOMINIO + "\n" + BASES[base_nome]
@@ -175,6 +186,13 @@ def responder(cliente, base_nome: str, base, pergunta: dict, sem_manual: bool = 
     sistema = [{"type": "text", "text": texto_de_sistema(base_nome, sem_manual)}]
     mensagens = [{"role": "user", "content": pergunta["texto"]}]
     inicio = time.monotonic()
+    if base_nome == "rag":
+        # Uma chamada só: os documentos vão junto da pergunta, e a única ferramenta é `responder`.
+        comeco = time.monotonic()
+        contexto, chamada = base.documentos(pergunta["texto"])
+        chamada["segundos"] = round(time.monotonic() - comeco, 3)
+        execucao.chamadas.append(chamada)
+        mensagens = [{"role": "user", "content": f"{pergunta['texto']}\n\n# Documentos\n\n{contexto}"}]
     while True:
         resposta = cliente.beta.messages.create(
             model=MODELO,
@@ -194,6 +212,12 @@ def responder(cliente, base_nome: str, base, pergunta: dict, sem_manual: bool = 
         execucao.tokens_gravados_no_cache += uso.cache_creation_input_tokens or 0
         mensagens.append({"role": "assistant", "content": resposta.content})
         execucao.parada = resposta.stop_reason
+        if base_nome == "rag":
+            for bloco in resposta.content:
+                if bloco.type == "tool_use" and bloco.name == "responder":
+                    execucao.resposta = {"entidades": list(bloco.input.get("entidades", [])),
+                                         "valor": bloco.input.get("valor", "")}
+            break
         if resposta.stop_reason == "pause_turn":
             continue
         usos = [b for b in resposta.content if b.type == "tool_use"]

@@ -1,6 +1,7 @@
 """As perguntas da avaliação do agente e os seus gabaritos, calculados no SQLite (spec 43).
 
-Uso: python exemplos/camara/perguntas.py   (grava exemplos/camara/perguntas.json)
+Uso: python exemplos/camara/perguntas.py
+       (grava exemplos/camara/perguntas.json e exemplos/camara/perguntas_por_sentido.json, da spec 59)
 
 Cada pergunta traz a consulta que dá o gabarito. Metade nomeia a entidade de partida pelo identificador
 (`deputado:<id>`, `votacao:<id>`); a outra metade só por nomes, como uma pessoa perguntaria.
@@ -106,18 +107,109 @@ PERGUNTAS = [
 ]
 
 
+# As perguntas por sentido (spec 59): cada uma descreve o assunto de uma proposição com outras palavras, sem o nome,
+# a sigla nem o identificador dela. O alvo é achado no SQLite pela sigla e por um trecho literal da ementa, que a
+# pergunta não traz; o gabarito parte dele.
+# (id, categoria, texto, sigla do alvo, trecho da ementa, sql_das_entidades, sql_do_valor, forma_do_valor)
+AUTORES = "SELECT 'deputado:' || deputado_id FROM autorias WHERE proposicao_id = '{alvo}'"
+VOTOS = ("SELECT COUNT(*) FROM votos v JOIN objetos_votados o ON o.votacao_id = v.votacao_id "
+         "WHERE o.proposicao_id = '{alvo}' AND v.voto = '{voto}'")
+PERGUNTAS_POR_SENTIDO = [
+    ("s01", "autoria",
+     "Quais deputados são autores da emenda de plenário que corrige automaticamente, pelo piso salarial, o limite de "
+     "renda de quem não precisa pagar IR?",
+     "EMP 1 => PL 81/2024", "faixa de isenção", AUTORES, None, None),
+    ("s02", "autoria",
+     "Quem é o autor da emenda à regulamentação da reforma tributária que torna os aplicativos e sites de vendas "
+     "responsáveis pelos novos tributos sobre o consumo?",
+     "EMP 748 => PLP 68/2024", "plataformas digitais", AUTORES, None, None),
+    ("s03", "autoria",
+     "Quem propôs a emenda que só deixa o novo imposto incidir numa etapa única sobre combustíveis gasosos depois que o "
+     "imposto estadual sobre circulação de mercadorias deixar de existir?",
+     "EMP 464 => PLP 68/2024", "tributação monofásica", AUTORES, None, None),
+    ("s04", "autoria",
+     "Quais deputados assinaram a emenda ao regimento que trata do afastamento provisório de um parlamentar das suas "
+     "funções, como medida de urgência?",
+     "EMP 2 => PRC 32/2024", "suspensão do exercício do mandato", AUTORES, None, None),
+    ("s05", "autoria",
+     "Quais deputados assinaram a emenda de plenário sobre a clonagem de gado e de outros bichos de criação?",
+     "EMP 1 => PL 5010/2013", "clones de animais", AUTORES, None, None),
+    ("s06", "autoria",
+     "Quem apresentou a emenda que suspende por um ano as multas de motoristas que não pagaram o pedágio cobrado sem "
+     "cancela?",
+     "EMP 1 => PL 7452/2010", "livre passagem", AUTORES, None, None),
+    ("s07", "autoria",
+     "Quem propôs, na regulamentação da reforma tributária, a emenda para aliviar os impostos sobre casas, "
+     "apartamentos e terrenos?",
+     "EMP 296 => PLP 68/2024", "carga tributária imobiliária", AUTORES, None, None),
+    ("s08", "autoria",
+     "Quais deputados assinaram a emenda que permite abater mais depressa o desgaste de máquinas e equipamentos novos "
+     "usados em certas atividades?",
+     "EMP 11 => PL 2/2024", "depreciação acelerada", AUTORES, None, None),
+    ("s09", "autoria",
+     "Quais deputados propuseram incluir o campo e os pequenos produtores rurais entre as políticas que as emendas de "
+     "bancada podem financiar?",
+     "EMP 13 => PLP 175/2024", "agricultura familiar", AUTORES, None, None),
+    ("s10", "votacao",
+     "Em quantas votações nominais de 2024 foram objeto as emendas do Senado ao projeto que trata de guardar gás "
+     "carbônico no subsolo e de combustíveis menos poluentes?",
+     "EMS 528/2020", "estocagem geológica", None,
+     "SELECT COUNT(DISTINCT votacao_id) FROM objetos_votados WHERE proposicao_id = '{alvo}'", "numero"),
+    ("s11", "votacao",
+     "Em que data a Câmara votou as emendas do Senado ao programa que financia a troca por fontes de energia mais "
+     "limpas?",
+     "EMS 327/2021", "Transição Energética", None,
+     "SELECT substr(v.data, 1, 10) FROM votacoes v JOIN objetos_votados o ON o.votacao_id = v.id "
+     "WHERE o.proposicao_id = '{alvo}'", "data"),
+    ("s12", "votacao",
+     "Quantos deputados votaram Sim na votação das emendas do Senado ao projeto que flexibiliza compras e obras "
+     "públicas para socorrer regiões em situação de desastre?",
+     "EMS 3117/2024", "medidas excepcionais para a aquisição", None, VOTOS.replace("{voto}", "Sim"), "numero"),
+    ("s13", "votacao",
+     "Quantos deputados votaram Não no projeto de lei de conversão que restringe o uso de créditos ganhos na Justiça "
+     "contra a Receita para abater tributos?",
+     "PLV 1/2024", "compensação tributária", None, VOTOS.replace("{voto}", "Não"), "numero"),
+]
+
+
+def alvo(banco: sqlite3.Connection, sigla: str, trecho: str) -> str:
+    """O identificador da proposição de `sigla` cuja ementa tem `trecho`: uma e só uma."""
+    linhas = banco.execute("SELECT id FROM proposicoes WHERE sigla = ? AND ementa LIKE ?",
+                           (sigla, f"%{trecho}%")).fetchall()
+    assert len(linhas) == 1, f"{sigla} / {trecho}: {len(linhas)} proposições"
+    return linhas[0][0]
+
+
+def gabarito_de(banco: sqlite3.Connection, id_: str, sql_entidades, sql_valor, forma) -> dict:
+    gabarito: dict = {}
+    if sql_entidades:
+        gabarito["entidades"] = sorted({linha[0] for linha in banco.execute(sql_entidades)})
+        assert gabarito["entidades"], f"{id_}: gabarito sem entidades"
+    if sql_valor:
+        linhas = banco.execute(sql_valor).fetchall()
+        assert len(linhas) == 1 and linhas[0][0] is not None, f"{id_}: o valor precisa ser uma linha só"
+        v = linhas[0][0]
+        gabarito["valor"] = {forma: round(v, 2) if forma == "numero" else v}
+    return gabarito
+
+
+def gabaritos_por_sentido(banco: sqlite3.Connection) -> list[dict]:
+    saida = []
+    for id_, categoria, texto, sigla, trecho, sql_entidades, sql_valor, forma in PERGUNTAS_POR_SENTIDO:
+        proposicao = alvo(banco, sigla, trecho)
+        sql_entidades = sql_entidades and sql_entidades.replace("{alvo}", proposicao)
+        sql_valor = sql_valor and sql_valor.replace("{alvo}", proposicao)
+        saida.append({"id": id_, "categoria": categoria, "com_identificador": False, "texto": texto,
+                      "alvo": {"entidade": f"proposicao:{proposicao}", "sigla": sigla, "trecho": trecho},
+                      "sql": {"entidades": sql_entidades, "valor": sql_valor},
+                      "gabarito": gabarito_de(banco, id_, sql_entidades, sql_valor, forma)})
+    return saida
+
+
 def gabaritos(banco: sqlite3.Connection) -> list[dict]:
     saida = []
     for id_, categoria, com_id, texto, sql_entidades, sql_valor, forma in PERGUNTAS:
-        gabarito: dict = {}
-        if sql_entidades:
-            gabarito["entidades"] = sorted({linha[0] for linha in banco.execute(sql_entidades)})
-            assert gabarito["entidades"], f"{id_}: gabarito sem entidades"
-        if sql_valor:
-            linhas = banco.execute(sql_valor).fetchall()
-            assert len(linhas) == 1 and linhas[0][0] is not None, f"{id_}: o valor precisa ser uma linha só"
-            v = linhas[0][0]
-            gabarito["valor"] = {forma: round(v, 2) if forma == "numero" else v}
+        gabarito = gabarito_de(banco, id_, sql_entidades, sql_valor, forma)
         saida.append({"id": id_, "categoria": categoria, "com_identificador": com_id, "texto": texto,
                       "sql": {"entidades": sql_entidades, "valor": sql_valor}, "gabarito": gabarito})
     return saida
@@ -125,10 +217,14 @@ def gabaritos(banco: sqlite3.Connection) -> list[dict]:
 
 def main():
     banco = sqlite3.connect(RAIZ / "dados" / "camara" / "camara.sqlite")
+    pasta = Path(__file__).resolve().parent
     perguntas = gabaritos(banco)
-    destino = Path(__file__).resolve().parent / "perguntas.json"
-    destino.write_text(json.dumps(perguntas, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    for p in perguntas:
+    (pasta / "perguntas.json").write_text(json.dumps(perguntas, ensure_ascii=False, indent=2) + "\n",
+                                          encoding="utf-8", newline="\n")
+    por_sentido = gabaritos_por_sentido(banco)
+    (pasta / "perguntas_por_sentido.json").write_text(json.dumps(por_sentido, ensure_ascii=False, indent=2) + "\n",
+                                                      encoding="utf-8", newline="\n")
+    for p in perguntas + por_sentido:
         g = p["gabarito"]
         print(p["id"], len(g.get("entidades", [])), "entidades", g.get("valor", ""))
 

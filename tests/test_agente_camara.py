@@ -297,3 +297,95 @@ def test_spec52_c11_relatorio_diz_sem_manual():
     e = agente.Execucao(pergunta="p01", base="sqlite")
     assert "Sem manual" in avaliar.relatorio([e], [p], "r", sem_manual=True)
     assert "Sem manual" not in avaliar.relatorio([e], [p], "r")
+
+
+# Spec 59-avaliar-pelo-sentido: a ferramenta semelhantes, a base rag e o relatório, sem chamar o modelo.
+class PortaComSemelhantes:
+    """Uma porta falsa que guarda os pedidos e responde /semelhantes e /atravessar."""
+
+    def __init__(self):
+        self.pedidos = []
+
+    def __call__(self, metodo, caminho, corpo=None):
+        self.pedidos.append((metodo, caminho, corpo))
+        if caminho == "/dominio":
+            return 200, {"relacoes": [{"nome": "sigla"}, {"nome": "nome"}]}
+        if caminho.startswith("/ler?"):
+            return 200, {"valor": {"t": "texto", "v": "EMP 7"} if "relacao=sigla" in caminho else None}
+        if caminho.startswith("/semelhantes"):
+            achados = [{"entidade": f"proposicao:{i}", "relacao": "ementa", "valor": f"ementa {i}",
+                        "semelhanca": 0.9 - i / 100, "rotulo": f"EMP {i}"} for i in range(10)]
+            return 200, {"semelhantes": achados}
+        return 200, {"entidades": [corpo["origem"]], "acontecimentos": [{"tipo": "autoria"}]}
+
+
+def test_spec59_c4_sentido_acrescenta_semelhantes_com_o_proposito():
+    assert "semelhantes" not in {d["name"] for d in ferramentas.Ecossistema("127.0.0.1:1").definicoes}
+    eco = ferramentas.Ecossistema("127.0.0.1:1", sentido=True)
+    assert "semelhantes" in {d["name"] for d in eco.definicoes}
+    falsa = PortaComSemelhantes()
+    eco._pedir = falsa
+    texto, erro = eco.executar("semelhantes", {"texto": "gás no subsolo", "especie": "proposicao"})
+    metodo, caminho, _ = falsa.pedidos[0]
+    assert not erro and metodo == "GET" and caminho.startswith("/semelhantes?")
+    assert "proposito=consultar" in caminho and "especie=proposicao" in caminho and "proposicao:0" in texto
+
+
+def test_spec59_c5_rag_uma_chamada_so_e_a_unica_ferramenta_e_responder():
+    rag = ferramentas.Rag("127.0.0.1:1")
+    rag.porta._pedir = PortaComSemelhantes()
+    cliente = ClienteFalso([mensagem(chamada("a", "responder", {"entidades": ["partido:NOVO"], "valor": ""}))])
+    e = agente.responder(cliente, "rag", rag, PERGUNTA)
+    assert len(cliente.pedidos) == 1
+    assert [t["name"] for t in cliente.pedidos[0]["tools"]] == ["responder"]
+    assert e.acerto and e.chamadas[0]["ferramenta"] == "semelhantes"
+
+
+def test_spec59_c5_rag_sem_responder_nao_tem_segunda_chamada():
+    rag = ferramentas.Rag("127.0.0.1:1")
+    rag.porta._pedir = PortaComSemelhantes()
+    cliente = ClienteFalso([mensagem(Bloco(type="text", text="não sei"), parada="end_turn"),
+                            mensagem(chamada("b", "responder", {"entidades": [], "valor": ""}))])
+    e = agente.responder(cliente, "rag", rag, PERGUNTA)
+    assert len(cliente.pedidos) == 1 and e.resposta is None and not e.acerto
+
+
+def test_spec59_c6_contexto_do_rag_sao_as_10_primeiras_com_as_ligacoes():
+    rag = ferramentas.Rag("127.0.0.1:1")
+    falsa = PortaComSemelhantes()
+    rag.porta._pedir = falsa
+    cliente = ClienteFalso([mensagem(chamada("a", "responder", {"entidades": [], "valor": ""}))])
+    agente.responder(cliente, "rag", rag, PERGUNTA)
+    _, consulta, _ = falsa.pedidos[0]
+    assert "maximo=10" in consulta and "especie" not in consulta
+    travessias = [corpo for metodo, caminho, corpo in falsa.pedidos if caminho == "/atravessar"]
+    assert [t["origem"] for t in travessias] == [f"proposicao:{i}" for i in range(10)]
+    assert all(t["proposito"] == "consultar" and t["detalhe"] for t in travessias)
+    conteudo = cliente.pedidos[0]["messages"][0]["content"]
+    assert conteudo.startswith(PERGUNTA["texto"])
+    for i in range(10):
+        assert f"## proposicao:{i} — EMP {i}" in conteudo
+    assert '"autoria"' in conteudo
+    # A ficha: as relações que a entidade tem, e só elas.
+    assert 'Ficha: {"sigla": {"t": "texto", "v": "EMP 7"}}' in conteudo
+
+
+def test_spec59_c7_conjunto_sentido_e_uma_coluna_por_base(tmp_path):
+    assert avaliar.CONJUNTOS["sentido"] == "perguntas_por_sentido.json"
+    bases = avaliar.montar_bases("rag,ecossistema,sqlite", "127.0.0.1:1", sentido=True)
+    assert set(bases) == {"rag", "ecossistema+semelhantes", "sqlite"}
+    p = [{"id": "s01", "categoria": "autoria", "com_identificador": False, "texto": "?", "gabarito": {}}]
+    es = [agente.Execucao(pergunta="s01", base=b, acerto=True,
+                          chamadas=[{"ferramenta": "semelhantes", "entrada": {"texto": f"texto de {b}"}}])
+          for b in ("rag", "ecossistema", "ecossistema+semelhantes", "sqlite")]
+    es[1].chamadas = []
+    texto = avaliar.relatorio(es, p, "r", arquivo="perguntas_por_sentido.json")
+    assert "| Pergunta | Categoria | Id. | ecossistema | ecossistema+semelhantes | rag | sqlite |" in texto
+    assert "perguntas_por_sentido.json" in texto
+    # C10: pergunta a pergunta, com que texto `semelhantes` foi chamada.
+    assert "“texto de rag”" in texto and "“texto de ecossistema+semelhantes”" in texto
+
+
+def test_spec59_sistema_da_base_com_semelhantes_e_o_do_ecossistema():
+    assert agente.texto_de_sistema("ecossistema+semelhantes", False) == agente.texto_de_sistema("ecossistema", False)
+    assert agente.RAG in agente.texto_de_sistema("rag", False)

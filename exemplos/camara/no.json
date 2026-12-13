@@ -10,5 +10,6 @@
   "participantes": {
     "t-carga-camara": {"nome": "sistema:camara", "propositos": ["consultar", "prestacao_de_contas"]},
     "t-agente-camara": {"nome": "agente:pesquisador", "propositos": ["consultar"]}
-  }
+  },
+  "vetores": "127.0.0.1:7410"
 }

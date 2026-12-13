@@ -1,0 +1,267 @@
+[
+  {
+    "id": "s01",
+    "categoria": "autoria",
+    "com_identificador": false,
+    "texto": "Quais deputados são autores da emenda de plenário que corrige automaticamente, pelo piso salarial, o limite de renda de quem não precisa pagar IR?",
+    "alvo": {
+      "entidade": "proposicao:2418733",
+      "sigla": "EMP 1 => PL 81/2024",
+      "trecho": "faixa de isenção"
+    },
+    "sql": {
+      "entidades": "SELECT 'deputado:' || deputado_id FROM autorias WHERE proposicao_id = '2418733'",
+      "valor": null
+    },
+    "gabarito": {
+      "entidades": [
+        "deputado:178854",
+        "deputado:220701"
+      ]
+    }
+  },
+  {
+    "id": "s02",
+    "categoria": "autoria",
+    "com_identificador": false,
+    "texto": "Quem é o autor da emenda à regulamentação da reforma tributária que torna os aplicativos e sites de vendas responsáveis pelos novos tributos sobre o consumo?",
+    "alvo": {
+      "entidade": "proposicao:2448581",
+      "sigla": "EMP 748 => PLP 68/2024",
+      "trecho": "plataformas digitais"
+    },
+    "sql": {
+      "entidades": "SELECT 'deputado:' || deputado_id FROM autorias WHERE proposicao_id = '2448581'",
+      "valor": null
+    },
+    "gabarito": {
+      "entidades": [
+        "deputado:204536"
+      ]
+    }
+  },
+  {
+    "id": "s03",
+    "categoria": "autoria",
+    "com_identificador": false,
+    "texto": "Quem propôs a emenda que só deixa o novo imposto incidir numa etapa única sobre combustíveis gasosos depois que o imposto estadual sobre circulação de mercadorias deixar de existir?",
+    "alvo": {
+      "entidade": "proposicao:2448175",
+      "sigla": "EMP 464 => PLP 68/2024",
+      "trecho": "tributação monofásica"
+    },
+    "sql": {
+      "entidades": "SELECT 'deputado:' || deputado_id FROM autorias WHERE proposicao_id = '2448175'",
+      "valor": null
+    },
+    "gabarito": {
+      "entidades": [
+        "deputado:204536"
+      ]
+    }
+  },
+  {
+    "id": "s04",
+    "categoria": "autoria",
+    "com_identificador": false,
+    "texto": "Quais deputados assinaram a emenda ao regimento que trata do afastamento provisório de um parlamentar das suas funções, como medida de urgência?",
+    "alvo": {
+      "entidade": "proposicao:2439899",
+      "sigla": "EMP 2 => PRC 32/2024",
+      "trecho": "suspensão do exercício do mandato"
+    },
+    "sql": {
+      "entidades": "SELECT 'deputado:' || deputado_id FROM autorias WHERE proposicao_id = '2439899'",
+      "valor": null
+    },
+    "gabarito": {
+      "entidades": [
+        "deputado:204536",
+        "deputado:220576"
+      ]
+    }
+  },
+  {
+    "id": "s05",
+    "categoria": "autoria",
+    "com_identificador": false,
+    "texto": "Quais deputados assinaram a emenda de plenário sobre a clonagem de gado e de outros bichos de criação?",
+    "alvo": {
+      "entidade": "proposicao:2462570",
+      "sigla": "EMP 1 => PL 5010/2013",
+      "trecho": "clones de animais"
+    },
+    "sql": {
+      "entidades": "SELECT 'deputado:' || deputado_id FROM autorias WHERE proposicao_id = '2462570'",
+      "valor": null
+    },
+    "gabarito": {
+      "entidades": [
+        "deputado:178835",
+        "deputado:178986"
+      ]
+    }
+  },
+  {
+    "id": "s06",
+    "categoria": "autoria",
+    "com_identificador": false,
+    "texto": "Quem apresentou a emenda que suspende por um ano as multas de motoristas que não pagaram o pedágio cobrado sem cancela?",
+    "alvo": {
+      "entidade": "proposicao:2472816",
+      "sigla": "EMP 1 => PL 7452/2010",
+      "trecho": "livre passagem"
+    },
+    "sql": {
+      "entidades": "SELECT 'deputado:' || deputado_id FROM autorias WHERE proposicao_id = '2472816'",
+      "valor": null
+    },
+    "gabarito": {
+      "entidades": [
+        "deputado:141450"
+      ]
+    }
+  },
+  {
+    "id": "s07",
+    "categoria": "autoria",
+    "com_identificador": false,
+    "texto": "Quem propôs, na regulamentação da reforma tributária, a emenda para aliviar os impostos sobre casas, apartamentos e terrenos?",
+    "alvo": {
+      "entidade": "proposicao:2447965",
+      "sigla": "EMP 296 => PLP 68/2024",
+      "trecho": "carga tributária imobiliária"
+    },
+    "sql": {
+      "entidades": "SELECT 'deputado:' || deputado_id FROM autorias WHERE proposicao_id = '2447965'",
+      "valor": null
+    },
+    "gabarito": {
+      "entidades": [
+        "deputado:160518"
+      ]
+    }
+  },
+  {
+    "id": "s08",
+    "categoria": "autoria",
+    "com_identificador": false,
+    "texto": "Quais deputados assinaram a emenda que permite abater mais depressa o desgaste de máquinas e equipamentos novos usados em certas atividades?",
+    "alvo": {
+      "entidade": "proposicao:2422000",
+      "sigla": "EMP 11 => PL 2/2024",
+      "trecho": "depreciação acelerada"
+    },
+    "sql": {
+      "entidades": "SELECT 'deputado:' || deputado_id FROM autorias WHERE proposicao_id = '2422000'",
+      "valor": null
+    },
+    "gabarito": {
+      "entidades": [
+        "deputado:204374",
+        "deputado:220534"
+      ]
+    }
+  },
+  {
+    "id": "s09",
+    "categoria": "autoria",
+    "com_identificador": false,
+    "texto": "Quais deputados propuseram incluir o campo e os pequenos produtores rurais entre as políticas que as emendas de bancada podem financiar?",
+    "alvo": {
+      "entidade": "proposicao:2466748",
+      "sigla": "EMP 13 => PLP 175/2024",
+      "trecho": "agricultura familiar"
+    },
+    "sql": {
+      "entidades": "SELECT 'deputado:' || deputado_id FROM autorias WHERE proposicao_id = '2466748'",
+      "valor": null
+    },
+    "gabarito": {
+      "entidades": [
+        "deputado:178835",
+        "deputado:204426"
+      ]
+    }
+  },
+  {
+    "id": "s10",
+    "categoria": "votacao",
+    "com_identificador": false,
+    "texto": "Em quantas votações nominais de 2024 foram objeto as emendas do Senado ao projeto que trata de guardar gás carbônico no subsolo e de combustíveis menos poluentes?",
+    "alvo": {
+      "entidade": "proposicao:2457478",
+      "sigla": "EMS 528/2020",
+      "trecho": "estocagem geológica"
+    },
+    "sql": {
+      "entidades": null,
+      "valor": "SELECT COUNT(DISTINCT votacao_id) FROM objetos_votados WHERE proposicao_id = '2457478'"
+    },
+    "gabarito": {
+      "valor": {
+        "numero": 2
+      }
+    }
+  },
+  {
+    "id": "s11",
+    "categoria": "votacao",
+    "com_identificador": false,
+    "texto": "Em que data a Câmara votou as emendas do Senado ao programa que financia a troca por fontes de energia mais limpas?",
+    "alvo": {
+      "entidade": "proposicao:2479543",
+      "sigla": "EMS 327/2021",
+      "trecho": "Transição Energética"
+    },
+    "sql": {
+      "entidades": null,
+      "valor": "SELECT substr(v.data, 1, 10) FROM votacoes v JOIN objetos_votados o ON o.votacao_id = v.id WHERE o.proposicao_id = '2479543'"
+    },
+    "gabarito": {
+      "valor": {
+        "data": "2024-12-18"
+      }
+    }
+  },
+  {
+    "id": "s12",
+    "categoria": "votacao",
+    "com_identificador": false,
+    "texto": "Quantos deputados votaram Sim na votação das emendas do Senado ao projeto que flexibiliza compras e obras públicas para socorrer regiões em situação de desastre?",
+    "alvo": {
+      "entidade": "proposicao:2457556",
+      "sigla": "EMS 3117/2024",
+      "trecho": "medidas excepcionais para a aquisição"
+    },
+    "sql": {
+      "entidades": null,
+      "valor": "SELECT COUNT(*) FROM votos v JOIN objetos_votados o ON o.votacao_id = v.votacao_id WHERE o.proposicao_id = '2457556' AND v.voto = 'Sim'"
+    },
+    "gabarito": {
+      "valor": {
+        "numero": 22
+      }
+    }
+  },
+  {
+    "id": "s13",
+    "categoria": "votacao",
+    "com_identificador": false,
+    "texto": "Quantos deputados votaram Não no projeto de lei de conversão que restringe o uso de créditos ganhos na Justiça contra a Receita para abater tributos?",
+    "alvo": {
+      "entidade": "proposicao:2427915",
+      "sigla": "PLV 1/2024",
+      "trecho": "compensação tributária"
+    },
+    "sql": {
+      "entidades": null,
+      "valor": "SELECT COUNT(*) FROM votos v JOIN objetos_votados o ON o.votacao_id = v.votacao_id WHERE o.proposicao_id = '2427915' AND v.voto = 'Não'"
+    },
+    "gabarito": {
+      "valor": {
+        "numero": 304
+      }
+    }
+  }
+]

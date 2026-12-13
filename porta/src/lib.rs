@@ -9,6 +9,7 @@ mod leitores;
 mod malha;
 pub mod nos;
 mod titulares;
+mod vetores;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{self, BufReader};
@@ -39,6 +40,7 @@ use http::{Falha, Pedido};
 use leitores::{Buscado, Leitores, Leitura, PedidoDeEntidades};
 use malha::Malha;
 use nos::{Mapa, No, Nos, ParticaoId, Vigente};
+use vetores::{Consulta, LeitorDeVetores, PedidoDeVetores, Servidor};
 
 /// O mais que um pedido de avisos espera com a conexão aberta.
 const ESPERA_MAXIMA: Duration = Duration::from_secs(30);
@@ -93,6 +95,9 @@ pub struct Configuracao {
     /// Fonte -> região: as fontes que só ficam em nós da sua região (residência de dados).
     #[serde(default)]
     pub residencia: BTreeMap<String, String>,
+    /// O endereço do servidor de vetores (spec 58). Sem ele, `/semelhantes` responde 404.
+    #[serde(default)]
+    pub vetores: Option<String>,
 }
 
 /// A residência de dados (spec 41): a partição de uma fonte residente só fica em nó da região dela.
@@ -130,6 +135,8 @@ struct Contexto {
     leituras: Sender<Leitura>,
     /// A thread dos avisos (spec 50).
     avisos: Sender<PedidoDeAvisos>,
+    /// A thread dos vetores e o servidor que vetoriza as consultas, se o nó tem vetores (spec 58).
+    vetores: Option<(Sender<PedidoDeVetores>, Servidor)>,
     participantes: BTreeMap<String, Participante>,
     decidindo: Arc<AtomicBool>,
     /// Para onde mandar quem escreve numa réplica.
@@ -361,6 +368,7 @@ pub struct Porta {
     ordens: Sender<Ordem>,
     leituras: Sender<Leitura>,
     avisos: Sender<PedidoDeAvisos>,
+    vetores: Option<Sender<PedidoDeVetores>>,
     parando: Arc<AtomicBool>,
     atendidas: Arc<Atendidas>,
     aceitador: Option<JoinHandle<()>>,
@@ -446,6 +454,10 @@ impl Porta {
         // O canal dos avisos existe antes do decisor, que os acorda a cada escrita (specs 35 e 50).
         let (avisos, para_os_avisos) = mpsc::channel();
         let (leituras, para_os_leitores) = mpsc::channel();
+        let vetores = configuracao.vetores.clone().map(|endereco| {
+            let (canal, para_os_vetores) = mpsc::channel();
+            (canal, para_os_vetores, Servidor::novo(endereco))
+        });
         let abertura = Abertura {
             avisos: avisos.clone(),
             diretorio: configuracao.diretorio.clone(),
@@ -484,6 +496,9 @@ impl Porta {
             ordens: ordens.clone(),
             leituras: leituras.clone(),
             avisos: avisos.clone(),
+            vetores: vetores
+                .as_ref()
+                .map(|(canal, _, servidor)| (canal.clone(), servidor.clone())),
             participantes: configuracao.participantes,
             decidindo: Arc::clone(&papel.decidindo),
             decisor: configuracao.replica_de.map(|o| o.endereco),
@@ -522,6 +537,25 @@ impl Porta {
                 .name("avisos".into())
                 .spawn(move || leitor_de_avisos.rodar(para_os_avisos))?,
         );
+        let vetores = match vetores {
+            Some((canal, para_os_vetores, servidor)) => {
+                let leitor = LeitorDeVetores::abrir(
+                    Malha::nova(
+                        Arc::clone(&contexto),
+                        configuracao.diretorio.clone(),
+                        contexto.mapa.atual().todas(),
+                    ),
+                    servidor,
+                )?;
+                auxiliares.push(
+                    thread::Builder::new()
+                        .name("vetores".into())
+                        .spawn(move || leitor.rodar(para_os_vetores))?,
+                );
+                Some(canal)
+            }
+            None => None,
+        };
         let expedidor = Expedidor::abrir(&contexto, &configuracao.diretorio)?;
         {
             let (contexto, papel, parando) =
@@ -566,6 +600,7 @@ impl Porta {
             ordens,
             leituras,
             avisos,
+            vetores,
             parando,
             atendidas,
             aceitador: Some(aceitador),
@@ -595,6 +630,9 @@ impl Porta {
         let _ = self.ordens.send(Ordem::Parar);
         let _ = self.leituras.send(Leitura::Parar);
         let _ = self.avisos.send(PedidoDeAvisos::Parar);
+        if let Some(vetores) = &self.vetores {
+            let _ = vetores.send(PedidoDeVetores::Parar);
+        }
         let _ = TcpStream::connect(self.endereco);
         if let Some(aceitador) = self.aceitador.take() {
             let _ = aceitador.join();
@@ -1152,6 +1190,57 @@ fn rotulo_de(contexto: &Contexto, entidade: &str, relacao: &str) -> Result<Value
     Ok(serde_json::to_value(valor).unwrap_or(Value::Null))
 }
 
+/// As entidades pelo sentido de um texto (spec 58). O texto é vetorizado aqui, na thread da conexão; o índice só
+/// recebe o vetor.
+fn semelhantes(contexto: &Contexto, quem: &Quem, pedido: &Pedido) -> Result<Saida, Saida> {
+    let Some((vetores, servidor)) = &contexto.vetores else {
+        return Err((404, erro("os vetores não estão configurados neste nó")));
+    };
+    let proposito = parametro(pedido, "proposito")?.to_string();
+    quem.concedido(&proposito)?;
+    let texto = parametro(pedido, "texto")?.to_string();
+    let maximo = numero(pedido, "maximo", 10usize)?.clamp(1, 50);
+    let especie = pedido.consulta.get("especie").cloned();
+    let vetor = servidor
+        .vetorizar(&[texto])
+        .map_err(|e| {
+            (
+                503,
+                erro(&format!("o servidor de vetores não respondeu: {e}")),
+            )
+        })?
+        .pop()
+        .ok_or_else(|| (503, erro("o servidor de vetores não devolveu o vetor")))?;
+    let achados = pedir(vetores, |r| {
+        PedidoDeVetores::Semelhantes(
+            Consulta {
+                vetor,
+                proposito,
+                especie,
+                maximo,
+            },
+            r,
+        )
+    })?;
+    let mut semelhantes = Vec::with_capacity(achados.len());
+    for achado in achados {
+        let rotulo = match contexto
+            .dominio
+            .especies
+            .get(nucleo::dominio::especie_de(&achado.entidade))
+            .and_then(|e| e.rotulo.as_ref())
+        {
+            Some(relacao) => rotulo_de(contexto, &achado.entidade, relacao)?,
+            None => Value::Null,
+        };
+        semelhantes.push(
+            json!({"entidade": achado.entidade, "relacao": achado.relacao,
+            "valor": achado.valor, "semelhanca": achado.semelhanca, "rotulo": rotulo}),
+        );
+    }
+    Ok((200, json!({ "semelhantes": semelhantes })))
+}
+
 /// A partição dona do estado de (entidade, relação): a da entidade, na fonte dona da relação.
 fn particao_da_leitura(
     contexto: &Contexto,
@@ -1337,6 +1426,7 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
         "/cofre",
         "/especies",
         "/entidades",
+        "/semelhantes",
     ];
     if !rotas.contains(&pedido.caminho.as_str()) {
         return Err((404, erro("rota desconhecida")));
@@ -1443,6 +1533,7 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
             }
             Ok((200, json!({"entidades": entidades, "proximo": proximo})))
         }
+        ("GET", "/semelhantes") => semelhantes(contexto, &quem, pedido),
         ("POST", "/titular") => titulares::emitir(contexto, &quem, pedido),
         ("POST", "/esquecer") => titulares::esquecer(contexto, &quem, pedido),
         ("POST", "/cofre") => titulares::guardar(contexto, &quem, pedido),
@@ -1605,6 +1696,9 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
             saude["atraso"]["busca"] = json!(atrasos.busca);
             saude["atraso"]["colunar"] = json!(atrasos.colunar);
             saude["atraso"]["avisos"] = json!(pedir(&contexto.avisos, PedidoDeAvisos::Atraso)?);
+            if let Some((vetores, _)) = &contexto.vetores {
+                saude["atraso"]["vetores"] = json!(pedir(vetores, PedidoDeVetores::Atraso)?);
+            }
             saude["atraso"]["encaminhador"] =
                 json!(contexto.atraso_do_encaminhador.load(Ordering::SeqCst));
             saude["agrupamento"] = contexto.agrupamento.json();

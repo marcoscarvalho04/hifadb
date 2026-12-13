@@ -21,6 +21,7 @@ pub mod particao;
 pub mod regras;
 pub mod segmentos;
 pub mod valor;
+pub mod vetores;
 pub mod vista;
 pub mod vizinhanca;
 
@@ -43,5 +44,6 @@ pub use inferencia::{Entendimento, Inferidor};
 pub use particao::{Memoria, Particao};
 pub use segmentos::gravar_atomicamente;
 pub use valor::{TipoDeValor, Valor};
+pub use vetores::{Lote, Semelhante, Vetores};
 pub use vista::Vista;
 pub use vizinhanca::{Filtro, Ligacao, Vizinhanca};
