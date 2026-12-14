@@ -13,6 +13,7 @@ use crate::briefing;
 use crate::cliente::Cliente;
 use crate::diretorio::{Diretorio, gravar_privado};
 use crate::hook::{self, Drenagem};
+use crate::varredura::{self, Agenda};
 
 pub const VERSAO: &str = env!("CARGO_PKG_VERSION");
 
@@ -80,6 +81,9 @@ pub fn servir(diretorio: &Diretorio) -> Result<(), Falha> {
         &serde_json::to_vec(&anuncio).map_err(io::Error::other)?,
     )?;
     let anunciado = Instant::now();
+    let cliente = Cliente::de_anuncio(anuncio.clone(), token.clone());
+    let limites = diretorio.limites_da_varredura();
+    let mut agenda = Agenda::nova(anunciado, varredura::INTERVALO);
     registrar(
         diretorio,
         &format!(
@@ -91,6 +95,9 @@ pub fn servir(diretorio: &Diretorio) -> Result<(), Falha> {
     let motivo = loop {
         if sinal::recebido() {
             break "pedido de encerrar";
+        }
+        if agenda.vencida(Instant::now()) {
+            varrer(diretorio, &cliente, &limites);
         }
         // A ociosidade conta do anúncio em diante: antes dele ninguém podia achar o servidor, e uma partida lenta
         // (drenar a fila, o `sync` do anúncio) não pode fazê-lo encerrar logo depois de anunciar.
@@ -106,6 +113,23 @@ pub fn servir(diretorio: &Diretorio) -> Result<(), Falha> {
     registrar(diretorio, &format!("memoria encerrada por {motivo}"));
     drop(trava);
     Ok(())
+}
+
+fn varrer(diretorio: &Diretorio, cliente: &Cliente, limites: &varredura::Limites) {
+    let agora = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64);
+    match varredura::varrer(cliente, agora, limites) {
+        Ok(arquivadas) if arquivadas.is_empty() => {}
+        Ok(arquivadas) => registrar(
+            diretorio,
+            &format!(
+                "varredura: {} páginas arquivadas por desuso",
+                arquivadas.len()
+            ),
+        ),
+        Err(e) => registrar(diretorio, &format!("a varredura não terminou: {e}")),
+    }
 }
 
 fn drenar_a_fila(diretorio: &Diretorio, anuncio: &Anuncio, token: &str) {

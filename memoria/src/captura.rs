@@ -113,7 +113,7 @@ pub fn capturar(
 }
 
 /// O id da sessão vira parte de entidades e o titular do cofre, que só aceita minúsculas, dígitos, `_` e `-`.
-fn sessao_valida(id: &str) -> Option<String> {
+pub(crate) fn sessao_valida(id: &str) -> Option<String> {
     let id: String = id
         .trim()
         .chars()

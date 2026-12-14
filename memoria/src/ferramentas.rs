@@ -3,11 +3,13 @@
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use porta::http::codificar;
 use serde_json::{Value, json};
 
+use crate::acessos::Acessos;
 use crate::cliente::{Cliente, Pedidos};
 use crate::diretorio::{Diretorio, NOME_DO_PARTICIPANTE, PROPOSITO};
 use crate::handoff::{self, Handoff};
@@ -22,8 +24,11 @@ pub const POR_QUE: &str = "memoria_por_que";
 pub const HANDOFF_ABRIR: &str = "memoria_handoff_abrir";
 pub const HANDOFF_ACEITAR: &str = "memoria_handoff_aceitar";
 pub const HANDOFF_LISTAR: &str = "memoria_handoff_listar";
+pub const RESTAURAR: &str = "memoria_restaurar";
 
 const TIPO_DO_ACONTECIMENTO: &str = "pagina_escrita";
+const TIPO_COM_PRAZO: &str = "pagina_com_prazo";
+const TIPO_RESTAURADA: &str = "pagina_restaurada";
 const TIPOS_DE_PAGINA: [&str; 6] = [
     "nota",
     "decisao",
@@ -50,6 +55,8 @@ pub struct Contexto {
     pub projeto: String,
     /// O cliente MCP, pelo `clientInfo.name` do `initialize`; vai como autor de cada versão.
     pub agente: String,
+    /// As leituras de página que ainda não foram contadas na memória.
+    pub acessos: Arc<Acessos>,
 }
 
 /// O resultado de uma ferramenta. Um erro de domínio é resultado com `erro`, e não erro do protocolo.
@@ -110,6 +117,11 @@ pub fn definicoes() -> Value {
                     "tipo": {"type": "string", "enum": TIPOS_DE_PAGINA},
                     "projeto": projeto,
                     "sessao": {"type": "string", "description": "Id da sessão em que a página foi escrita."},
+                    "expira_segundos": {
+                        "type": "integer", "minimum": 1,
+                        "description": "Daqui a quanto tempo a página deixa de valer e é arquivada. Sem ele, não \
+                                        expira.",
+                    },
                 },
                 "required": ["caminho", "titulo", "corpo", "tipo"],
             },
@@ -175,6 +187,15 @@ pub fn definicoes() -> Value {
             "description": format!("Lista os handoffs abertos do projeto, com id e texto. {AVISO_DE_DADO}"),
             "inputSchema": {"type": "object", "properties": {"projeto": projeto}},
         },
+        {
+            "name": RESTAURAR,
+            "description": "Devolve uma página arquivada às buscas, às listas e ao briefing.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"caminho": caminho, "projeto": projeto},
+                "required": ["caminho"],
+            },
+        },
     ])
 }
 
@@ -227,6 +248,7 @@ pub fn chamar(nome: &str, argumentos: &Value, contexto: &Contexto) -> Option<Res
         HANDOFF_ABRIR => handoff_abrir,
         HANDOFF_ACEITAR => handoff_aceitar,
         HANDOFF_LISTAR => handoff_listar,
+        RESTAURAR => restaurar,
         _ => return None,
     };
     Some(match ferramenta(argumentos, contexto) {
@@ -249,8 +271,10 @@ fn buscar(argumentos: &Value, contexto: &Contexto) -> Result<String, String> {
         escopos
     };
     let memoria = Memoria::abrir(contexto)?;
+    let agora = agora();
     // Uma página aparece uma vez por relação achada (título, corpo): fica a primeira, que é a mais bem colocada.
-    let mut achadas: Vec<(String, String)> = Vec::new();
+    let mut vistas: Vec<String> = Vec::new();
+    let mut partes = Vec::new();
     'escopos: for com in &escopos {
         for achado in memoria.buscar(texto, com.as_deref(), maximo * 4)? {
             let (Some(entidade), Some(valor)) =
@@ -258,25 +282,26 @@ fn buscar(argumentos: &Value, contexto: &Contexto) -> Result<String, String> {
             else {
                 continue;
             };
-            if !entidade.starts_with("pagina:") || achadas.iter().any(|(e, _)| e == entidade) {
+            if !entidade.starts_with("pagina:") || vistas.iter().any(|e| e == entidade) {
                 continue;
             }
-            achadas.push((entidade.to_string(), valor.to_string()));
-            if achadas.len() as u64 >= maximo {
-                break 'escopos;
+            vistas.push(entidade.to_string());
+            let Some(pagina) = memoria.pagina(entidade)? else {
+                continue;
+            };
+            if !pagina.visivel(agora) {
+                continue;
             }
-        }
-    }
-    let mut partes = Vec::new();
-    for (entidade, valor) in achadas {
-        if let Some(pagina) = memoria.pagina(&entidade)? {
             let conteudo = format!(
                 "# {}\ntipo: {}\ntrecho: {}",
                 pagina.titulo,
                 pagina.tipo,
-                trecho(&valor, texto)
+                trecho(valor, texto)
             );
             partes.push(envelope(&pagina, &conteudo));
+            if partes.len() as u64 >= maximo {
+                break 'escopos;
+            }
         }
     }
     if partes.is_empty() {
@@ -293,10 +318,18 @@ fn ler_pagina(argumentos: &Value, contexto: &Contexto) -> Result<String, String>
     let Some(pagina) = memoria.pagina(&entidade)? else {
         return Err(format!("não há página {caminho} no projeto {projeto}"));
     };
+    contexto
+        .acessos
+        .anotar(&entidade, &projeto::entidade(&projeto), agora());
+    let arquivada = if pagina.arquivada {
+        format!("\narquivada: sim (fora das buscas e do briefing; {RESTAURAR} a devolve)")
+    } else {
+        String::new()
+    };
     let mut texto = envelope(
         &pagina,
         &format!(
-            "# {}\ntipo: {}\n\n{}",
+            "# {}\ntipo: {}{arquivada}\n\n{}",
             pagina.titulo, pagina.tipo, pagina.corpo
         ),
     );
@@ -341,8 +374,72 @@ fn escrever_pagina(argumentos: &Value, contexto: &Contexto) -> Result<String, St
         agente: &contexto.agente,
         sessao: opcional(argumentos, "sessao"),
     });
-    Memoria::abrir(contexto)?.pedir("POST", "/escrever", Some(&acontecimento))?;
-    Ok(format!("página {caminho} gravada no projeto {projeto}"))
+    let memoria = Memoria::abrir(contexto)?;
+    memoria.pedir("POST", "/escrever", Some(&acontecimento))?;
+    let Some(segundos) = argumentos["expira_segundos"].as_u64() else {
+        return Ok(format!("página {caminho} gravada no projeto {projeto}"));
+    };
+    let duracao_ms = segundos.clamp(1, i64::MAX as u64 / 2_000) as i64 * 1_000;
+    let expira = agora() + duracao_ms;
+    memoria.pedir(
+        "POST",
+        "/escrever",
+        Some(&prazo_de_pagina(&projeto, caminho, expira, duracao_ms)),
+    )?;
+    Ok(format!(
+        "página {caminho} gravada no projeto {projeto}\nexpira em: {}",
+        instante_iso(expira)
+    ))
+}
+
+/// O acontecimento que dá prazo à página. Ao vencer, o registro gera dele um `pagina_arquivada` com os mesmos dados:
+/// por isso ele já leva `arquivada` e `motivo`.
+pub fn prazo_de_pagina(projeto: &str, caminho: &str, expira: i64, duracao_ms: i64) -> Value {
+    json!({
+        "tipo": TIPO_COM_PRAZO,
+        "papeis": {
+            "pagina": entidade_da_pagina(projeto, caminho),
+            "projeto": projeto::entidade(projeto),
+        },
+        "dados": {
+            "expira": {"t": "instante", "v": expira},
+            "duracao": {"t": "quantia", "q": duracao_ms, "u": "ms"},
+            "arquivada": {"t": "booleano", "v": true},
+            "motivo": {"t": "texto", "v": "expirou"},
+        },
+        "autor": NOME_DO_PARTICIPANTE,
+        "proposito": PROPOSITO,
+    })
+}
+
+fn restaurar(argumentos: &Value, contexto: &Contexto) -> Result<String, String> {
+    let projeto = projeto_de(argumentos, contexto);
+    let caminho = caminho_de(argumentos)?;
+    let entidade = entidade_da_pagina(&projeto, caminho);
+    let memoria = Memoria::abrir(contexto)?;
+    let Some(pagina) = memoria.pagina(&entidade)? else {
+        return Err(format!("não há página {caminho} no projeto {projeto}"));
+    };
+    if !pagina.arquivada {
+        return Ok(format!(
+            "a página {caminho} do projeto {projeto} não está arquivada"
+        ));
+    }
+    let restauracao = json!({
+        "tipo": TIPO_RESTAURADA,
+        "papeis": {"pagina": entidade, "projeto": projeto::entidade(&projeto)},
+        "dados": {"arquivada": {"t": "booleano", "v": false}},
+        "autor": NOME_DO_PARTICIPANTE,
+        "proposito": PROPOSITO,
+    });
+    memoria.pedir("POST", "/escrever", Some(&restauracao))?;
+    match pagina.expira.filter(|e| *e <= agora()) {
+        Some(expira) => Ok(format!(
+            "página {caminho} restaurada no projeto {projeto}, mas ela expirou em {} e continua fora das respostas",
+            instante_iso(expira)
+        )),
+        None => Ok(format!("página {caminho} restaurada no projeto {projeto}")),
+    }
 }
 
 fn recentes(argumentos: &Value, contexto: &Contexto) -> Result<String, String> {
@@ -369,9 +466,15 @@ fn recentes(argumentos: &Value, contexto: &Contexto) -> Result<String, String> {
     }
     let mut ordem: Vec<(String, (i64, usize))> = ultima_escrita.into_iter().collect();
     ordem.sort_by_key(|(_, quando)| Reverse(*quando));
+    let agora = agora();
     let mut partes = Vec::new();
-    for (entidade, _) in ordem.into_iter().take(maximo) {
-        if let Some(pagina) = memoria.pagina(&entidade)? {
+    for (entidade, _) in ordem {
+        if partes.len() >= maximo {
+            break;
+        }
+        if let Some(pagina) = memoria.pagina(&entidade)?
+            && pagina.visivel(agora)
+        {
             let conteudo = format!("# {}\ntipo: {}", pagina.titulo, pagina.tipo);
             partes.push(envelope(&pagina, &conteudo));
         }
@@ -468,6 +571,16 @@ struct Pagina {
     corpo: String,
     tipo: String,
     versao: Versao,
+    arquivada: bool,
+    expira: Option<i64>,
+}
+
+impl Pagina {
+    /// A página arquivada, ou com `expira` já passado, sai das buscas e das listas. O prazo é conferido aqui também
+    /// porque o arquivamento ao vencer chega um pouco depois do instante de `expira`.
+    fn visivel(&self, agora: i64) -> bool {
+        !self.arquivada && self.expira.is_none_or(|e| e > agora)
+    }
 }
 
 /// Uma escrita da página: o acontecimento que a gravou.
@@ -617,6 +730,8 @@ impl Memoria {
             corpo,
             tipo: ler("tipo_da_pagina")?,
             versao,
+            arquivada: Pedidos::ler(self, entidade, "arquivada")?["v"].as_bool() == Some(true),
+            expira: Pedidos::ler(self, entidade, "expira")?["v"].as_i64(),
         }))
     }
 }

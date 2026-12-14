@@ -9,12 +9,15 @@ use porta::Configuracao;
 use serde_json::{Value, json};
 
 use crate::briefing;
+use crate::varredura::{self, Limites};
 
 /// O domínio vai dentro do binário: a memória de uma versão nunca abre com o domínio de outra.
 pub const DOMINIO: &str = include_str!("../dominio.json");
 
 pub const NOME_DO_PARTICIPANTE: &str = "memoria";
 pub const PROPOSITO: &str = "lembrar";
+/// O propósito que a porta exige para destruir a chave de um titular no cofre.
+pub const PROPOSITO_DE_ESQUECER: &str = "esquecer";
 pub const FONTE: &str = "memoria";
 pub const OCIOSO_MINUTOS_PADRAO: f64 = 30.0;
 
@@ -136,21 +139,42 @@ impl Diretorio {
             .map_or(briefing::CARACTERES_PADRAO, |c| c as usize)
     }
 
+    /// Os dias sem acesso depois dos quais a varredura arquiva uma sessão e uma nota.
+    pub fn limites_da_varredura(&self) -> Limites {
+        let configuracao = self.configuracao_anterior();
+        let dias = |campo: &str, padrao: f64| {
+            configuracao[campo]
+                .as_f64()
+                .filter(|d| *d > 0.0)
+                .unwrap_or(padrao)
+        };
+        Limites::em_dias(
+            dias("sessao_dias_sem_acesso", varredura::SESSAO_DIAS_PADRAO),
+            dias("nota_dias_sem_acesso", varredura::NOTA_DIAS_PADRAO),
+        )
+    }
+
     /// Grava o domínio embutido e a configuração da porta, e devolve a configuração. Ela é refeita a cada subida para
-    /// acompanhar o binário; só `ocioso_minutos` e `briefing_caracteres` são mantidos, porque são as escolhas do
-    /// usuário.
+    /// acompanhar o binário; só `ocioso_minutos`, `briefing_caracteres` e os dias da varredura são mantidos, porque
+    /// são as escolhas do usuário.
     pub fn gerar_configuracao(&self, token: &str) -> io::Result<(Configuracao, f64)> {
         fs::write(self.dominio(), DOMINIO)?;
         let ocioso_minutos = self.ocioso_minutos();
         let briefing_caracteres = self.briefing_caracteres();
+        let limites = self.limites_da_varredura();
         let texto = json!({
             "endereco": "127.0.0.1:0",
             "diretorio": self.registro(),
             "dominio": self.dominio(),
             "particoes": {FONTE: 1},
-            "participantes": {token: {"nome": NOME_DO_PARTICIPANTE, "propositos": [PROPOSITO]}},
+            "participantes": {token: {
+                "nome": NOME_DO_PARTICIPANTE,
+                "propositos": [PROPOSITO, PROPOSITO_DE_ESQUECER],
+            }},
             "ocioso_minutos": ocioso_minutos,
             "briefing_caracteres": briefing_caracteres,
+            "sessao_dias_sem_acesso": limites.sessao_em_dias(),
+            "nota_dias_sem_acesso": limites.nota_em_dias(),
         });
         // A configuração carrega o token: só o dono lê.
         gravar_privado(

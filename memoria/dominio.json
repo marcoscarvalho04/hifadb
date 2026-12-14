@@ -116,6 +116,24 @@
       "dona": "memoria"
     },
     {
+      "nome": "acessado_em",
+      "significado": "Quando a página foi lida pela última vez",
+      "tipo": "instante",
+      "dona": "memoria"
+    },
+    {
+      "nome": "arquivada",
+      "significado": "A página arquivada sai das buscas, das listas e do briefing, mas continua lida pelo caminho",
+      "tipo": "booleano",
+      "dona": "memoria"
+    },
+    {
+      "nome": "esquecida",
+      "significado": "As observações da sessão foram esquecidas: a chave dela no cofre foi destruída",
+      "tipo": "booleano",
+      "dona": "memoria"
+    },
+    {
       "nome": "sessao",
       "significado": "A sessão em que a observação foi capturada",
       "tipo": { "referencia": "sessao" },
@@ -394,6 +412,120 @@
         "projeto": "O projeto do handoff, como projeto:<id>"
       },
       "significado_dos_dados": { "um": "1 handoff" }
+    },
+    {
+      "nome": "pagina_acessada",
+      "fonte": "memoria",
+      "papeis": ["pagina", "projeto"],
+      "ancora": "pagina",
+      "permissao": {
+        "texto": "Só a memória conta os acessos às páginas.",
+        "autores": ["memoria"],
+        "proposito": "lembrar"
+      },
+      "efeitos": [
+        { "papel": "pagina", "relacao": "acessos", "operacao": "+=", "campo": "quantos" },
+        { "papel": "pagina", "relacao": "acessado_em", "operacao": "=", "campo": "acessado_em" }
+      ],
+      "significado": "A página foi lida pelo caminho, uma ou mais vezes. As leituras de uma mesma página vão juntas num acontecimento só.",
+      "significado_dos_papeis": {
+        "pagina": "A página, como pagina:<projeto>/<caminho>",
+        "projeto": "O projeto da página, como projeto:<id>"
+      },
+      "significado_dos_dados": {
+        "quantos": "Quantas leituras o acontecimento junta",
+        "acessado_em": "O instante da última delas"
+      }
+    },
+    {
+      "nome": "pagina_com_prazo",
+      "fonte": "memoria",
+      "papeis": ["pagina", "projeto"],
+      "ancora": "pagina",
+      "permissao": {
+        "texto": "Só a memória dá prazo às páginas.",
+        "autores": ["memoria"],
+        "proposito": "lembrar"
+      },
+      "efeitos": [
+        { "papel": "pagina", "relacao": "expira", "operacao": "=", "campo": "expira" }
+      ],
+      "prazo_campo": "duracao",
+      "ao_vencer": "pagina_arquivada",
+      "significado": "A página passou a valer até um instante. Ao vencer, o próprio registro a arquiva.",
+      "significado_dos_papeis": {
+        "pagina": "A página, como pagina:<projeto>/<caminho>",
+        "projeto": "O projeto da página, como projeto:<id>"
+      },
+      "significado_dos_dados": {
+        "expira": "O instante em que a página deixa de valer",
+        "duracao": "Quanto tempo a página vale, em milissegundos",
+        "arquivada": "true: o que o arquivamento ao vencer grava",
+        "motivo": "expirou"
+      }
+    },
+    {
+      "nome": "pagina_arquivada",
+      "fonte": "memoria",
+      "papeis": ["pagina", "projeto"],
+      "ancora": "pagina",
+      "permissao": {
+        "texto": "Só a memória arquiva páginas, e sempre porque um prazo chegou: o do desuso, o de expira ou o do esquecimento do projeto.",
+        "autores": ["memoria", "fonte:memoria"],
+        "proposito": "vencimento_de_prazo"
+      },
+      "efeitos": [
+        { "papel": "pagina", "relacao": "arquivada", "operacao": "=", "campo": "arquivada" }
+      ],
+      "significado": "A página saiu das buscas, das listas e do briefing. Nada se apaga: ela continua no registro e é lida pelo caminho.",
+      "significado_dos_papeis": {
+        "pagina": "A página, como pagina:<projeto>/<caminho>",
+        "projeto": "O projeto da página, como projeto:<id>"
+      },
+      "significado_dos_dados": {
+        "arquivada": "true",
+        "motivo": "desuso, expirou ou projeto esquecido"
+      }
+    },
+    {
+      "nome": "pagina_restaurada",
+      "fonte": "memoria",
+      "papeis": ["pagina", "projeto"],
+      "ancora": "pagina",
+      "permissao": {
+        "texto": "Só a memória restaura páginas.",
+        "autores": ["memoria"],
+        "proposito": "lembrar"
+      },
+      "efeitos": [
+        { "papel": "pagina", "relacao": "arquivada", "operacao": "=", "campo": "arquivada" }
+      ],
+      "significado": "Uma página arquivada voltou às buscas, às listas e ao briefing.",
+      "significado_dos_papeis": {
+        "pagina": "A página, como pagina:<projeto>/<caminho>",
+        "projeto": "O projeto da página, como projeto:<id>"
+      },
+      "significado_dos_dados": { "arquivada": "false" }
+    },
+    {
+      "nome": "sessao_esquecida",
+      "fonte": "memoria",
+      "papeis": ["sessao"],
+      "ancora": "sessao",
+      "permissao": {
+        "texto": "Só a memória esquece sessões.",
+        "autores": ["memoria"],
+        "proposito": "lembrar"
+      },
+      "efeitos": [
+        { "papel": "sessao", "relacao": "esquecida", "operacao": "=", "campo": "esquecida" }
+      ],
+      "significado": "As observações da sessão foram esquecidas a pedido: a chave dela no cofre foi destruída antes deste registro, e o conteúdo ficou ilegível em todo lugar.",
+      "significado_dos_papeis": { "sessao": "A sessão, como sessao:<id>" },
+      "significado_dos_dados": {
+        "esquecida": "true",
+        "observacoes": "Quantas observações da sessão ficaram ilegíveis"
+      }
     }
   ]
 }

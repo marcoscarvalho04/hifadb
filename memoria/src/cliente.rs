@@ -157,6 +157,43 @@ pub trait Pedidos {
         let resposta = self.pedir_json("POST", "/atravessar", Some(&pedido))?;
         Ok(resposta["detalhe"].as_array().cloned().unwrap_or_default())
     }
+
+    /// A entrada do acontecimento que deu o valor vigente da relação, ou nulo.
+    fn por_que(&self, entidade: &str, relacao: &str) -> Result<Value, String> {
+        let resposta = self.pedir_json(
+            "GET",
+            &format!(
+                "/por-que?entidade={}&relacao={relacao}&proposito={PROPOSITO}",
+                codificar(entidade, false)
+            ),
+            None,
+        )?;
+        Ok(resposta["entrada"].clone())
+    }
+
+    /// Todas as entidades da espécie, em ordem, página a página.
+    fn entidades(&self, especie: &str) -> Result<Vec<String>, String> {
+        let mut todas = Vec::new();
+        let mut depois: Option<String> = None;
+        loop {
+            let mut alvo = format!("/entidades?especie={especie}&proposito={PROPOSITO}&maximo=500");
+            if let Some(depois) = &depois {
+                alvo.push_str(&format!("&depois={}", codificar(depois, false)));
+            }
+            let resposta = self.pedir_json("GET", &alvo, None)?;
+            todas.extend(
+                resposta["entidades"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|e| e["entidade"].as_str().map(str::to_string)),
+            );
+            match resposta["proximo"].as_str() {
+                Some(proximo) => depois = Some(proximo.to_string()),
+                None => return Ok(todas),
+            }
+        }
+    }
 }
 
 /// O erro de um pedido que a porta não respondeu com 200.
