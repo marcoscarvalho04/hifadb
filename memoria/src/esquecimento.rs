@@ -222,6 +222,7 @@ mod testes {
             sessao: sessao.into(),
             projeto: "p".into(),
             instante: 1,
+            agente: Default::default(),
             conteudo: Conteudo::UserPromptSubmit {
                 prompt: "segredo da sessão".into(),
             },

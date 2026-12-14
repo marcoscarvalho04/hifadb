@@ -12,6 +12,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::captura::Agente;
 use crate::diretorio::{Diretorio, gravar_privado};
 
 /// Os caracteres de cada prompt que o resumo mostra.
@@ -58,6 +59,25 @@ impl Anotacoes {
 
     fn ultimo(&self) -> PathBuf {
         self.pasta.join("ultimo_prompt")
+    }
+
+    fn arquivo_do_agente(&self) -> PathBuf {
+        self.pasta.join("agente")
+    }
+
+    /// Anotado no `SessionStart`: fechar a sessão como interrompida acontece no hook de outra sessão, que pode ser de
+    /// outro agente.
+    pub fn agente(&self, agente: Agente) -> io::Result<()> {
+        fs::create_dir_all(&self.pasta)?;
+        gravar_privado(&self.arquivo_do_agente(), agente.nome().as_bytes())
+    }
+
+    /// O agente anotado, ou o Claude Code para as sessões anotadas antes do Codex.
+    pub fn agente_da_sessao(&self) -> Agente {
+        fs::read_to_string(self.arquivo_do_agente())
+            .ok()
+            .and_then(|nome| Agente::do_nome(nome.trim()))
+            .unwrap_or_default()
     }
 
     fn acrescentar(&self, anotacao: &Anotacao) -> io::Result<()> {
@@ -215,6 +235,17 @@ mod testes {
         assert!(pagina.starts_with(corpo.trim_end()), "{pagina}");
         assert!(pagina.ends_with(&trechos), "{pagina}");
         assert_eq!(juntar(&corpo, None), corpo);
+        let _ = fs::remove_dir_all(&diretorio.raiz);
+    }
+
+    /// Spec 68, C11: o agente anotado no começo da sessão, e o Claude Code quando não há anotação.
+    #[test]
+    fn spec68_c11_agente_da_sessao() {
+        let diretorio = pasta("agente");
+        let anotacoes = Anotacoes::da_sessao(&diretorio, "s3");
+        assert_eq!(anotacoes.agente_da_sessao(), Agente::ClaudeCode);
+        anotacoes.agente(Agente::Codex).unwrap();
+        assert_eq!(anotacoes.agente_da_sessao(), Agente::Codex);
         let _ = fs::remove_dir_all(&diretorio.raiz);
     }
 

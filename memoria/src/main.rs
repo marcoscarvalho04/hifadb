@@ -1,8 +1,9 @@
 //! `memoria servir`: o servidor do diretório da memória. `memoria estado`: o que há nele, subindo o servidor se
-//! preciso. `memoria mcp`: as ferramentas da memória para o Claude Code. `memoria hook`: a captura de uma sessão,
-//! chamada pelos hooks. `memoria varrer`: arquiva o que esfriou. `memoria esquecer --sessao <id> | --projeto <id>`:
-//! torna ilegível o que as sessões observaram. `memoria instalar --mcp | --hooks` e `memoria desinstalar`: o registro
-//! no Claude Code. `memoria modelo baixar`: os arquivos do modelo de embeddings da busca pelo sentido.
+//! preciso. `memoria mcp`: as ferramentas da memória para o Claude Code e o Codex. `memoria hook [--agente codex]`: a
+//! captura de uma sessão, chamada pelos hooks. `memoria varrer`: arquiva o que esfriou. `memoria esquecer --sessao
+//! <id> | --projeto <id>`: torna ilegível o que as sessões observaram. `memoria instalar [--codex] --mcp | --hooks` e
+//! `memoria desinstalar [--codex]`: o registro no Claude Code ou no Codex. `memoria modelo baixar`: os arquivos do
+//! modelo de embeddings da busca pelo sentido.
 //! `memoria consolidar --sessao <id> | --pendentes`: as páginas duráveis que as sessões deixaram, escritas pelo executor.
 
 mod acessos;
@@ -42,7 +43,7 @@ use ferramentas::Contexto;
 use servidor::Falha;
 
 const USO: &str = "uso: memoria <servir | estado | mcp | hook | varrer | esquecer --sessao <id> | esquecer --projeto <id> \
-| instalar [--mcp [--sim]] [--hooks] | desinstalar | modelo baixar | consolidar --sessao <id> | consolidar --pendentes>";
+| instalar [--codex] [--mcp [--sim]] [--hooks] | desinstalar [--codex] | modelo baixar | consolidar --sessao <id> | consolidar --pendentes>";
 
 /// O agente de cada escrita até o cliente MCP dizer o próprio nome no `initialize`.
 const AGENTE_DESCONHECIDO: &str = "desconhecido";
@@ -55,9 +56,9 @@ fn main() -> ExitCode {
     };
     match subcomando.as_str() {
         // O hook resolve o diretório por conta própria: nem um diretório inválido pode fazê-lo sair com erro.
-        "hook" => return hook::executar(),
+        "hook" => return hook::executar(&argumentos[1..]),
         "instalar" => return instalar::instalar(&argumentos[1..]),
-        "desinstalar" => return instalar::desinstalar(),
+        "desinstalar" => return instalar::desinstalar(&argumentos[1..]),
         _ => {}
     }
     let diretorio = match diretorio::do_ambiente() {

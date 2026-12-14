@@ -1,5 +1,5 @@
-//! O que um hook do Claude Code vira na memória. `capturar` reduz a entrada do hook a um `Evento` já saneado e
-//! cortado, que pode esperar na fila sem nenhum segredo em claro. `aplicar` grava o evento pela porta: o mesmo código
+//! O que um hook do Claude Code ou do Codex vira na memória. `capturar` reduz a entrada do hook a um `Evento` já
+//! saneado e cortado, que pode esperar na fila sem nenhum segredo em claro. `aplicar` grava o evento pela porta: o mesmo código
 //! serve ao hook, com o servidor no ar, e ao servidor, quando ele drena a fila ao subir.
 
 use std::io;
@@ -28,12 +28,42 @@ const FERRAMENTAS_DE_EDICAO: [&str; 4] = ["Edit", "Write", "MultiEdit", "Noteboo
 const CAMPOS_DO_RESUMO: [&str; 4] = ["file_path", "notebook_path", "command", "pattern"];
 /// Os campos que nomeiam um caminho, conferidos contra `ignorar`.
 const CAMPOS_DE_CAMINHO: [&str; 3] = ["file_path", "notebook_path", "path"];
-
-/// Quem escreve a página de resumo: o hook roda dentro de uma sessão do Claude Code.
-const AGENTE_DO_HOOK: &str = "claude-code";
+/// A ferramenta de edição do Codex: a entrada dela é o patch inteiro, em `command`, e não um comando de shell.
+const FERRAMENTA_DE_PATCH: &str = "apply_patch";
+/// Os cabeçalhos do patch do Codex que nomeiam um arquivo editado.
+const CABECALHOS_DO_PATCH: [&str; 3] = ["*** Add File:", "*** Update File:", "*** Delete File:"];
 pub const SESSAO_ABERTA: &str = "aberta";
 pub const SESSAO_ENCERRADA: &str = "encerrada";
 pub const SESSAO_INTERROMPIDA: &str = "interrompida";
+
+/// O agente cuja sessão o hook observa. Sem `--agente`, o hook é do Claude Code: as instalações anteriores ao Codex
+/// não passam o argumento.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Agente {
+    #[default]
+    ClaudeCode,
+    Codex,
+}
+
+impl Agente {
+    pub fn nome(self) -> &'static str {
+        match self {
+            Agente::ClaudeCode => "claude-code",
+            Agente::Codex => "codex",
+        }
+    }
+
+    pub fn do_nome(nome: &str) -> Option<Agente> {
+        [Agente::ClaudeCode, Agente::Codex]
+            .into_iter()
+            .find(|agente| agente.nome() == nome)
+    }
+
+    fn e_claude_code(&self) -> bool {
+        *self == Agente::ClaudeCode
+    }
+}
 
 /// Um evento de hook pronto para gravar. É também o que vai para a fila e o que a chave de idempotência resume.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -42,6 +72,10 @@ pub struct Evento {
     pub projeto: String,
     /// Milissegundos desde 1970, quando o hook rodou. Dois prompts iguais na mesma sessão são eventos diferentes.
     pub instante: i64,
+    /// Fora do evento serializado quando é o Claude Code: a impressão dos eventos dele, que vira a chave de
+    /// idempotência, continua a mesma de antes do Codex, e a fila escrita por um binário anterior drena igual.
+    #[serde(default, skip_serializing_if = "Agente::e_claude_code")]
+    pub agente: Agente,
     pub conteudo: Conteudo,
 }
 
@@ -56,6 +90,10 @@ pub enum Conteudo {
         ferramenta: String,
         resumo: String,
         arquivo_editado: Option<String>,
+        /// Os arquivos de um `apply_patch` do Codex. Fora do evento serializado quando vazio, pelo mesmo motivo do
+        /// `agente`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        arquivos_do_patch: Vec<String>,
         comando: bool,
     },
     PreCompact {
@@ -74,6 +112,7 @@ pub enum Conteudo {
 /// fora), um evento desconhecido ou um uso de ferramenta sobre um caminho ignorado.
 pub fn capturar(
     entrada: &Value,
+    agente: Agente,
     ignorar: &Ignorar,
     instante: i64,
     projeto_de: impl Fn(&Path) -> String,
@@ -108,6 +147,7 @@ pub fn capturar(
         sessao,
         projeto: projeto_de(Path::new(texto("cwd"))),
         instante,
+        agente,
         conteudo,
     }))
 }
@@ -127,6 +167,9 @@ pub(crate) fn sessao_valida(id: &str) -> Option<String> {
 
 fn uso_de_ferramenta(ferramenta: &str, entrada: &Value, ignorar: &Ignorar) -> Option<Conteudo> {
     let campo = |nome: &str| entrada[nome].as_str().filter(|v| !v.is_empty());
+    if ferramenta == FERRAMENTA_DE_PATCH {
+        return patch(campo("command").unwrap_or_default(), ignorar);
+    }
     if CAMPOS_DE_CAMINHO
         .iter()
         .filter_map(|c| campo(c))
@@ -148,8 +191,49 @@ fn uso_de_ferramenta(ferramenta: &str, entrada: &Value, ignorar: &Ignorar) -> Op
         ferramenta: ferramenta.to_string(),
         resumo: cortar(&sanear(&resumo), LIMITE_DO_RESUMO),
         arquivo_editado,
+        arquivos_do_patch: Vec::new(),
         comando: campo("command").is_some(),
     })
+}
+
+/// Um `apply_patch` do Codex: o resumo leva só os arquivos, como o de um `Edit` do Claude Code, e nunca o conteúdo
+/// do patch. Um arquivo ignorado tira o uso inteiro.
+fn patch(texto: &str, ignorar: &Ignorar) -> Option<Conteudo> {
+    let arquivos = arquivos_do_patch(texto);
+    if arquivos.iter().any(|arquivo| ignorar.casa(arquivo)) {
+        return None;
+    }
+    let resumo = arquivos
+        .iter()
+        .map(|arquivo| format!("file_path: {arquivo}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    Some(Conteudo::PostToolUse {
+        ferramenta: FERRAMENTA_DE_PATCH.to_string(),
+        resumo: cortar(&sanear(&resumo), LIMITE_DO_RESUMO),
+        arquivo_editado: None,
+        arquivos_do_patch: arquivos.iter().map(|arquivo| sanear(arquivo)).collect(),
+        comando: false,
+    })
+}
+
+/// Os arquivos que os cabeçalhos do patch nomeiam, na ordem, sem repetir.
+fn arquivos_do_patch(texto: &str) -> Vec<String> {
+    let mut arquivos: Vec<String> = Vec::new();
+    for linha in texto.lines() {
+        let Some(arquivo) = CABECALHOS_DO_PATCH
+            .iter()
+            .find_map(|cabecalho| linha.strip_prefix(cabecalho))
+            .map(str::trim)
+            .filter(|arquivo| !arquivo.is_empty())
+        else {
+            continue;
+        };
+        if !arquivos.iter().any(|a| a == arquivo) {
+            arquivos.push(arquivo.to_string());
+        }
+    }
+    arquivos
 }
 
 fn compactacao(entrada: &Value) -> String {
@@ -221,6 +305,7 @@ pub fn aplicar(evento: &Evento, cliente: &Cliente, prazo: Instant) -> Result<(),
                 "projeto": {"t": "referencia", "v": projeto::entidade(&evento.projeto)},
                 "inicio": {"t": "instante", "v": evento.instante},
                 "estado": {"t": "texto", "v": SESSAO_ABERTA},
+                "agente": {"t": "texto", "v": evento.agente.nome()},
             },
             "chave": format!("{}/sessao_iniciada", evento.sessao),
         })),
@@ -268,7 +353,7 @@ fn encerrar(
         titulo: &resumo::titulo(&evento.sessao),
         corpo: &resumo::corpo(&evento.sessao, resumo),
         tipo: "sessao",
-        agente: AGENTE_DO_HOOK,
+        agente: evento.agente.nome(),
         sessao: Some(&evento.sessao),
     });
     pagina["chave"] = json!(format!("{chave}/pagina"));
@@ -370,7 +455,14 @@ mod testes {
     use crate::ignorar::PADRAO;
 
     fn capturado(entrada: Value) -> Option<Evento> {
-        capturar(&entrada, &Ignorar::de(PADRAO), 1, |_| "proj".into()).unwrap()
+        capturar(
+            &entrada,
+            Agente::ClaudeCode,
+            &Ignorar::de(PADRAO),
+            1,
+            |_| "proj".into(),
+        )
+        .unwrap()
     }
 
     fn uso(ferramenta: &str, entrada: Value) -> Option<Evento> {
@@ -404,7 +496,16 @@ mod testes {
             assert!(evento.is_none(), "{nome}");
         }
         let sem_sessao = json!({"cwd": "/x", "hook_event_name": "SessionStart"});
-        assert!(capturar(&sem_sessao, &Ignorar::de(PADRAO), 1, |_| "p".into()).is_err());
+        assert!(
+            capturar(
+                &sem_sessao,
+                Agente::ClaudeCode,
+                &Ignorar::de(PADRAO),
+                1,
+                |_| "p".into()
+            )
+            .is_err()
+        );
     }
 
     /// C3: o prompt entra na observação, saneado.
@@ -438,6 +539,7 @@ mod testes {
             resumo,
             arquivo_editado,
             comando,
+            ..
         } = evento.conteudo
         else {
             panic!("não é PostToolUse");
@@ -521,6 +623,63 @@ mod testes {
         assert_eq!(impressao(&a), impressao(&b));
         b.instante += 1;
         assert_ne!(impressao(&a), impressao(&b));
+    }
+
+    /// Spec 68, C12 e C14: um `apply_patch` conta os arquivos dos três cabeçalhos, sem repetir, não conta como
+    /// comando nem leva o conteúdo do patch; com um `.env`, não gera nada.
+    #[test]
+    fn spec68_c12_c14_apply_patch() {
+        let patch = "*** Begin Patch\n*** Add File: a.txt\n+oi token=abc\n*** Update File: src/b.rs\n@@\n-x\n+y\n\
+                     *** Delete File: c.md\n*** Update File: a.txt\n*** End Patch";
+        let Some(Evento {
+            conteudo:
+                Conteudo::PostToolUse {
+                    ferramenta,
+                    resumo,
+                    arquivo_editado,
+                    arquivos_do_patch,
+                    comando,
+                },
+            ..
+        }) = uso("apply_patch", json!({"command": patch}))
+        else {
+            panic!("não é PostToolUse");
+        };
+        assert_eq!(ferramenta, "apply_patch");
+        assert_eq!(arquivos_do_patch, ["a.txt", "src/b.rs", "c.md"]);
+        assert_eq!(arquivo_editado, None);
+        assert!(!comando);
+        assert_eq!(
+            resumo,
+            "file_path: a.txt\nfile_path: src/b.rs\nfile_path: c.md"
+        );
+        let com_env = "*** Begin Patch\n*** Add File: /x/.env\n+SEGREDO=1\n*** End Patch";
+        assert!(uso("apply_patch", json!({"command": com_env})).is_none());
+    }
+
+    /// Spec 68, C11: o evento leva o agente, e o do Claude Code serializa como antes do Codex.
+    #[test]
+    fn spec68_c11_agente_no_evento() {
+        let entrada = json!({"session_id": "s", "cwd": "/x", "hook_event_name": "SessionStart"});
+        let ignorar = Ignorar::de(PADRAO);
+        let codex = capturar(&entrada, Agente::Codex, &ignorar, 1, |_| "p".into())
+            .unwrap()
+            .unwrap();
+        assert_eq!(codex.agente, Agente::Codex);
+        assert!(
+            serde_json::to_string(&codex)
+                .unwrap()
+                .contains("\"agente\":\"codex\"")
+        );
+        let claude = capturar(&entrada, Agente::ClaudeCode, &ignorar, 1, |_| "p".into())
+            .unwrap()
+            .unwrap();
+        assert!(!serde_json::to_string(&claude).unwrap().contains("agente"));
+        let antigo: Evento = serde_json::from_str(
+            r#"{"sessao":"s","projeto":"p","instante":1,"conteudo":{"evento":"SessionStart"}}"#,
+        )
+        .unwrap();
+        assert_eq!(antigo.agente, Agente::ClaudeCode);
     }
 
     #[test]

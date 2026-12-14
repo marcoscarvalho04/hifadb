@@ -11,7 +11,7 @@
       "rotulo": "nome"
     },
     "sessao": {
-      "significado": "Uma sessão de trabalho de um agente num projeto, pelo id da sessão do Claude Code",
+      "significado": "Uma sessão de trabalho de um agente num projeto, pelo id da sessão do Claude Code ou do Codex",
       "rotulo": "resumo"
     },
     "pagina": {
@@ -271,15 +271,16 @@
         { "papel": "sessao", "relacao": "inicio", "operacao": "=", "campo": "inicio" },
         { "papel": "sessao", "relacao": "estado_da_sessao", "operacao": "=", "campo": "estado" }
       ],
-      "significado": "Uma sessão do Claude Code começou num projeto. Retomar a sessão não registra outra vez.",
+      "significado": "Uma sessão do Claude Code ou do Codex começou num projeto. Retomar a sessão não registra outra vez.",
       "significado_dos_papeis": {
-        "sessao": "A sessão, como sessao:<id da sessão do Claude Code>",
+        "sessao": "A sessão, como sessao:<id da sessão do agente>",
         "projeto": "O projeto do diretório de trabalho da sessão, como projeto:<id>"
       },
       "significado_dos_dados": {
         "projeto": "Referência ao projeto da sessão",
         "inicio": "Quando o hook viu a sessão começar",
-        "estado": "aberta"
+        "estado": "aberta",
+        "agente": "O agente que gerou a sessão: claude-code ou codex"
       }
     },
     {

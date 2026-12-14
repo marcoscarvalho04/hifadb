@@ -1,11 +1,12 @@
-//! `memoria hook`: lê do stdin a entrada de um hook do Claude Code e a entrega à memória. Nunca atrapalha a sessão:
+//! `memoria hook [--agente claude-code | codex]`: lê do stdin a entrada de um hook do Claude Code ou do Codex e a
+//! entrega à memória. Sem `--agente`, a entrada é do Claude Code. Nunca atrapalha a sessão:
 //! sai sempre com código 0, em menos de 2 s, aconteça o que acontecer. Se o servidor não responde em 1 s, o evento
 //! vai para `<dir>/fila/`, que o servidor drena ao subir.
 //!
 //! No `SessionEnd`, com `consolidar.automatico`, o hook dispara `memoria consolidar` desligado dele (spec 66).
 //!
 //! No `SessionStart`, com o servidor no ar, o hook também fecha como interrompidas as sessões do projeto que ficaram
-//! abertas e escreve no stdout o briefing, que o Claude Code põe no contexto da sessão. O stdout só recebe isso.
+//! abertas e escreve no stdout o briefing, que o agente põe no contexto da sessão. O stdout só recebe isso.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -21,7 +22,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 use crate::briefing;
-use crate::captura::{self, Conteudo, Evento, Falha, SESSAO_ABERTA};
+use crate::captura::{self, Agente, Conteudo, Evento, Falha, SESSAO_ABERTA};
 use crate::cliente::{Cliente, ComPrazo, Pedidos};
 use crate::consolidar;
 use crate::diretorio::{self, Diretorio, gravar_privado};
@@ -41,16 +42,23 @@ const PRAZO_DO_PROCESSO: Duration = Duration::from_millis(1_500);
 const PRAZO_DA_DRENAGEM: Duration = Duration::from_secs(10);
 const EXTENSAO_NA_FILA: &str = "json";
 
-pub fn executar() -> ExitCode {
+pub fn executar(argumentos: &[String]) -> ExitCode {
     if desligada(std::env::var_os("MEMORIA_DESLIGADA").as_deref()) {
         return ExitCode::SUCCESS;
     }
+    let agente = match agente_dos_argumentos(argumentos) {
+        Ok(agente) => agente,
+        Err(e) => {
+            eprintln!("memoria hook: {e}");
+            return ExitCode::SUCCESS;
+        }
+    };
     let inicio = Instant::now();
     let (enviar, receber) = mpsc::channel();
     // O trabalho roda numa thread para o processo poder sair no prazo mesmo com o stdin aberto, o git lento ou o disco
     // preso: ao `main` retornar, a thread morre com ele.
     thread::spawn(move || {
-        let resultado = panic::catch_unwind(|| capturar_e_entregar(inicio))
+        let resultado = panic::catch_unwind(|| capturar_e_entregar(agente, inicio))
             .unwrap_or_else(|_| Err("a captura entrou em pânico".into()));
         let _ = enviar.send(resultado);
     });
@@ -63,12 +71,22 @@ pub fn executar() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+fn agente_dos_argumentos(argumentos: &[String]) -> Result<Agente, String> {
+    match argumentos {
+        [] => Ok(Agente::default()),
+        [opcao, nome] if opcao == "--agente" => {
+            Agente::do_nome(nome).ok_or_else(|| format!("agente desconhecido: {nome}"))
+        }
+        _ => Err(format!("argumentos inválidos: {argumentos:?}")),
+    }
+}
+
 fn desligada(valor: Option<&OsStr>) -> bool {
     valor.is_some_and(|v| !v.is_empty() && v != "0")
 }
 
 /// O que o hook escreve no stdout, se escreve.
-fn capturar_e_entregar(inicio: Instant) -> Result<Option<String>, String> {
+fn capturar_e_entregar(agente: Agente, inicio: Instant) -> Result<Option<String>, String> {
     let diretorio = Diretorio::new(diretorio::do_ambiente().map_err(|e| e.to_string())?);
     let mut texto = String::new();
     io::stdin()
@@ -76,7 +94,8 @@ fn capturar_e_entregar(inicio: Instant) -> Result<Option<String>, String> {
         .map_err(|e| format!("não li o stdin: {e}"))?;
     let entrada = serde_json::from_str(&texto).map_err(|e| format!("a entrada não é JSON: {e}"))?;
     let ignorar = Ignorar::do_arquivo(&diretorio.ignorar());
-    let Some(mut evento) = captura::capturar(&entrada, &ignorar, agora(), projeto::do_diretorio)?
+    let Some(mut evento) =
+        captura::capturar(&entrada, agente, &ignorar, agora(), projeto::do_diretorio)?
     else {
         return Ok(None);
     };
@@ -104,7 +123,7 @@ fn capturar_e_entregar(inicio: Instant) -> Result<Option<String>, String> {
     }
 }
 
-/// A saída do `SessionStart` que o Claude Code lê: o briefing vai para o contexto da sessão.
+/// A saída do `SessionStart` que o Claude Code e o Codex leem, no mesmo formato: o briefing vai para o contexto da sessão.
 fn briefar(memoria: &impl Pedidos, projeto: &str) -> Result<String, String> {
     let resposta = memoria.pedir_json(
         "GET",
@@ -140,11 +159,13 @@ fn interromper_abertas(
         if estado["v"] != SESSAO_ABERTA {
             continue;
         }
+        let anotacoes = Anotacoes::da_sessao(diretorio, &sessao);
         let interrompida = Evento {
             projeto: evento.projeto.clone(),
             instante: agora(),
+            agente: anotacoes.agente_da_sessao(),
             conteudo: Conteudo::SessaoInterrompida {
-                resumo: Anotacoes::da_sessao(diretorio, &sessao).resumo(),
+                resumo: anotacoes.resumo(),
             },
             sessao,
         };
@@ -199,13 +220,15 @@ fn anotar(diretorio: &Diretorio, evento: &mut Evento) {
         Conteudo::UserPromptSubmit { prompt } => anotacoes.prompt(prompt),
         Conteudo::PostToolUse {
             arquivo_editado,
+            arquivos_do_patch,
             comando,
             ..
         } => {
-            let arquivo = arquivo_editado
-                .as_deref()
-                .map_or(Ok(()), |a| anotacoes.arquivo(a));
-            arquivo.and_then(|()| {
+            let arquivos = arquivo_editado
+                .iter()
+                .chain(arquivos_do_patch.iter())
+                .try_for_each(|a| anotacoes.arquivo(a));
+            arquivos.and_then(|()| {
                 if *comando {
                     anotacoes.comando()
                 } else {
@@ -217,9 +240,8 @@ fn anotar(diretorio: &Diretorio, evento: &mut Evento) {
             *resumo = anotacoes.resumo();
             Ok(())
         }
-        Conteudo::SessionStart
-        | Conteudo::PreCompact { .. }
-        | Conteudo::SessaoInterrompida { .. } => Ok(()),
+        Conteudo::SessionStart => anotacoes.agente(evento.agente),
+        Conteudo::PreCompact { .. } | Conteudo::SessaoInterrompida { .. } => Ok(()),
     };
     if let Err(e) = anotado {
         eprintln!("memoria hook: não anotei o resumo da sessão: {e}");
@@ -345,6 +367,23 @@ mod testes {
         assert!(!desligada(None));
     }
 
+    /// Spec 68, C15: sem `--agente`, o evento é do Claude Code; com ele, do agente nomeado.
+    #[test]
+    fn spec68_c15_agente_dos_argumentos() {
+        let argumentos = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(agente_dos_argumentos(&[]), Ok(Agente::ClaudeCode));
+        assert_eq!(
+            agente_dos_argumentos(&argumentos(&["--agente", "codex"])),
+            Ok(Agente::Codex)
+        );
+        assert_eq!(
+            agente_dos_argumentos(&argumentos(&["--agente", "claude-code"])),
+            Ok(Agente::ClaudeCode)
+        );
+        assert!(agente_dos_argumentos(&argumentos(&["--agente", "outro"])).is_err());
+        assert!(agente_dos_argumentos(&argumentos(&["--agente"])).is_err());
+    }
+
     /// Spec 63, C14: as sessões do projeto sem fim, fora a atual e as de outro projeto.
     #[test]
     fn spec63_c14_sessoes_sem_fim() {
@@ -374,6 +413,7 @@ mod testes {
             sessao: "s".into(),
             projeto: "p".into(),
             instante,
+            agente: Agente::ClaudeCode,
             conteudo: Conteudo::SessionStart,
         };
         let primeiro = enfileirar(&diretorio, &evento(1)).unwrap();
