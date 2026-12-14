@@ -62,3 +62,17 @@ diz nada sobre o desempenho da base com a memória.
 
 **C10.** Pelo mesmo motivo de C9: sem rodada real não há como saber quanto a base sem a memória acerta. O "NÃO SEI" do
 simulado foi programado no roteiro e não é medição.
+
+## Execução como prova (ROTEIRO, decisão 5)
+
+Rodada real autorizada pelo humano em 2026-12-14: `avaliar.py --autorizada --rodada 2026-12-14 --paralelo 2`, com o
+binário compilado com `sentido`, o modelo `sonnet` e as 25 perguntas. Antes dela, uma rodada de teste com `m01` só
+conferiu as flags do `claude`.
+
+- **C8** — atendido. O relatório está em `docs/medicoes/2026-12-14-memoria.md`, com acerto, chamadas de ferramenta,
+  tokens e custo por base e por pergunta.
+- **C9** — atendido. A base `memoria` acertou 24/25 (96%), e a `memoria+sentido` 25/25 (100%). O único erro, `m22` na
+  base só por palavra, respondeu "NÃO SEI" depois de 5 chamadas.
+- **C10** — atendido. A base `sem-memoria` acertou 0/25 (0%) e respondeu "NÃO SEI" a todas.
+- Custo da rodada: US$ 1,67 (sem memória), US$ 1,65 (memória) e US$ 1,61 (memória com sentido), cerca de US$ 4,93 ao
+  todo, mais US$ 0,32 da pergunta de teste.
