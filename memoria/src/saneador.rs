@@ -394,26 +394,36 @@ fn chave_de_segredo(chave: &[u8]) -> bool {
     })
 }
 
-/// Um valor que é só o lugar de um segredo: variável (`${X}`, `$X`, `%X%`), modelo (`{{ x }}`, `<x>`), objeto, lista,
-/// asteriscos, `xxx` e as palavras de quem ainda não pôs valor.
+/// O mais longo que um valor pode ser e ainda ser só o lugar de um segredo (`<senha>`, `%DB_PASS%`, `******`).
+const MAIOR_MARCADOR: usize = 256;
+
+/// Um valor que começa como variável, objeto, lista ou marca já posta. Decidido só pelo começo, antes de varrer o
+/// valor: um texto com milhares de `password=${` seguidos não pode custar uma varredura inteira por ocorrência.
+fn comeca_como_marcador(valor: &[u8]) -> bool {
+    valor.starts_with(MARCA.as_bytes())
+        || valor.starts_with(b"${")
+        || valor.starts_with(b"{")
+        || valor.starts_with(b"[")
+}
+
+/// Um valor que é só o lugar de um segredo: variável (`$X`, `%X%`), modelo (`<x>`), asteriscos, `xxx` e as palavras
+/// de quem ainda não pôs valor. Valor longo nunca é só isso, e o limite mantém o custo por ocorrência fixo.
 fn e_marcador(valor: &[u8]) -> bool {
     let sem_nome = |resto: &[u8]| {
         resto
             .iter()
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || *b == b'_')
     };
-    valor.starts_with(MARCA.as_bytes())
-        || valor.starts_with(b"${")
-        || (valor.starts_with(b"$") && sem_nome(&valor[1..]))
-        || (valor.starts_with(b"%") && valor.ends_with(b"%"))
-        || (valor.starts_with(b"<") && valor.ends_with(b">"))
-        || valor.starts_with(b"{")
-        || valor.starts_with(b"[")
-        || valor.iter().all(|b| *b == b'*')
-        || (valor.len() >= 3 && valor.iter().all(|b| b.eq_ignore_ascii_case(&b'x')))
-        || ["changeme", "null", "none", "true", "false", "undefined"]
-            .iter()
-            .any(|palavra| valor.eq_ignore_ascii_case(palavra.as_bytes()))
+    comeca_como_marcador(valor)
+        || (valor.len() <= MAIOR_MARCADOR
+            && ((valor.starts_with(b"$") && sem_nome(&valor[1..]))
+                || (valor.starts_with(b"%") && valor.ends_with(b"%"))
+                || (valor.starts_with(b"<") && valor.ends_with(b">"))
+                || valor.iter().all(|b| *b == b'*')
+                || (valor.len() >= 3 && valor.iter().all(|b| b.eq_ignore_ascii_case(&b'x')))
+                || ["changeme", "null", "none", "true", "false", "undefined"]
+                    .iter()
+                    .any(|palavra| valor.eq_ignore_ascii_case(palavra.as_bytes()))))
 }
 
 /// O valor depois de uma chave de segredo, com `=` (`Password=x`, `DB_PWD=x`) ou com `:` (`"token": "x"`,
@@ -467,6 +477,9 @@ fn valor_depois_da_chave(
         .filter(|b| *b == b'"' || *b == b'\'');
     if aspa.is_some() {
         inicio_do_valor += 1;
+    }
+    if comeca_como_marcador(&bytes[inicio_do_valor..]) {
+        return None;
     }
     let tamanho = bytes[inicio_do_valor..]
         .iter()
@@ -1130,6 +1143,11 @@ mod testes_spec69 {
             "1 1 1 1 1 1 1 1 1 1 1 1 ",
             "aaaaaaaaaaaaaaaaaaaa:",
             "ghp_",
+            "password=${",
+            "password=<a>",
+            "secret=%a%",
+            "token=[",
+            "pwd={",
         ];
         let mut texto = String::new();
         let mut k = 0;
@@ -1146,6 +1164,27 @@ mod testes_spec69 {
         let inicio = Instant::now();
         assert_eq!(sanear(&sem_segredo), sem_segredo);
         assert!(inicio.elapsed().as_secs_f64() < 2.0);
+    }
+
+    /// C13: cada forma que não consome o valor (marcador logo depois da chave), repetida até 1 MiB, termina em menos de
+    /// 2 s: o custo por ocorrência não pode depender do tamanho do resto do texto.
+    #[test]
+    fn c13_formas_que_nao_consomem_o_valor() {
+        for unidade in [
+            "password=${",
+            "password=<a>",
+            "secret=%a%",
+            "token=[",
+            "pwd={",
+            "token: ${",
+            "k=\"${",
+        ] {
+            let texto = unidade.repeat(1024 * 1024 / unidade.len());
+            let inicio = Instant::now();
+            let _ = sanear(&texto);
+            let gasto = inicio.elapsed();
+            assert!(gasto.as_secs_f64() < 2.0, "{unidade}: levou {gasto:?}");
+        }
     }
 
     /// C15: a contagem por tipo e a frase da resposta; marca que já estava no texto não conta.
