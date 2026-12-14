@@ -5,7 +5,21 @@
 use std::fs;
 use std::path::Path;
 
-pub const PADRAO: [&str; 4] = [".env*", "*.pem", "id_rsa*", "secrets/"];
+pub const PADRAO: [&str; 13] = [
+    ".env*",
+    "*.pem",
+    "id_rsa*",
+    "secrets/",
+    "*.pfx",
+    "*.p12",
+    "*.key",
+    "*.jks",
+    "*.tfvars",
+    ".netrc",
+    ".npmrc",
+    "kubeconfig*",
+    "credentials*",
+];
 
 pub struct Ignorar {
     padroes: Vec<String>,
@@ -97,6 +111,36 @@ mod testes {
             "/proj/secrets.md",
             "/proj/meu.env",
             "",
+        ] {
+            assert!(!ignorar.casa(caminho), "{caminho}");
+        }
+    }
+
+    /// Spec 69, C14: sem `<dir>/ignorar`, valem também os padrões novos.
+    #[test]
+    fn spec69_c14_padroes_novos() {
+        let ignorar = Ignorar::do_arquivo(Path::new("/nao/existe/ignorar"));
+        for caminho in [
+            "/proj/certs/cliente.pfx",
+            "/proj/certs/cliente.p12",
+            "/proj/tls/servidor.key",
+            "/proj/store/chaves.jks",
+            "/proj/infra/prod.tfvars",
+            "/home/a/.netrc",
+            "/proj/.npmrc",
+            "/home/a/.kube/kubeconfig",
+            "/proj/kubeconfig-prod",
+            "/proj/credentials",
+            "/home/a/.aws/credentials.json",
+        ] {
+            assert!(ignorar.casa(caminho), "{caminho}");
+        }
+        for caminho in [
+            "/proj/src/key.rs",
+            "/proj/tfvars.md",
+            "/proj/npmrc.md",
+            "/proj/netrc",
+            "/proj/docs/kube.md",
         ] {
             assert!(!ignorar.casa(caminho), "{caminho}");
         }

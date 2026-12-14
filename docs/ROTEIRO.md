@@ -287,6 +287,7 @@ consolidação chama o `claude` ou o `codex` já instalados.
 | 65-memoria-sentido-no-binario | Embeddings dentro do binário (candle), busca palavra + sentido por RRF | 64 |
 | 66-memoria-consolidar | Páginas duráveis escritas por `claude -p` ou `codex exec`, sem chave de API | 63 |
 | 67-memoria-avaliacao | Perguntas com gabarito ao Claude Code com e sem a memória | 65, 66 |
+| 69-memoria-saneador-ampliado | Saneador com URI, JSON, YAML, Authorization, mais tokens, cartão, CPF e CNPJ; contagem na escrita | 62, 68 |
 
 ### Leitura do lote 60–67 (tensões com implementação que atende os dois lados)
 
