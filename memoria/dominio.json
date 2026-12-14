@@ -165,6 +165,13 @@
       "pessoal": true
     },
     {
+      "nome": "trechos_de_prompt",
+      "significado": "O primeiro e o último prompt da sessão, cortados, que a página sessoes/<id> mostra. É conteúdo pessoal: no grafo fica a referência ao cofre, com a sessão como titular",
+      "tipo": "texto",
+      "dona": "memoria",
+      "pessoal": true
+    },
+    {
       "nome": "texto_do_handoff",
       "significado": "O que a próxima sessão precisa saber para retomar o trabalho",
       "tipo": "texto",
@@ -312,14 +319,16 @@
       "efeitos": [
         { "papel": "sessao", "relacao": "fim", "operacao": "=", "campo": "fim" },
         { "papel": "sessao", "relacao": "estado_da_sessao", "operacao": "=", "campo": "estado" },
-        { "papel": "sessao", "relacao": "resumo", "operacao": "=", "campo": "resumo" }
+        { "papel": "sessao", "relacao": "resumo", "operacao": "=", "campo": "resumo" },
+        { "papel": "sessao", "relacao": "trechos_de_prompt", "operacao": "=", "campo": "trechos" }
       ],
-      "significado": "Uma sessão do Claude Code terminou. A página sessoes/<id> do projeto guarda o resumo completo.",
+      "significado": "Uma sessão do Claude Code terminou. A página sessoes/<id> do projeto guarda o resumo completo; os trechos de prompt dele ficam no cofre.",
       "significado_dos_papeis": { "sessao": "A sessão, como sessao:<id>" },
       "significado_dos_dados": {
         "fim": "Quando o hook viu a sessão terminar",
         "estado": "encerrada; interrompida quando a sessão ficou aberta sem SessionEnd e o SessionStart seguinte do projeto a fechou",
-        "resumo": "Os prompts, os comandos e os arquivos editados, numa linha"
+        "resumo": "Os prompts, os comandos e os arquivos editados, numa linha",
+        "trechos": "Referência ao primeiro e ao último prompt no cofre, como cofre:sessao:<id>/<n>"
       }
     },
     {

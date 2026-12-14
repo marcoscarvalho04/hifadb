@@ -10,10 +10,11 @@ use porta::http::codificar;
 use serde_json::{Value, json};
 
 use crate::acessos::Acessos;
-use crate::cliente::{Cliente, Pedidos};
+use crate::cliente::{Cliente, Pedidos, recusa};
 use crate::diretorio::{Diretorio, NOME_DO_PARTICIPANTE, PROPOSITO};
 use crate::handoff::{self, Handoff};
 use crate::projeto::{self, GLOBAL};
+use crate::resumo;
 use crate::saneador::sanear;
 
 pub const BUSCAR: &str = "memoria_buscar";
@@ -41,6 +42,12 @@ const RECENTES_PADRAO: u64 = 10;
 const RECENTES_MAXIMO: u64 = 50;
 const BUSCA_PADRAO: u64 = 10;
 const BUSCA_MAXIMO: u64 = 50;
+/// O tipo e a pasta das páginas de resumo de sessão, que a captura grava como `sessoes/<id>`.
+const TIPO_SESSAO: &str = "sessao";
+const PREFIXO_DAS_SESSOES: &str = "sessoes/";
+/// O que o cofre responde a uma referência de sessão esquecida, e a uma que ele não tem.
+const STATUS_ESQUECIDO: u16 = 410;
+const STATUS_SEM_CONTEUDO: u16 = 404;
 /// Palavras de contexto antes e depois da palavra achada, no trecho de uma busca.
 const CONTEXTO_DO_TRECHO: usize = 12;
 
@@ -326,11 +333,15 @@ fn ler_pagina(argumentos: &Value, contexto: &Contexto) -> Result<String, String>
     } else {
         String::new()
     };
+    let corpo = resumo::juntar(
+        &pagina.corpo,
+        memoria.trechos_de_prompt(&pagina)?.as_deref(),
+    );
     let mut texto = envelope(
         &pagina,
         &format!(
-            "# {}\ntipo: {}{arquivada}\n\n{}",
-            pagina.titulo, pagina.tipo, pagina.corpo
+            "# {}\ntipo: {}{arquivada}\n\n{corpo}",
+            pagina.titulo, pagina.tipo
         ),
     );
     if argumentos["versoes"].as_bool() == Some(true) {
@@ -706,6 +717,31 @@ impl Memoria {
             .filter(|e| e["papeis"]["pagina"] == pagina)
             .filter_map(Versao::de_entrada)
             .collect())
+    }
+
+    /// Os trechos de prompt de uma página de sessão, decifrados do cofre. Nada quando a página não é de sessão, quando a
+    /// sessão não guardou trechos ou quando ela foi esquecida e o cofre não devolve mais o texto.
+    fn trechos_de_prompt(&self, pagina: &Pagina) -> Result<Option<String>, String> {
+        let Some(sessao) = pagina
+            .caminho
+            .strip_prefix(PREFIXO_DAS_SESSOES)
+            .filter(|_| pagina.tipo == TIPO_SESSAO)
+        else {
+            return Ok(None);
+        };
+        let Some(referencia) = self.ler(&format!("sessao:{sessao}"), "trechos_de_prompt")? else {
+            return Ok(None);
+        };
+        let alvo = format!(
+            "/cofre?referencia={}&proposito={PROPOSITO}",
+            codificar(&referencia, false)
+        );
+        match self.cliente.pedir("GET", &alvo, None) {
+            Ok((200, resposta)) => Ok(resposta["texto"].as_str().map(str::to_string)),
+            Ok((STATUS_ESQUECIDO | STATUS_SEM_CONTEUDO, _)) => Ok(None),
+            Ok((status, resposta)) => Err(recusa(status, &resposta)),
+            Err(e) => Err(format!("a memória não respondeu: {e}")),
+        }
     }
 
     fn pagina(&self, entidade: &str) -> Result<Option<Pagina>, String> {

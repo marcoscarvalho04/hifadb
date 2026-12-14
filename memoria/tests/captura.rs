@@ -400,12 +400,34 @@ fn sessao_gravada_de_ponta_a_ponta() {
         "- arquivos editados: 2",
         "  - /home/usuario/projeto/src/http.rs",
         "  - /home/usuario/projeto/docs/notas.md",
-        "MARCA-DO-PRIMEIRO-PROMPT",
-        "MARCA-DO-ULTIMO-PROMPT",
     ] {
         assert!(corpo.contains(esperado), "falta {esperado:?} em:\n{corpo}");
     }
+    // O primeiro e o último prompt da página ficam no cofre, com a sessão como titular, e não no corpo do registro.
+    let trechos = trechos_de_prompt(&servidor, &sessao);
+    for esperado in ["MARCA-DO-PRIMEIRO-PROMPT", "MARCA-DO-ULTIMO-PROMPT"] {
+        assert!(
+            trechos.contains(esperado),
+            "falta {esperado:?} em:\n{trechos}"
+        );
+        assert!(
+            !corpo.contains(esperado),
+            "{esperado:?} em claro no corpo:\n{corpo}"
+        );
+    }
+    assert!(!trechos.contains("MARCA-DO-PROMPT-DO-MEIO"), "{trechos}");
     assert!(!corpo.contains("MARCA-DO-PROMPT-DO-MEIO"), "{corpo}");
+}
+
+/// Os trechos de prompt da página da sessão, decifrados do cofre.
+fn trechos_de_prompt(servidor: &Servidor, sessao: &str) -> String {
+    let referencia = servidor.ler(sessao, "trechos_de_prompt");
+    let referencia = referencia.as_str().unwrap();
+    assert!(
+        referencia.starts_with(&format!("cofre:{sessao}/")),
+        "{referencia}"
+    );
+    servidor.cofre(referencia)
 }
 
 /// C11: o primeiro e o último prompt vão à página cortados em 200 caracteres.
@@ -423,10 +445,12 @@ fn c11_prompts_do_resumo_cortados() {
     let mut fim = a.evento("SessionEnd");
     fim["session_id"] = json!("s-c11");
     a.hook_ok(&fim);
-    let corpo = servidor.ler(&format!("pagina:{PROJETO}/sessoes/s-c11"), "corpo");
-    let corpo = corpo.as_str().unwrap();
-    assert!(corpo.contains(&format!("{}…", "a".repeat(200))), "{corpo}");
-    assert!(!corpo.contains("DEPOIS-DO-CORTE"), "{corpo}");
+    let trechos = trechos_de_prompt(&servidor, "sessao:s-c11");
+    assert!(
+        trechos.contains(&format!("{}…", "a".repeat(200))),
+        "{trechos}"
+    );
+    assert!(!trechos.contains("DEPOIS-DO-CORTE"), "{trechos}");
 }
 
 /// C9: com o servidor fora, o hook sai com 0 em menos de 2 s e o evento vai para a fila.

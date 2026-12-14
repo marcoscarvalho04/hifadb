@@ -2,7 +2,9 @@
 //! resumo pede, e o `SessionEnd` o monta dali: ler de volta o conteúdo das observações exigiria abrir o cofre uma vez
 //! por arquivo editado, deixando um rastro de leitura para cada um, e não caberia no prazo do hook.
 //!
-//! Só o primeiro e o último prompt ficam escritos, já saneados e cortados, que é o que a página da sessão publica.
+//! Só o primeiro e o último prompt ficam escritos, já saneados e cortados, que é o que a página da sessão mostra. Eles
+//! não vão ao corpo da página no registro, que é imutável: vão ao cofre, com a sessão como titular, para que esquecer
+//! a sessão os apague junto com as observações (spec 64, C11).
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -134,7 +136,7 @@ pub fn linha(resumo: &ResumoDaSessao) -> String {
     )
 }
 
-/// O corpo da página `sessoes/<id>`, em markdown.
+/// O corpo da página `sessoes/<id>` no registro, em markdown: as contagens e os arquivos editados, sem os prompts.
 pub fn corpo(sessao: &str, resumo: &ResumoDaSessao) -> String {
     let mut corpo = format!(
         "# {}\n\n- prompts: {}\n- comandos: {}\n- arquivos editados: {}\n",
@@ -146,13 +148,26 @@ pub fn corpo(sessao: &str, resumo: &ResumoDaSessao) -> String {
     for arquivo in &resumo.arquivos {
         corpo.push_str(&format!("  - {arquivo}\n"));
     }
+    corpo
+}
+
+/// O primeiro e o último prompt, em markdown: o que vai ao cofre e a leitura da página junta ao corpo.
+pub fn trechos_de_prompt(resumo: &ResumoDaSessao) -> String {
     let nenhum = "(nenhum)".to_string();
-    corpo.push_str(&format!(
-        "\n## Primeiro prompt\n\n{}\n\n## Último prompt\n\n{}\n",
+    format!(
+        "## Primeiro prompt\n\n{}\n\n## Último prompt\n\n{}\n",
         resumo.primeiro_prompt.as_ref().unwrap_or(&nenhum),
         resumo.ultimo_prompt.as_ref().unwrap_or(&nenhum),
-    ));
-    corpo
+    )
+}
+
+/// A página da sessão como a leitura a mostra: o corpo do registro e, enquanto a sessão não foi esquecida, os trechos
+/// decifrados do cofre.
+pub fn juntar(corpo: &str, trechos: Option<&str>) -> String {
+    match trechos {
+        Some(trechos) => format!("{}\n\n{}", corpo.trim_end(), trechos),
+        None => corpo.to_string(),
+    }
 }
 
 #[cfg(test)]
@@ -167,7 +182,7 @@ mod testes {
     }
 
     /// C11: o resumo conta os prompts e os comandos, lista os arquivos sem repetir e guarda o primeiro e o último
-    /// prompt cortados em 200 caracteres.
+    /// prompt cortados em 200 caracteres. Os prompts ficam fora do corpo do registro e a leitura os junta a ele.
     #[test]
     fn c11_resumo_das_anotacoes() {
         let diretorio = pasta("c11");
@@ -193,6 +208,13 @@ mod testes {
         assert!(corpo.contains("- prompts: 2"), "{corpo}");
         assert!(corpo.contains("- comandos: 2"), "{corpo}");
         assert!(corpo.contains("  - src/b.rs"), "{corpo}");
+        assert!(!corpo.contains("último"), "{corpo}");
+        let trechos = trechos_de_prompt(&resumo);
+        assert!(trechos.contains("## Último prompt\n\núltimo"), "{trechos}");
+        let pagina = juntar(&corpo, Some(&trechos));
+        assert!(pagina.starts_with(corpo.trim_end()), "{pagina}");
+        assert!(pagina.ends_with(&trechos), "{pagina}");
+        assert_eq!(juntar(&corpo, None), corpo);
         let _ = fs::remove_dir_all(&diretorio.raiz);
     }
 

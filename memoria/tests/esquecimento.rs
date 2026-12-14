@@ -564,56 +564,123 @@ fn c6_c7_c8_arquivada_e_restaurada() {
 }
 
 /// C9 e C11: depois de `memoria esquecer --sessao`, nenhuma leitura devolve o conteúdo das observações da sessão, a
-/// resposta diz quantas foram, e o texto delas não aparece em claro em nenhum arquivo do diretório.
+/// resposta diz quantas foram, e o texto delas não aparece em claro em nenhum arquivo do diretório. Uma sessão foi
+/// encerrada pelo `SessionEnd` e a outra fechada como interrompida: as duas já têm a página `sessoes/<id>` com o
+/// primeiro e o último prompt.
 #[test]
 fn c9_c11_esquecer_sessao() {
     let a = Ambiente::novo("c9", json!({}));
-    // A sessão que fica começa antes: o `SessionStart` seguinte do projeto fecha a anterior como interrompida, e a
-    // página de resumo dela publica o primeiro e o último prompt no registro, que é imutável.
-    a.hook(json!({"session_id": "s-fica", "hook_event_name": "SessionStart", "source": "startup"}));
+    let projeto = format!("projeto:{PROJETO}");
+    let inicio = |sessao: &str| {
+        a.hook(
+            json!({"session_id": sessao, "hook_event_name": "SessionStart", "source": "startup"}),
+        );
+    };
+    let fim = |sessao: &str| {
+        a.hook(json!({"session_id": sessao, "hook_event_name": "SessionEnd", "reason": "exit"}));
+    };
+    let comando = |sessao: &str, texto: &str| {
+        a.hook(json!({
+            "session_id": sessao, "hook_event_name": "PostToolUse", "tool_name": "Bash",
+            "tool_input": {"command": format!("echo {texto}")}, "tool_response": {"stdout": ""},
+        }));
+    };
+    // s-interrompida fica aberta sem `SessionEnd`: o `SessionStart` de s-encerrada a fecha como interrompida.
+    inicio("s-interrompida");
+    a.prompt("s-interrompida", "MARCA-INTERROMPIDA-UM primeiro prompt");
+    comando("s-interrompida", "MARCA-INTERROMPIDA-TRES");
+    a.prompt("s-interrompida", "MARCA-INTERROMPIDA-DOIS último prompt");
+    a.esperar_indice(&projeto, &["sessao_iniciada"], 1);
+    inicio("s-encerrada");
+    a.prompt("s-encerrada", "MARCA-ENCERRADA-UM primeiro prompt");
+    comando("s-encerrada", "MARCA-ENCERRADA-TRES");
+    a.prompt("s-encerrada", "MARCA-ENCERRADA-DOIS último prompt");
+    fim("s-encerrada");
+    a.esperar_indice(&projeto, &["sessao_iniciada"], 2);
+    inicio("s-fica");
     a.prompt("s-fica", "MARCA-QUE-FICA prompt de outra sessão");
-    a.hook(json!({"session_id": "s-esquecida", "hook_event_name": "SessionStart", "source": "startup"}));
-    a.prompt("s-esquecida", "MARCA-ESQUECIDA-UM prompt da sessão");
-    a.prompt("s-esquecida", "MARCA-ESQUECIDA-DOIS outro prompt");
-    a.hook(json!({
-        "session_id": "s-esquecida", "hook_event_name": "PostToolUse", "tool_name": "Bash",
-        "tool_input": {"command": "echo MARCA-ESQUECIDA-TRES"}, "tool_response": {"stdout": ""},
-    }));
-    a.esperar_indice("sessao:s-esquecida", &["observacao_registrada"], 3);
-    a.esperar_indice("sessao:s-fica", &["observacao_registrada"], 1);
-    let referencias = a.referencias("s-esquecida");
-    assert_eq!(referencias.len(), 3);
-    for referencia in &referencias {
-        assert_eq!(a.cofre(referencia).0, 200);
+    fim("s-fica");
+    for (sessao, observacoes) in [("s-interrompida", 3), ("s-encerrada", 3), ("s-fica", 1)] {
+        a.esperar_indice(
+            &format!("sessao:{sessao}"),
+            &["observacao_registrada"],
+            observacoes,
+        );
     }
-    assert!(!arquivos_com(&a.memoria, "MARCA-ESQUECIDA-UM").is_empty());
+    assert_eq!(
+        a.ler("sessao:s-interrompida", "estado_da_sessao")["v"],
+        "interrompida"
+    );
+    assert_eq!(
+        a.ler("sessao:s-encerrada", "estado_da_sessao")["v"],
+        "encerrada"
+    );
+    let esquecidas = ["s-interrompida", "s-encerrada"];
+    let marcas = |sessao: &str| {
+        let nome = sessao.trim_start_matches("s-").to_uppercase();
+        ["UM", "DOIS", "TRES"].map(|n| format!("MARCA-{nome}-{n}"))
+    };
+    let mut mcp = a.mcp();
+    let mut referencias = Vec::new();
+    for sessao in esquecidas {
+        let observacoes = a.referencias(sessao);
+        assert_eq!(observacoes.len(), 3);
+        let trechos = a.ler(&format!("sessao:{sessao}"), "trechos_de_prompt")["v"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        for referencia in observacoes.iter().chain([&trechos]) {
+            assert_eq!(a.cofre(referencia).0, 200);
+        }
+        referencias.extend(observacoes);
+        referencias.push(trechos);
+        // A leitura da página junta ao corpo os trechos decifrados do cofre.
+        let pagina = ler_pagina(&mut mcp, sessao);
+        let [um, dois, _] = marcas(sessao);
+        assert!(pagina.contains("- prompts: 2"), "{pagina}");
+        assert!(pagina.contains(&um) && pagina.contains(&dois), "{pagina}");
+        assert!(!arquivos_com(&a.memoria, &um).is_empty());
+    }
 
-    let resposta = a.executar(&["esquecer", "--sessao", "s-esquecida"]);
-    assert_eq!(resposta["observacoes"], 3, "{resposta}");
-    assert_eq!(resposta["sessao"], "s-esquecida");
-    // C9: o cofre não devolve mais o conteúdo de nenhuma delas.
+    for sessao in esquecidas {
+        let resposta = a.executar(&["esquecer", "--sessao", sessao]);
+        assert_eq!(resposta["observacoes"], 3, "{resposta}");
+        assert_eq!(resposta["sessao"], sessao);
+        assert_eq!(a.ler(&format!("sessao:{sessao}"), "esquecida")["v"], true);
+    }
+    // C9: o cofre não devolve mais o conteúdo de nenhuma delas, nem os trechos da página.
     for referencia in &referencias {
         let (status, corpo) = a.cofre(referencia);
         assert_eq!(status, 410, "{corpo}");
         assert!(corpo.get("texto").is_none(), "{corpo}");
     }
-    let mut mcp = a.mcp();
-    let busca = mcp.buscar("MARCA-ESQUECIDA-UM");
-    assert!(!busca.contains("MARCA-ESQUECIDA"), "{busca}");
+    for sessao in esquecidas {
+        let pagina = ler_pagina(&mut mcp, sessao);
+        assert!(pagina.contains("- prompts: 2"), "{pagina}");
+        for marca in marcas(sessao) {
+            assert!(!pagina.contains(&marca), "{marca} em:\n{pagina}");
+            // A resposta sem achado repete o texto buscado entre aspas; fora dele, a marca não pode aparecer.
+            let busca = mcp.buscar(&marca).replace(&format!("\"{marca}\""), "");
+            assert!(!busca.contains(&marca), "{busca}");
+        }
+    }
     // A outra sessão não foi tocada.
     let outra = a.referencias("s-fica");
     assert_eq!(a.cofre(&outra[0]).0, 200);
-    assert_eq!(a.ler("sessao:s-esquecida", "esquecida")["v"], true);
-    // C11: os bytes não estão em claro em arquivo nenhum; os da outra sessão estão, e a busca os acha.
-    for marca in [
-        "MARCA-ESQUECIDA-UM",
-        "MARCA-ESQUECIDA-DOIS",
-        "MARCA-ESQUECIDA-TRES",
-    ] {
-        let achados = arquivos_com(&a.memoria, marca);
+    assert!(ler_pagina(&mut mcp, "s-fica").contains("MARCA-QUE-FICA"));
+    // C11: os bytes não estão em claro em arquivo nenhum; os da outra sessão estão.
+    for marca in esquecidas.iter().flat_map(|s| marcas(s)) {
+        let achados = arquivos_com(&a.memoria, &marca);
         assert!(achados.is_empty(), "{marca} em {achados:?}");
     }
     assert!(!arquivos_com(&a.memoria, "MARCA-QUE-FICA").is_empty());
+}
+
+fn ler_pagina(mcp: &mut Mcp, sessao: &str) -> String {
+    mcp.chamar(
+        "memoria_ler_pagina",
+        json!({"caminho": format!("sessoes/{sessao}")}),
+    )
 }
 
 /// C10 e C13: `memoria esquecer --projeto` esquece todas as sessões do projeto e arquiva as páginas dele, e não as de
@@ -662,7 +729,11 @@ fn c10_c13_esquecer_projeto_e_estado() {
     for sessao in ["s-a", "s-b"] {
         assert_eq!(a.ler(&format!("sessao:{sessao}"), "esquecida")["v"], true);
     }
-    assert!(arquivos_com(&a.memoria, "MARCA-DO-PROJETO s-b").is_empty());
+    // s-a foi fechada como interrompida e s-b não: o prompt de nenhuma das duas fica em claro.
+    for sessao in ["s-a", "s-b"] {
+        let marca = format!("MARCA-DO-PROJETO {sessao}");
+        assert!(arquivos_com(&a.memoria, &marca).is_empty(), "{marca}");
+    }
     // C13
     let estado = a.executar(&["estado"]);
     assert_eq!(estado["paginas_arquivadas"], 3, "{estado}");

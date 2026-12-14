@@ -240,7 +240,8 @@ pub fn aplicar(evento: &Evento, cliente: &Cliente, prazo: Instant) -> Result<(),
     }
 }
 
-/// Fecha a sessão com o estado dado e grava a página `sessoes/<id>` com o resumo.
+/// Fecha a sessão com o estado dado e grava a página `sessoes/<id>` com o resumo. Os trechos de prompt vão ao cofre,
+/// com a sessão como titular, e não ao corpo da página: o registro é imutável, e esquecer a sessão tem de apagá-los.
 fn encerrar(
     porta: &Porta,
     evento: &Evento,
@@ -248,13 +249,16 @@ fn encerrar(
     resumo: &ResumoDaSessao,
     estado: &str,
 ) -> Result<(), Falha> {
+    let sessao = format!("sessao:{}", evento.sessao);
+    let trechos = porta.guardar(&sessao, &sanear(&resumo::trechos_de_prompt(resumo)))?;
     porta.escrever(json!({
         "tipo": "sessao_encerrada",
-        "papeis": {"sessao": format!("sessao:{}", evento.sessao)},
+        "papeis": {"sessao": sessao},
         "dados": {
             "fim": {"t": "instante", "v": evento.instante},
             "estado": {"t": "texto", "v": estado},
             "resumo": {"t": "texto", "v": resumo::linha(resumo)},
+            "trechos": {"t": "texto", "v": trechos},
         },
         "chave": format!("{chave}/sessao_encerrada"),
     }))?;
@@ -321,22 +325,30 @@ impl Porta<'_> {
         self.pedir("/escrever", &acontecimento).map(drop)
     }
 
-    /// O conteúdo vai ao cofre, com a sessão como titular; o registro guarda só a referência.
-    fn observar(&self, observacao: &Observacao) -> Result<(), Falha> {
+    /// Guarda o texto no cofre, com a sessão como titular, e devolve a referência.
+    fn guardar(&self, sessao: &str, texto: &str) -> Result<String, Falha> {
         let guardado = self.pedir(
             "/cofre",
             &json!({
-                "titular": observacao.sessao,
+                "titular": sessao,
                 "finalidade": PROPOSITO,
-                "texto": observacao.texto,
+                "texto": texto,
                 "proposito": PROPOSITO,
             }),
         )?;
-        let referencia = guardado["referencia"].as_str().ok_or_else(|| {
-            Falha::Indisponivel(io::Error::other(format!(
-                "o cofre não devolveu referência: {guardado}"
-            )))
-        })?;
+        guardado["referencia"]
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| {
+                Falha::Indisponivel(io::Error::other(format!(
+                    "o cofre não devolveu referência: {guardado}"
+                )))
+            })
+    }
+
+    /// O conteúdo vai ao cofre; o registro guarda só a referência.
+    fn observar(&self, observacao: &Observacao) -> Result<(), Falha> {
+        let referencia = self.guardar(observacao.sessao, observacao.texto)?;
         self.escrever(json!({
             "tipo": "observacao_registrada",
             "papeis": {"observacao": observacao.entidade, "sessao": observacao.sessao},

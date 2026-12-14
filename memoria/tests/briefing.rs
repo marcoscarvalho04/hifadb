@@ -430,7 +430,25 @@ fn c14_sessao_interrompida() {
         a.ler(&pagina, "corpo")
             .as_str()
             .unwrap()
-            .contains("faça o que falta")
+            .contains("- prompts: 2")
+    );
+    // O primeiro e o último prompt do resumo ficam no cofre, com a sessão como titular.
+    let trechos = a.ler("sessao:s-largada", "trechos_de_prompt");
+    let (status, decifrado) = a.pedir(
+        "GET",
+        &format!(
+            "/cofre?referencia={}&proposito=lembrar",
+            codificar(trechos.as_str().unwrap(), false)
+        ),
+        None,
+    );
+    assert_eq!(status, 200, "{decifrado}");
+    assert!(
+        decifrado["texto"]
+            .as_str()
+            .unwrap()
+            .contains("faça o que falta"),
+        "{decifrado}"
     );
     assert_eq!(a.ler("sessao:s-fechada", "estado_da_sessao"), "encerrada");
     // A sessão atual continua aberta.
