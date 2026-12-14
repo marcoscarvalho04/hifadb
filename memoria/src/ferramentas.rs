@@ -1015,7 +1015,7 @@ fn caminho_de(argumentos: &Value) -> Result<&str, String> {
 }
 
 /// O caminho entra no id da página: `..` e a raiz fariam uma página parecer de outro lugar.
-fn caminho_valido(caminho: &str) -> Result<(), String> {
+pub(crate) fn caminho_valido(caminho: &str) -> Result<(), String> {
     if caminho.contains("..") || caminho.starts_with(['/', '\\']) {
         return Err(format!(
             "caminho recusado: {caminho} (sem `..` e sem começar com / ou \\)"
@@ -1024,7 +1024,7 @@ fn caminho_valido(caminho: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn entidade_da_pagina(projeto: &str, caminho: &str) -> String {
+pub(crate) fn entidade_da_pagina(projeto: &str, caminho: &str) -> String {
     format!("pagina:{projeto}/{caminho}")
 }
 

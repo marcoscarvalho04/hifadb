@@ -3,11 +3,13 @@
 //! chamada pelos hooks. `memoria varrer`: arquiva o que esfriou. `memoria esquecer --sessao <id> | --projeto <id>`:
 //! torna ilegível o que as sessões observaram. `memoria instalar --mcp | --hooks` e `memoria desinstalar`: o registro
 //! no Claude Code. `memoria modelo baixar`: os arquivos do modelo de embeddings da busca pelo sentido.
+//! `memoria consolidar --sessao <id> | --pendentes`: as páginas duráveis que as sessões deixaram, escritas pelo executor.
 
 mod acessos;
 mod briefing;
 mod captura;
 mod cliente;
+mod consolidar;
 mod diretorio;
 mod esquecimento;
 mod ferramentas;
@@ -40,7 +42,7 @@ use ferramentas::Contexto;
 use servidor::Falha;
 
 const USO: &str = "uso: memoria <servir | estado | mcp | hook | varrer | esquecer --sessao <id> | esquecer --projeto <id> \
-| instalar [--mcp [--sim]] [--hooks] | desinstalar | modelo baixar>";
+| instalar [--mcp [--sim]] [--hooks] | desinstalar | modelo baixar | consolidar --sessao <id> | consolidar --pendentes>";
 
 /// O agente de cada escrita até o cliente MCP dizer o próprio nome no `initialize`.
 const AGENTE_DESCONHECIDO: &str = "desconhecido";
@@ -71,6 +73,7 @@ fn main() -> ExitCode {
         "mcp" => mcp(diretorio),
         "varrer" => varrer(&diretorio),
         "esquecer" => esquecer(&diretorio, &argumentos[1..]),
+        "consolidar" => consolidar(&diretorio, &argumentos[1..]),
         "modelo" if argumentos[1..] == ["baixar"] => baixar_modelo(&diretorio),
         _ => {
             eprintln!("{USO}");
@@ -185,6 +188,57 @@ fn esquecer(diretorio: &Diretorio, argumentos: &[String]) -> ExitCode {
     }
 }
 
+fn consolidar(diretorio: &Diretorio, argumentos: &[String]) -> ExitCode {
+    let argumentos: Vec<&str> = argumentos.iter().map(String::as_str).collect();
+    let sessao = match argumentos.as_slice() {
+        ["--sessao", id] if !id.trim().is_empty() => Some(*id),
+        ["--pendentes"] => None,
+        _ => {
+            eprintln!("{USO}");
+            return ExitCode::from(2);
+        }
+    };
+    let cliente = match Cliente::conectar(diretorio) {
+        Ok(cliente) => cliente,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if let Some(sessao) = sessao {
+        return match consolidar::consolidar_sessao(&cliente, diretorio, sessao) {
+            Ok(consolidada) => imprimir(&consolidada.json()),
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let pendentes = match consolidar::pendentes(&cliente) {
+        Ok(pendentes) => pendentes,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    // Uma de cada vez: cada executor já usa a máquina inteira, e a falha de uma sessão não impede as outras.
+    let mut consolidadas = Vec::new();
+    let mut falhas = Vec::new();
+    for sessao in pendentes {
+        match consolidar::consolidar_sessao(&cliente, diretorio, &sessao) {
+            Ok(consolidada) => consolidadas.push(consolidada.json()),
+            Err(erro) => falhas.push(json!({"sessao": sessao, "erro": erro})),
+        }
+    }
+    let sem_falha = falhas.is_empty();
+    let impresso = imprimir(&json!({"consolidadas": consolidadas, "falhas": falhas}));
+    if sem_falha {
+        impresso
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
 fn baixar_modelo(diretorio: &Diretorio) -> ExitCode {
     let nome = diretorio.sentido().modelo;
     let pasta = diretorio.modelo();
@@ -277,6 +331,10 @@ fn ler_estado(diretorio: &Diretorio) -> io::Result<Value> {
         "observacoes": total("observacao"),
         "paginas_arquivadas": marcadas("pagina", "arquivada")?,
         "sessoes_esquecidas": marcadas("sessao", "esquecida")?,
+        "consolidacao": {
+            "pendentes": consolidar::pendentes(&cliente).map_err(io::Error::other)?.len(),
+            "ultima_falha": consolidar::ultima_falha(diretorio),
+        },
         "atraso": atraso,
     }))
 }

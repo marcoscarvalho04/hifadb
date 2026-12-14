@@ -2,6 +2,8 @@
 //! sai sempre com código 0, em menos de 2 s, aconteça o que acontecer. Se o servidor não responde em 1 s, o evento
 //! vai para `<dir>/fila/`, que o servidor drena ao subir.
 //!
+//! No `SessionEnd`, com `consolidar.automatico`, o hook dispara `memoria consolidar` desligado dele (spec 66).
+//!
 //! No `SessionStart`, com o servidor no ar, o hook também fecha como interrompidas as sessões do projeto que ficaram
 //! abertas e escreve no stdout o briefing, que o Claude Code põe no contexto da sessão. O stdout só recebe isso.
 
@@ -21,6 +23,7 @@ use serde_json::{Value, json};
 use crate::briefing;
 use crate::captura::{self, Conteudo, Evento, Falha, SESSAO_ABERTA};
 use crate::cliente::{Cliente, ComPrazo, Pedidos};
+use crate::consolidar;
 use crate::diretorio::{self, Diretorio, gravar_privado};
 use crate::ignorar::Ignorar;
 use crate::projeto;
@@ -80,6 +83,12 @@ fn capturar_e_entregar(inicio: Instant) -> Result<Option<String>, String> {
     anotar(&diretorio, &mut evento);
     let prazo = inicio + PRAZO_DO_SERVIDOR;
     let cliente = entregar(&diretorio, &evento, prazo)?;
+    if matches!(evento.conteudo, Conteudo::SessionEnd { .. })
+        && diretorio.consolidacao().automatico
+        && let Err(e) = consolidar::disparar_em_segundo_plano(&diretorio, &evento.sessao)
+    {
+        eprintln!("memoria hook: a consolidação automática não foi disparada: {e}");
+    }
     match (&evento.conteudo, cliente) {
         (Conteudo::SessionStart, Some(cliente)) => {
             let memoria = ComPrazo {

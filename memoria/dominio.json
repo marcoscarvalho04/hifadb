@@ -134,6 +134,12 @@
       "dona": "memoria"
     },
     {
+      "nome": "consolidada_em",
+      "significado": "Quando a sessão foi consolidada em páginas duráveis pelo consolidador",
+      "tipo": "instante",
+      "dona": "memoria"
+    },
+    {
       "nome": "sessao",
       "significado": "A sessão em que a observação foi capturada",
       "tipo": { "referencia": "sessao" },
@@ -246,7 +252,7 @@
         "titulo": "Título da página",
         "corpo": "Texto da página, em markdown",
         "tipo": "nota, decisao, regra, armadilha, procedimento ou sessao",
-        "agente": "Quem escreveu a versão: o cliente MCP, como claude-code",
+        "agente": "Quem escreveu a versão: o cliente MCP, como claude-code, ou o consolidador, como consolidador:claude",
         "sessao": "A sessão em que a versão foi escrita, quando o agente a informa"
       }
     },
@@ -534,6 +540,27 @@
       "significado_dos_dados": {
         "esquecida": "true",
         "observacoes": "Quantas observações da sessão ficaram ilegíveis"
+      }
+    },
+    {
+      "nome": "sessao_consolidada",
+      "fonte": "memoria",
+      "papeis": ["sessao"],
+      "ancora": "sessao",
+      "permissao": {
+        "texto": "Só a memória registra consolidações.",
+        "autores": ["memoria"],
+        "proposito": "lembrar"
+      },
+      "efeitos": [
+        { "papel": "sessao", "relacao": "consolidada_em", "operacao": "=", "campo": "consolidada_em" }
+      ],
+      "significado": "O consolidador leu a sessão e escreveu, ou atualizou, as páginas duráveis que ela deixou. As páginas levam como agente consolidador:<executor> e a sessão de origem.",
+      "significado_dos_papeis": { "sessao": "A sessão, como sessao:<id>" },
+      "significado_dos_dados": {
+        "consolidada_em": "Quando a consolidação terminou",
+        "executor": "O agente de linha de comando que escreveu as páginas: claude ou codex",
+        "paginas": "Quantas páginas o executor devolveu"
       }
     }
   ]

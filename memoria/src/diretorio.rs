@@ -9,6 +9,7 @@ use porta::Configuracao;
 use serde_json::{Value, json};
 
 use crate::briefing;
+use crate::consolidar::Consolidacao;
 use crate::modelo;
 use crate::varredura::{self, Limites};
 
@@ -114,6 +115,11 @@ impl Diretorio {
         self.raiz.join("modelo")
     }
 
+    /// A última falha de `memoria consolidar`, para `memoria estado`.
+    pub fn falha_da_consolidacao(&self) -> PathBuf {
+        self.raiz.join("consolidacao_falha.json")
+    }
+
     /// Os padrões de caminho que a captura não observa.
     pub fn ignorar(&self) -> PathBuf {
         self.raiz.join("ignorar")
@@ -178,6 +184,11 @@ impl Diretorio {
         Sentido::da_configuracao(&self.configuracao_anterior(), nucleos)
     }
 
+    /// O executor, o disparo automático e o tempo limite do consolidador (spec 66).
+    pub fn consolidacao(&self) -> Consolidacao {
+        Consolidacao::da_configuracao(&self.configuracao_anterior())
+    }
+
     /// Os dias sem acesso depois dos quais a varredura arquiva uma sessão e uma nota.
     pub fn limites_da_varredura(&self) -> Limites {
         let configuracao = self.configuracao_anterior();
@@ -194,14 +205,15 @@ impl Diretorio {
     }
 
     /// Grava o domínio embutido e a configuração da porta, e devolve a configuração. Ela é refeita a cada subida para
-    /// acompanhar o binário; só `ocioso_minutos`, `briefing_caracteres`, os dias da varredura e `sentido` são mantidos,
-    /// porque são as escolhas do usuário.
+    /// acompanhar o binário; só `ocioso_minutos`, `briefing_caracteres`, os dias da varredura, `sentido` e `consolidar`
+    /// são mantidos, porque são as escolhas do usuário.
     pub fn gerar_configuracao(&self, token: &str) -> io::Result<(Configuracao, f64)> {
         fs::write(self.dominio(), DOMINIO)?;
         let ocioso_minutos = self.ocioso_minutos();
         let briefing_caracteres = self.briefing_caracteres();
         let limites = self.limites_da_varredura();
         let sentido = self.sentido();
+        let consolidacao = self.consolidacao();
         let texto = json!({
             "endereco": "127.0.0.1:0",
             "diretorio": self.registro(),
@@ -216,6 +228,7 @@ impl Diretorio {
             "sessao_dias_sem_acesso": limites.sessao_em_dias(),
             "nota_dias_sem_acesso": limites.nota_em_dias(),
             "sentido": {"modelo": sentido.modelo, "threads": sentido.threads},
+            "consolidar": consolidacao.para_configuracao(),
         });
         // A configuração carrega o token: só o dono lê.
         gravar_privado(

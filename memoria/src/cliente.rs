@@ -260,13 +260,13 @@ fn subir_em_segundo_plano(diretorio: &Diretorio) -> io::Result<()> {
 }
 
 #[cfg(unix)]
-fn desligar_do_terminal(comando: &mut Command) {
+pub(crate) fn desligar_do_terminal(comando: &mut Command) {
     use std::os::unix::process::CommandExt;
     comando.process_group(0);
 }
 
 #[cfg(windows)]
-fn desligar_do_terminal(comando: &mut Command) {
+pub(crate) fn desligar_do_terminal(comando: &mut Command) {
     use std::os::windows::process::CommandExt;
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     comando.creation_flags(DETACHED_PROCESS);
