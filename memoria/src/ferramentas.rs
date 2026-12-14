@@ -15,7 +15,7 @@ use crate::diretorio::{Diretorio, NOME_DO_PARTICIPANTE, PROPOSITO};
 use crate::handoff::{self, Handoff};
 use crate::projeto::{self, GLOBAL};
 use crate::resumo;
-use crate::saneador::sanear;
+use crate::saneador::{Contagem, sanear, sanear_com_contagem};
 
 pub const BUSCAR: &str = "memoria_buscar";
 pub const LER_PAGINA: &str = "memoria_ler_pagina";
@@ -565,8 +565,9 @@ fn escrever_pagina(argumentos: &Value, contexto: &Contexto) -> Result<String, St
     });
     let memoria = Memoria::abrir(contexto)?;
     memoria.pedir("POST", "/escrever", Some(&acontecimento))?;
+    let resposta = resposta_da_escrita(caminho, &projeto, &removidos_na_escrita(titulo, corpo));
     let Some(segundos) = argumentos["expira_segundos"].as_u64() else {
-        return Ok(format!("página {caminho} gravada no projeto {projeto}"));
+        return Ok(resposta);
     };
     let duracao_ms = segundos.clamp(1, i64::MAX as u64 / 2_000) as i64 * 1_000;
     let expira = agora() + duracao_ms;
@@ -575,10 +576,24 @@ fn escrever_pagina(argumentos: &Value, contexto: &Contexto) -> Result<String, St
         "/escrever",
         Some(&prazo_de_pagina(&projeto, caminho, expira, duracao_ms)),
     )?;
-    Ok(format!(
-        "página {caminho} gravada no projeto {projeto}\nexpira em: {}",
-        instante_iso(expira)
-    ))
+    Ok(format!("{resposta}\nexpira em: {}", instante_iso(expira)))
+}
+
+/// O que o saneador troca no título e no corpo de uma página (spec 69, C15).
+fn removidos_na_escrita(titulo: &str, corpo: &str) -> Contagem {
+    let mut contagem = sanear_com_contagem(titulo).1;
+    contagem.somar(&sanear_com_contagem(corpo).1);
+    contagem
+}
+
+/// A resposta de uma escrita. Quando o saneador trocou algo, ela diz quantos trechos e de que tipo, para quem escreveu
+/// saber que a página gravada não é a que escreveu. Sem troca, é a de sempre.
+fn resposta_da_escrita(caminho: &str, projeto: &str, removidos: &Contagem) -> String {
+    let resposta = format!("página {caminho} gravada no projeto {projeto}");
+    match removidos.descricao() {
+        Some(descricao) => format!("{resposta}\n{descricao}"),
+        None => resposta,
+    }
 }
 
 /// O acontecimento que dá prazo à página. Ao vencer, o registro gera dele um `pagina_arquivada` com os mesmos dados:
@@ -1157,6 +1172,25 @@ mod testes {
         );
         assert_eq!(dados["sessao"]["v"], "sessao:s1");
         assert_eq!(acontecimento["papeis"]["pagina"], "pagina:p/notas/x");
+    }
+
+    /// Spec 69, C15: a resposta de uma escrita diz quantos trechos o saneador removeu e de que tipo; sem remoção, é a
+    /// de sempre.
+    #[test]
+    fn spec69_c15_resposta_da_escrita() {
+        let limpa = removidos_na_escrita("Banco", "Usamos o registro.");
+        assert_eq!(
+            resposta_da_escrita("decisoes/banco", "p", &limpa),
+            "página decisoes/banco gravada no projeto p"
+        );
+        let suja = removidos_na_escrita(
+            "cartao 4111 1111 1111 1111",
+            "CPF 529.982.247-25 e password=abc",
+        );
+        assert_eq!(
+            resposta_da_escrita("notas/x", "p", &suja),
+            "página notas/x gravada no projeto p\n3 trechos removidos (cartao: 1, cpf: 1, segredo: 1)"
+        );
     }
 
     #[test]

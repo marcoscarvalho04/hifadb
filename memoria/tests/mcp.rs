@@ -295,6 +295,37 @@ fn c4_escrever_e_ler() {
     assert!(erro, "{texto}");
 }
 
+/// Spec 69, C15: a resposta de `memoria_escrever_pagina` diz quantos trechos o saneador removeu, por tipo; sem
+/// remoção, é a de sempre.
+#[test]
+fn spec69_c15_escrita_diz_o_que_foi_removido() {
+    let mut s = Sessao::nova("spec69-c15");
+    let (texto, erro) = s.chamar(
+        "memoria_escrever_pagina",
+        json!({"projeto": "p", "caminho": "notas/a", "titulo": "Banco", "corpo": "Usamos o registro.", "tipo": "nota"}),
+    );
+    assert!(!erro, "{texto}");
+    assert_eq!(texto, "página notas/a gravada no projeto p");
+    let (texto, erro) = s.chamar(
+        "memoria_escrever_pagina",
+        json!({"projeto": "p", "caminho": "notas/b", "titulo": "Conexão",
+               "corpo": "mongodb+srv://usuario:S3nh4Forte@cluster0.abc.mongodb.net/db e CPF 529.982.247-25", "tipo": "nota"}),
+    );
+    assert!(!erro, "{texto}");
+    assert!(
+        texto.contains("2 trechos removidos (cpf: 1, senha_uri: 1)"),
+        "{texto}"
+    );
+    let (lida, _) = s.chamar(
+        "memoria_ler_pagina",
+        json!({"projeto": "p", "caminho": "notas/b"}),
+    );
+    assert!(
+        !lida.contains("S3nh4Forte") && !lida.contains("529.982.247-25"),
+        "{lida}"
+    );
+}
+
 /// C5: reescrever guarda a versão anterior; `versoes: true` lista as versões com instante e autor.
 #[test]
 fn c5_versoes() {

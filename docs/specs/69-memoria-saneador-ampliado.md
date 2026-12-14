@@ -68,6 +68,12 @@ registro, que é imutável e guarda o corpo das páginas sem cifra.
   identificadores numéricos que passam em Luhn por acaso. O número não pode vir colado a letra ou a outro dígito.
 - **CNPJ alfanumérico:** cada caractere vale o código ASCII menos 48, com os pesos de 5 a 2 e de 6 a 2 e módulo 11 da
   norma da Receita (Instrução Normativa RFB 2.229/2024). O exemplo `12.ABC.345/01DE-35` é o da própria norma.
+- **O corpo de dois prefixos é mais estreito** (esclarecido na implementação, depois de medir): `npm_` só aceita letras
+  e dígitos, e `ASIA` só maiúsculas e dígitos, como o ID de chave da AWS. Sem isso, `npm_config_registry` e
+  `ASIA-PACIFIC-REGION` virariam `[removido:token]`. Os outros prefixos seguem a regra de C6 sem restrição.
+- **A sequência de achadores se repete até o texto parar de mudar**, com no máximo 8 rodadas. Trocar um trecho muda o
+  que um achador anterior enxerga (um `/` que sai alonga a autoridade de uma URI), e só a repetição garante C11 para
+  qualquer texto, e não só para o corpus.
 - **`sanear` continua com a assinatura atual.** Nasce `sanear_com_contagem(&str)`, que devolve o texto e a contagem por
   tipo; `sanear` é o primeiro elemento dele. Só `memoria_escrever_pagina` usa a contagem.
 - **`ignorar`:** os padrões novos entram em `PADRAO`. Quem já tem `<dir>/ignorar` continua com o arquivo dele, sem

@@ -657,6 +657,46 @@ mod testes {
         assert!(uso("apply_patch", json!({"command": com_env})).is_none());
     }
 
+    /// Spec 69, C14: sem `<dir>/ignorar`, um uso de ferramenta sobre um caminho dos padrões novos não gera
+    /// observação, nos eventos do Claude Code e nos do Codex.
+    #[test]
+    fn spec69_c14_caminhos_novos_nos_dois_agentes() {
+        let ignorar = Ignorar::do_arquivo(Path::new("/nao/existe/ignorar"));
+        let caminhos = [
+            "/x/cliente.pfx",
+            "/x/cliente.p12",
+            "/x/servidor.key",
+            "/x/chaves.jks",
+            "/x/infra/prod.tfvars",
+            "/home/a/.netrc",
+            "/x/.npmrc",
+            "/home/a/.kube/kubeconfig",
+            "/x/kubeconfig-prod",
+            "/x/credentials",
+        ];
+        let evento = |agente, ferramenta: &str, entrada: Value| {
+            let hook = json!({
+                "session_id": "s", "cwd": "/x", "hook_event_name": "PostToolUse",
+                "tool_name": ferramenta, "tool_input": entrada,
+            });
+            capturar(&hook, agente, &ignorar, 1, |_| "proj".into()).unwrap()
+        };
+        for caminho in caminhos {
+            let claude = evento(Agente::ClaudeCode, "Read", json!({"file_path": caminho}));
+            assert!(claude.is_none(), "Claude Code: {caminho}");
+            let patch =
+                format!("*** Begin Patch\n*** Update File: {caminho}\n@@\n-a\n+b\n*** End Patch");
+            let codex = evento(Agente::Codex, "apply_patch", json!({"command": patch}));
+            assert!(codex.is_none(), "Codex: {caminho}");
+        }
+        let permitido = evento(
+            Agente::ClaudeCode,
+            "Read",
+            json!({"file_path": "/x/src/key.rs"}),
+        );
+        assert!(permitido.is_some());
+    }
+
     /// Spec 68, C11: o evento leva o agente, e o do Claude Code serializa como antes do Codex.
     #[test]
     fn spec68_c11_agente_no_evento() {
