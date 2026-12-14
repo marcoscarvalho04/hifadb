@@ -43,7 +43,11 @@ memória pôs no Codex, e todo o resto da configuração do Codex e do Claude Co
 ## Contrato técnico
 - **O formato dos eventos do Codex** (nomes dos campos, nomes das ferramentas, entrada do `apply_patch` e do shell, e a
   saída do `SessionStart`) é tirado do código-fonte aberto do Codex (`openai/codex`) da versão instalada aqui
-  (`codex-cli 0.154.0`). Os fixtures dos testes seguem esse formato. Nenhum teste chama o Codex de verdade.
+  (`codex-cli 0.154.0`) e conferido numa sessão real do Codex instalado (uso autorizado pelo humano em 2026-12-14).
+  A sessão real grava os eventos que o Codex manda, e eles viram os fixtures da suíte. Ela roda com um `CODEX_HOME`
+  temporário e nunca altera o `~/.codex` real. Se precisar de uma cópia do `auth.json`, a cópia é apagada no fim.
+- **A suíte não chama o Codex.** Um teste de ponta a ponta com o Codex instalado fica marcado `#[ignore]` e só roda
+  quando pedido.
 - **Os hooks da memória são reconhecidos pelo comando**: contém o caminho do binário `memoria` seguido de `hook`.
   Entradas de outras ferramentas que estiverem no mesmo evento (o ai-memory e o caveman, nesta máquina) nunca são
   removidas nem reescritas.
