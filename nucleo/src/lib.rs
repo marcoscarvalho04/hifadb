@@ -44,6 +44,6 @@ pub use inferencia::{Entendimento, Inferidor};
 pub use particao::{Memoria, Particao};
 pub use segmentos::gravar_atomicamente;
 pub use valor::{TipoDeValor, Valor};
-pub use vetores::{Lote, Semelhante, Vetores};
+pub use vetores::{Indexacao, Lote, Semelhante, Vetores};
 pub use vista::Vista;
 pub use vizinhanca::{Filtro, Ligacao, Vizinhanca};

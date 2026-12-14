@@ -52,6 +52,12 @@ fn nome_valido(nome: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
 }
 
+fn caminho_do_leitor(eco: &(impl Vista + ?Sized), nome: &str) -> PathBuf {
+    eco.diretorio()
+        .join("leitores")
+        .join(format!("{nome}.json"))
+}
+
 impl Leitor {
     /// Abre o leitor com este nome, na posição gravada; um leitor novo começa do início do registro.
     pub fn abrir(eco: &(impl Vista + ?Sized), nome: &str) -> io::Result<Leitor> {
@@ -61,10 +67,7 @@ impl Leitor {
                 format!("nome de leitor inválido: {nome:?} (só a-z, 0-9, '-' e '_')"),
             ));
         }
-        let caminho = eco
-            .diretorio()
-            .join("leitores")
-            .join(format!("{nome}.json"));
+        let caminho = caminho_do_leitor(eco, nome);
         let mut marcas = BTreeMap::new();
         match fs::read_to_string(&caminho) {
             Ok(texto) => {
@@ -148,6 +151,14 @@ impl Leitor {
         Ok(tratadas)
     }
 
+    /// Apaga a posição gravada do leitor com este nome: aberto de novo, ele recomeça do início do registro.
+    pub fn recomecar(eco: &(impl Vista + ?Sized), nome: &str) -> io::Result<()> {
+        match fs::remove_file(caminho_do_leitor(eco, nome)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+
     /// Grava a posição alcançada, se ela mudou desde a última gravação.
     pub fn confirmar(&mut self) -> io::Result<()> {
         if self.pendente {
@@ -162,6 +173,14 @@ impl Leitor {
     pub fn desfazer(&mut self) {
         self.marcas = self.confirmadas.clone();
         self.pendente = false;
+    }
+
+    /// Por partição, a posição gravada: o que já foi tratado e confirmado.
+    pub fn confirmadas(&self) -> BTreeMap<(String, u32), u64> {
+        self.confirmadas
+            .iter()
+            .map(|(chave, marca)| (chave.clone(), marca.posicao))
+            .collect()
     }
 
     /// Por partição, até onde o leitor chegou: a marca de frescor (P20).

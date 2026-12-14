@@ -2,7 +2,7 @@
 //! preciso. `memoria mcp`: as ferramentas da memória para o Claude Code. `memoria hook`: a captura de uma sessão,
 //! chamada pelos hooks. `memoria varrer`: arquiva o que esfriou. `memoria esquecer --sessao <id> | --projeto <id>`:
 //! torna ilegível o que as sessões observaram. `memoria instalar --mcp | --hooks` e `memoria desinstalar`: o registro
-//! no Claude Code.
+//! no Claude Code. `memoria modelo baixar`: os arquivos do modelo de embeddings da busca pelo sentido.
 
 mod acessos;
 mod briefing;
@@ -16,9 +16,12 @@ mod hook;
 mod ignorar;
 mod instalar;
 mod mcp;
+mod modelo;
 mod projeto;
 mod resumo;
 mod saneador;
+#[cfg(feature = "sentido")]
+mod sentido;
 mod servidor;
 mod varredura;
 
@@ -37,7 +40,7 @@ use ferramentas::Contexto;
 use servidor::Falha;
 
 const USO: &str = "uso: memoria <servir | estado | mcp | hook | varrer | esquecer --sessao <id> | esquecer --projeto <id> \
-| instalar [--mcp [--sim]] [--hooks] | desinstalar>";
+| instalar [--mcp [--sim]] [--hooks] | desinstalar | modelo baixar>";
 
 /// O agente de cada escrita até o cliente MCP dizer o próprio nome no `initialize`.
 const AGENTE_DESCONHECIDO: &str = "desconhecido";
@@ -68,6 +71,7 @@ fn main() -> ExitCode {
         "mcp" => mcp(diretorio),
         "varrer" => varrer(&diretorio),
         "esquecer" => esquecer(&diretorio, &argumentos[1..]),
+        "modelo" if argumentos[1..] == ["baixar"] => baixar_modelo(&diretorio),
         _ => {
             eprintln!("{USO}");
             ExitCode::from(2)
@@ -174,6 +178,26 @@ fn esquecer(diretorio: &Diretorio, argumentos: &[String]) -> ExitCode {
     };
     match resposta {
         Ok(resposta) => imprimir(&resposta),
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn baixar_modelo(diretorio: &Diretorio) -> ExitCode {
+    let nome = diretorio.sentido().modelo;
+    let pasta = diretorio.modelo();
+    match modelo::baixar(&pasta, &nome, &mut |aviso| eprintln!("{aviso}")) {
+        Ok(()) => {
+            if !cfg!(feature = "sentido") {
+                eprintln!(
+                    "este binário foi compilado sem a feature `sentido` e não usa o modelo: recompile com \
+                     `cargo build --release -p memoria --features sentido`"
+                );
+            }
+            imprimir(&json!({"modelo": nome, "pasta": pasta}))
+        }
         Err(e) => {
             eprintln!("{e}");
             ExitCode::FAILURE

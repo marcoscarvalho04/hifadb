@@ -614,3 +614,60 @@ fn c13_saude_traz_o_atraso_dos_vetores() {
             .is_none()
     );
 }
+
+/// Um vetorizador dentro do processo (spec 65): o mesmo saco de palavras, separando o que vem como consulta do que vem
+/// como texto guardado.
+struct VetorizadorFalso {
+    consultas: Mutex<Vec<String>>,
+    passagens: Mutex<Vec<String>>,
+}
+
+impl porta::Vetorizador for VetorizadorFalso {
+    fn modelo(&self) -> &str {
+        "falso-embutido"
+    }
+
+    fn passagens(&self, textos: &[String]) -> std::io::Result<Vec<Vec<f32>>> {
+        self.passagens.lock().unwrap().extend_from_slice(textos);
+        Ok(textos.iter().map(|t| vetor(t)).collect())
+    }
+
+    fn consulta(&self, texto: &str) -> std::io::Result<Vec<f32>> {
+        self.consultas.lock().unwrap().push(texto.to_string());
+        Ok(vetor(texto))
+    }
+}
+
+/// Spec 65, contrato técnico: a porta aceita um vetorizador dentro do processo, no lugar do servidor de vetores, e
+/// só as relações que ele escolhe ganham vetor.
+#[test]
+fn spec65_vetorizador_dentro_do_processo() {
+    let mut a = ambiente_com_titulares(|c| {
+        std::fs::write(&c.dominio, dominio().to_string()).unwrap();
+    });
+    a.porta.take().unwrap().parar();
+    let falso = Arc::new(VetorizadorFalso {
+        consultas: Mutex::new(Vec::new()),
+        passagens: Mutex::new(Vec::new()),
+    });
+    let embutido = porta::VetorizadorEmbutido {
+        vetorizador: Arc::clone(&falso) as Arc<dyn porta::Vetorizador>,
+        relacoes: Some(["observacao_do_pedido".to_string()].into()),
+    };
+    a.porta = Some(
+        porta::Porta::iniciar_embutida(a.configuracao.clone(), Default::default(), Some(embutido))
+            .unwrap(),
+    );
+    pedidos(&a);
+    em_dia(&a);
+    let lista = achados(&a, &[("texto", "portaria"), ("proposito", "atendimento")]);
+    assert_eq!(lista.len(), 1, "{lista:?}");
+    assert_eq!(lista[0]["entidade"], json!("pedido:1"));
+    assert_eq!(lista[0]["relacao"], json!("observacao_do_pedido"));
+    assert_eq!(*falso.consultas.lock().unwrap(), ["portaria"]);
+    assert_eq!(
+        *falso.passagens.lock().unwrap(),
+        ["deixar na portaria do prédio"],
+        "a situação do pedido não é das relações escolhidas"
+    );
+}

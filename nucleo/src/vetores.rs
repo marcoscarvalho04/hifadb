@@ -4,11 +4,14 @@
 //! O núcleo não fala com a rede: `preparar` diz quais textos precisam de vetor, quem chama os vetoriza fora daqui, e
 //! `concluir` grava. Relação pessoal não
 //! entra, e um titular esquecido sai do índice, como na busca por palavra (spec 44).
+//!
+//! O índice grava o modelo que fez os vetores e as relações que ele cobre (spec 65): vetores de modelos diferentes não
+//! se comparam, e aberto com outra indexação ele é refeito do início do registro.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -17,11 +20,33 @@ use crate::acontecimento::Entrada;
 use crate::arquivos::cortar_linha_incompleta;
 use crate::dominio::especie_de;
 use crate::fluxo::Leitor;
+use crate::segmentos::gravar_atomicamente;
 use crate::valor::{TipoDeValor, Valor};
 use crate::vista::Vista;
 
 /// Quantos textos vão juntos a quem vetoriza.
 pub const TEXTOS_POR_PEDIDO: usize = 32;
+
+/// O nome do leitor do fluxo que alimenta o índice.
+const LEITOR: &str = "vetores";
+
+/// O que faz os vetores do índice: o modelo e as relações que ganham vetor. Gravada em `vetores/indexacao.json`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Indexacao {
+    pub modelo: String,
+    /// Só estas relações ganham vetor, entre as de texto não pessoais. Sem elas, todas (spec 58).
+    pub relacoes: Option<BTreeSet<String>>,
+}
+
+impl Indexacao {
+    /// Todas as relações de texto não pessoais, com vetores deste modelo.
+    pub fn de_todas(modelo: impl Into<String>) -> Indexacao {
+        Indexacao {
+            modelo: modelo.into(),
+            relacoes: None,
+        }
+    }
+}
 
 /// Uma entrega do fluxo à espera dos vetores dos textos novos. Até `concluir`, a posição não anda.
 pub struct Lote {
@@ -70,6 +95,7 @@ pub struct Vetores {
     /// Titulares esquecidos: um valor deles lido depois do esquecimento (de outra partição) também não entra.
     esquecidos: HashSet<String>,
     dimensao: Option<usize>,
+    indexacao: Indexacao,
 }
 
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -137,14 +163,16 @@ fn invalido(motivo: String) -> io::Error {
 }
 
 impl Vetores {
-    /// Abre o índice na posição gravada, relendo o que já foi gravado. Não processa o fluxo nem vetoriza nada.
-    pub fn abrir(eco: &(impl Vista + ?Sized)) -> io::Result<Vetores> {
+    /// Abre o índice na posição gravada, relendo o que já foi gravado. Não processa o fluxo nem vetoriza nada. Um
+    /// índice feito com outra indexação é apagado e recomeça do início do registro.
+    pub fn abrir(eco: &(impl Vista + ?Sized), indexacao: &Indexacao) -> io::Result<Vetores> {
         let dominio = eco.dominio();
         let diretorio: PathBuf = eco.diretorio().join("vetores");
         fs::create_dir_all(&diretorio)?;
         let caminho = diretorio.join("vetores.jsonl");
+        adotar(eco, &diretorio, &caminho, indexacao)?;
         let mut vetores = Vetores {
-            leitor: Leitor::abrir(eco, "vetores")?,
+            leitor: Leitor::abrir(eco, LEITOR)?,
             arquivo: OpenOptions::new()
                 .create(true)
                 .append(true)
@@ -153,6 +181,12 @@ impl Vetores {
                 .relacoes
                 .values()
                 .filter(|r| !r.pessoal && matches!(r.tipo, TipoDeValor::Texto))
+                .filter(|r| {
+                    indexacao
+                        .relacoes
+                        .as_ref()
+                        .is_none_or(|s| s.contains(&r.nome))
+                })
                 .map(|r| r.nome.clone())
                 .collect(),
             propositos: dominio.propositos.clone(),
@@ -160,6 +194,7 @@ impl Vetores {
             por_texto: HashMap::new(),
             esquecidos: HashSet::new(),
             dimensao: None,
+            indexacao: indexacao.clone(),
         };
         cortar_linha_incompleta(&caminho)?;
         for linha in BufReader::new(File::open(&caminho)?).lines() {
@@ -395,10 +430,56 @@ impl Vetores {
         Ok(saida)
     }
 
+    /// O modelo e as relações dos vetores deste índice.
+    pub fn indexacao(&self) -> &Indexacao {
+        &self.indexacao
+    }
+
+    /// Por partição, até onde o índice gravou. Uma entrega em curso não conta: ela ainda não está no índice.
+    pub fn lidas(&self) -> std::collections::BTreeMap<(String, u32), u64> {
+        self.leitor.confirmadas()
+    }
+
     /// Quantas entradas o índice ainda não leu.
     pub fn atraso(&self, eco: &(impl Vista + ?Sized)) -> u64 {
         self.leitor.atraso(eco)
     }
+}
+
+/// Faz do índice em disco um índice desta indexação. Com outra gravada, os vetores e a posição do leitor saem antes de a
+/// nova ser gravada: uma queda no meio deixa a indexação antiga, e a próxima abertura apaga de novo. Um índice anterior
+/// à spec 65, sem indexação gravada, é adotado: refazê-lo pediria de novo todos os vetores ao mesmo modelo.
+fn adotar(
+    eco: &(impl Vista + ?Sized),
+    diretorio: &Path,
+    vetores: &Path,
+    indexacao: &Indexacao,
+) -> io::Result<()> {
+    let caminho = diretorio.join("indexacao.json");
+    let gravada = match fs::read(&caminho) {
+        Ok(bytes) => serde_json::from_slice::<Indexacao>(&bytes).ok(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    match gravada {
+        Some(gravada) if gravada == *indexacao => return Ok(()),
+        // Ilegível conta como outra indexação: não há como saber de que modelo são os vetores.
+        Some(_) => apagar_indice(eco, vetores)?,
+        None if caminho.exists() => apagar_indice(eco, vetores)?,
+        None => {}
+    }
+    gravar_atomicamente(
+        &caminho,
+        &serde_json::to_vec(indexacao).map_err(io::Error::other)?,
+    )
+}
+
+fn apagar_indice(eco: &(impl Vista + ?Sized), vetores: &Path) -> io::Result<()> {
+    match fs::remove_file(vetores) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    Leitor::recomecar(eco, LEITOR)
 }
 
 #[cfg(test)]

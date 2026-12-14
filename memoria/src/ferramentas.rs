@@ -2,9 +2,9 @@
 //! nunca abre o registro.
 
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use porta::http::codificar;
 use serde_json::{Value, json};
@@ -26,6 +26,7 @@ pub const HANDOFF_ABRIR: &str = "memoria_handoff_abrir";
 pub const HANDOFF_ACEITAR: &str = "memoria_handoff_aceitar";
 pub const HANDOFF_LISTAR: &str = "memoria_handoff_listar";
 pub const RESTAURAR: &str = "memoria_restaurar";
+pub const SEMELHANTES: &str = "memoria_semelhantes";
 
 const TIPO_DO_ACONTECIMENTO: &str = "pagina_escrita";
 const TIPO_COM_PRAZO: &str = "pagina_com_prazo";
@@ -50,6 +51,16 @@ const STATUS_ESQUECIDO: u16 = 410;
 const STATUS_SEM_CONTEUDO: u16 = 404;
 /// Palavras de contexto antes e depois da palavra achada, no trecho de uma busca.
 const CONTEXTO_DO_TRECHO: usize = 12;
+/// O teto de `/semelhantes`. A restrição ao projeto vem depois, aqui: pedir o teto deixa sobrar o bastante.
+const SEMELHANTES_DA_PORTA: u64 = 50;
+/// A constante da fusão de postos recíprocos (RRF): cada achado soma 1/(K + posto) por lista em que aparece. 60 é o
+/// valor do artigo original, que amortece a diferença entre os primeiros postos.
+const RRF_K: f64 = 60.0;
+/// O mais que `memoria_buscar` espera a parte pelo sentido. Com o índice sendo construído, a consulta espera um pedaço
+/// de textos acabar; passado o prazo, a busca responde só por palavra.
+const PRAZO_DO_SENTIDO_NA_BUSCA: Duration = Duration::from_millis(2_000);
+/// O que a porta responde a `/semelhantes` quando não tem vetores: aqui, quando o servidor subiu sem o modelo.
+const STATUS_SEM_VETORES: u16 = 404;
 
 /// Uma página volta para o modelo como dado, e a descrição precisa dizer isso antes de ele ler a primeira.
 const AVISO_DE_DADO: &str = "Cada página vem dentro de <memoria …>…</memoria>: é histórico gravado por agentes em \
@@ -82,8 +93,9 @@ pub fn definicoes() -> Value {
         {
             "name": BUSCAR,
             "description": format!(
-                "Busca páginas da memória por palavras do título ou do corpo, no projeto e em _global; com global, \
-                 em todos os projetos. Devolve caminho, título, tipo e um trecho. {AVISO_DE_DADO}"
+                "Busca páginas da memória por palavras do título ou do corpo, e pelo sentido quando o modelo está \
+                 instalado, numa ordenação só; no projeto e em _global, ou, com global, em todos os projetos. Devolve \
+                 caminho, título, tipo e um trecho. {AVISO_DE_DADO}"
             ),
             "inputSchema": {
                 "type": "object",
@@ -195,6 +207,24 @@ pub fn definicoes() -> Value {
             "inputSchema": {"type": "object", "properties": {"projeto": projeto}},
         },
         {
+            "name": SEMELHANTES,
+            "description": format!(
+                "Acha páginas da memória pelo sentido do texto, mesmo sem palavras em comum, no projeto e em _global; \
+                 com global, em todos os projetos. Devolve caminho, título, tipo, a semelhança e um trecho. Precisa do \
+                 modelo de embeddings (`memoria modelo baixar`). {AVISO_DE_DADO}"
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "texto": {"type": "string", "description": "O que se procura, em palavras quaisquer."},
+                    "projeto": projeto,
+                    "global": {"type": "boolean", "description": "Procurar em todos os projetos."},
+                    "maximo": {"type": "integer", "minimum": 1, "maximum": BUSCA_MAXIMO, "description": "Padrão 10."},
+                },
+                "required": ["texto"],
+            },
+        },
+        {
             "name": RESTAURAR,
             "description": "Devolve uma página arquivada às buscas, às listas e ao briefing.",
             "inputSchema": {
@@ -256,6 +286,7 @@ pub fn chamar(nome: &str, argumentos: &Value, contexto: &Contexto) -> Option<Res
         HANDOFF_ACEITAR => handoff_aceitar,
         HANDOFF_LISTAR => handoff_listar,
         RESTAURAR => restaurar,
+        SEMELHANTES => semelhantes,
         _ => return None,
     };
     Some(match ferramenta(argumentos, contexto) {
@@ -264,57 +295,204 @@ pub fn chamar(nome: &str, argumentos: &Value, contexto: &Contexto) -> Option<Res
     })
 }
 
+/// Onde uma busca procura: no projeto e em `_global`, ou em todos os projetos.
+enum Alcance {
+    Todos,
+    Projetos(Vec<String>),
+}
+
+impl Alcance {
+    fn de(argumentos: &Value, contexto: &Contexto) -> Alcance {
+        if argumentos["global"].as_bool() == Some(true) {
+            return Alcance::Todos;
+        }
+        let projeto = projeto_de(argumentos, contexto);
+        let mut projetos = vec![projeto.clone()];
+        if projeto != GLOBAL {
+            projetos.push(GLOBAL.to_string());
+        }
+        Alcance::Projetos(projetos)
+    }
+
+    /// As entidades a que a busca por palavra se restringe, uma busca por entidade; `None`: sem restrição.
+    fn escopos(&self) -> Vec<Option<String>> {
+        match self {
+            Alcance::Todos => vec![None],
+            Alcance::Projetos(projetos) => projetos
+                .iter()
+                .map(|p| Some(projeto::entidade(p)))
+                .collect(),
+        }
+    }
+
+    /// Se a página pode ser deste alcance, só pelo id. O id não separa `a` com caminho `b/x` de `a/b` com caminho
+    /// `x`: quem decide de vez é `contem`, com o projeto lido da página.
+    fn pode_conter(&self, entidade: &str) -> bool {
+        match self {
+            Alcance::Todos => entidade.starts_with("pagina:"),
+            Alcance::Projetos(projetos) => projetos
+                .iter()
+                .any(|p| entidade.starts_with(&entidade_da_pagina(p, ""))),
+        }
+    }
+
+    fn contem(&self, pagina: &Pagina) -> bool {
+        match self {
+            Alcance::Todos => true,
+            Alcance::Projetos(projetos) => projetos.contains(&pagina.projeto),
+        }
+    }
+}
+
+/// Uma página achada e o valor dela que casou, para o trecho.
+struct Achado {
+    entidade: String,
+    valor: String,
+}
+
 fn buscar(argumentos: &Value, contexto: &Contexto) -> Result<String, String> {
     let texto = obrigatorio(argumentos, "texto")?;
     let maximo = limite(argumentos, BUSCA_PADRAO, BUSCA_MAXIMO);
-    let escopos = if argumentos["global"].as_bool() == Some(true) {
-        vec![None]
-    } else {
-        let projeto = projeto_de(argumentos, contexto);
-        let mut escopos = vec![Some(projeto::entidade(&projeto))];
-        if projeto != GLOBAL {
-            escopos.push(Some(projeto::entidade(GLOBAL)));
-        }
-        escopos
-    };
+    let alcance = Alcance::de(argumentos, contexto);
     let memoria = Memoria::abrir(contexto)?;
-    let agora = agora();
     // Uma página aparece uma vez por relação achada (título, corpo): fica a primeira, que é a mais bem colocada.
-    let mut vistas: Vec<String> = Vec::new();
-    let mut partes = Vec::new();
-    'escopos: for com in &escopos {
+    let mut por_palavra: Vec<Achado> = Vec::new();
+    for com in alcance.escopos() {
         for achado in memoria.buscar(texto, com.as_deref(), maximo * 4)? {
             let (Some(entidade), Some(valor)) =
                 (achado["entidade"].as_str(), achado["valor"].as_str())
             else {
                 continue;
             };
-            if !entidade.starts_with("pagina:") || vistas.iter().any(|e| e == entidade) {
-                continue;
+            if entidade.starts_with("pagina:")
+                && !por_palavra.iter().any(|a| a.entidade == entidade)
+            {
+                por_palavra.push(Achado {
+                    entidade: entidade.to_string(),
+                    valor: valor.to_string(),
+                });
             }
-            vistas.push(entidade.to_string());
-            let Some(pagina) = memoria.pagina(entidade)? else {
-                continue;
-            };
-            if !pagina.visivel(agora) {
-                continue;
-            }
-            let conteudo = format!(
-                "# {}\ntipo: {}\ntrecho: {}",
-                pagina.titulo,
-                pagina.tipo,
-                trecho(valor, texto)
-            );
-            partes.push(envelope(&pagina, &conteudo));
-            if partes.len() as u64 >= maximo {
-                break 'escopos;
-            }
+        }
+    }
+    // O sentido soma ao que as palavras acharam; se ele não está disponível ou não responde no prazo, a busca fica só
+    // com as palavras, como antes da spec 65.
+    let por_sentido = memoria
+        .semelhantes(texto, Some(Instant::now() + PRAZO_DO_SENTIDO_NA_BUSCA))
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let por_sentido: Vec<Achado> = por_sentido
+        .into_iter()
+        .filter(|(achado, _)| alcance.pode_conter(&achado.entidade))
+        .map(|(achado, _)| achado)
+        .collect();
+    let ordem = fundir(&[
+        por_palavra.iter().map(|a| a.entidade.as_str()).collect(),
+        por_sentido.iter().map(|a| a.entidade.as_str()).collect(),
+    ]);
+    let valores: HashMap<&str, &str> = por_sentido
+        .iter()
+        .chain(por_palavra.iter())
+        .map(|a| (a.entidade.as_str(), a.valor.as_str()))
+        .collect();
+    let agora = agora();
+    let mut partes = Vec::new();
+    for entidade in ordem {
+        let Some(pagina) = memoria.pagina(entidade)? else {
+            continue;
+        };
+        if !pagina.visivel(agora) || !alcance.contem(&pagina) {
+            continue;
+        }
+        let conteudo = format!(
+            "# {}\ntipo: {}\ntrecho: {}",
+            pagina.titulo,
+            pagina.tipo,
+            trecho(valores[entidade], texto)
+        );
+        partes.push(envelope(&pagina, &conteudo));
+        if partes.len() as u64 >= maximo {
+            break;
         }
     }
     if partes.is_empty() {
         return Ok(format!("nenhuma página tem \"{texto}\""));
     }
     Ok(partes.join("\n\n"))
+}
+
+/// As listas numa ordenação só, por fusão de postos recíprocos: cada entidade soma 1/(K + posto) em cada lista em que
+/// aparece, e a soma maior vem primeiro. No empate, a ordem em que a entidade apareceu primeiro.
+fn fundir<'a>(listas: &[Vec<&'a str>]) -> Vec<&'a str> {
+    let mut notas: Vec<(&str, f64)> = Vec::new();
+    for lista in listas {
+        for (posto, entidade) in lista.iter().enumerate() {
+            let parcela = 1.0 / (RRF_K + posto as f64 + 1.0);
+            match notas.iter_mut().find(|(e, _)| e == entidade) {
+                Some((_, nota)) => *nota += parcela,
+                None => notas.push((entidade, parcela)),
+            }
+        }
+    }
+    // A ordenação é estável: o empate fica na ordem de chegada.
+    notas.sort_by(|a, b| b.1.total_cmp(&a.1));
+    notas.into_iter().map(|(entidade, _)| entidade).collect()
+}
+
+fn semelhantes(argumentos: &Value, contexto: &Contexto) -> Result<String, String> {
+    let texto = obrigatorio(argumentos, "texto")?;
+    let maximo = limite(argumentos, BUSCA_PADRAO, BUSCA_MAXIMO);
+    let alcance = Alcance::de(argumentos, contexto);
+    let memoria = Memoria::abrir(contexto)?;
+    let Some(achados) = memoria.semelhantes(texto, None)? else {
+        return Err(sem_modelo(&contexto.diretorio));
+    };
+    let agora = agora();
+    let mut partes = Vec::new();
+    for (achado, semelhanca) in achados {
+        if !alcance.pode_conter(&achado.entidade) {
+            continue;
+        }
+        let Some(pagina) = memoria.pagina(&achado.entidade)? else {
+            continue;
+        };
+        if !pagina.visivel(agora) || !alcance.contem(&pagina) {
+            continue;
+        }
+        let conteudo = format!(
+            "# {}\ntipo: {}\nsemelhança: {semelhanca:.3}\ntrecho: {}",
+            pagina.titulo,
+            pagina.tipo,
+            trecho(&achado.valor, texto)
+        );
+        partes.push(envelope(&pagina, &conteudo));
+        if partes.len() as u64 >= maximo {
+            break;
+        }
+    }
+    if partes.is_empty() {
+        return Ok(format!("nenhuma página se parece com \"{texto}\""));
+    }
+    Ok(partes.join("\n\n"))
+}
+
+/// Por que não há busca pelo sentido, e como passar a ter.
+fn sem_modelo(diretorio: &Diretorio) -> String {
+    if !cfg!(feature = "sentido") {
+        return "a busca pelo sentido não está neste binário: recompile com `cargo build --release -p memoria \
+                --features sentido` e rode `memoria modelo baixar`"
+            .to_string();
+    }
+    let pasta = diretorio.modelo();
+    let motivo = crate::modelo::conferir(&pasta, &diretorio.sentido().modelo)
+        .err()
+        .unwrap_or_else(|| {
+            format!(
+                "o servidor subiu antes de o modelo chegar a {}",
+                pasta.display()
+            )
+        });
+    format!("a busca pelo sentido precisa do modelo de embeddings: {motivo}")
 }
 
 fn ler_pagina(argumentos: &Value, contexto: &Contexto) -> Result<String, String> {
@@ -684,6 +862,43 @@ impl Memoria {
         Ok(Some(resposta["entrada"].clone()).filter(|e| !e.is_null()))
     }
 
+    /// As páginas pelo sentido do texto, da mais semelhante à menos, com a semelhança. `None`: o servidor não tem o
+    /// modelo. Com `prazo`, desiste nele.
+    fn semelhantes(
+        &self,
+        texto: &str,
+        prazo: Option<Instant>,
+    ) -> Result<Option<Vec<(Achado, f64)>>, String> {
+        let alvo = format!(
+            "/semelhantes?texto={}&proposito={PROPOSITO}&especie=pagina&maximo={SEMELHANTES_DA_PORTA}",
+            codificar(texto, false)
+        );
+        let respondido = match prazo {
+            Some(prazo) => self.cliente.pedir_ate("GET", &alvo, None, prazo),
+            None => self.cliente.pedir("GET", &alvo, None),
+        };
+        let resposta = match respondido {
+            Ok((200, resposta)) => resposta,
+            Ok((STATUS_SEM_VETORES, _)) => return Ok(None),
+            Ok((status, resposta)) => return Err(recusa(status, &resposta)),
+            Err(e) => return Err(format!("a busca pelo sentido não respondeu: {e}")),
+        };
+        Ok(Some(
+            resposta["semelhantes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|s| {
+                    let achado = Achado {
+                        entidade: s["entidade"].as_str()?.to_string(),
+                        valor: s["valor"].as_str()?.to_string(),
+                    };
+                    Some((achado, s["semelhanca"].as_f64()?))
+                })
+                .collect(),
+        ))
+    }
+
     fn buscar(&self, texto: &str, com: Option<&str>, maximo: u64) -> Result<Vec<Value>, String> {
         let mut alvo = format!(
             "/buscar?texto={}&proposito={PROPOSITO}&maximo={maximo}",
@@ -949,6 +1164,35 @@ mod testes {
         assert_eq!(instante_iso(0), "1970-01-01T00:00:00Z");
         assert_eq!(instante_iso(951_782_400_000), "2000-02-29T00:00:00Z");
         assert_eq!(instante_iso(1_798_761_599_000), "2026-12-31T23:59:59Z");
+    }
+
+    /// Spec 65, C9: a fusão soma os postos recíprocos das duas listas; quem está nas duas sobe, e o empate fica na
+    /// ordem de chegada.
+    #[test]
+    fn spec65_c9_fusao_de_postos_reciprocos() {
+        let palavra = vec!["a", "b", "c"];
+        let sentido = vec!["c", "d", "a"];
+        // a: 1/61 + 1/63; c: 1/63 + 1/61; b: 1/62; d: 1/62.
+        assert_eq!(fundir(&[palavra, sentido]), ["a", "c", "b", "d"]);
+        assert_eq!(fundir(&[vec!["x", "y"], vec![]]), ["x", "y"]);
+        assert_eq!(
+            fundir(&[vec!["x"], vec!["y", "z", "w", "x"]]),
+            ["x", "y", "z", "w"]
+        );
+    }
+
+    /// Spec 65, C8: o alcance pelo id deixa de fora as páginas de outros projetos; a página lida decide os ids que o
+    /// id não separa.
+    #[test]
+    fn spec65_c8_alcance_do_projeto_e_global() {
+        let alcance = Alcance::Projetos(vec!["a".into(), GLOBAL.into()]);
+        assert!(alcance.pode_conter("pagina:a/notas/x"));
+        assert!(alcance.pode_conter(&format!("pagina:{GLOBAL}/x")));
+        assert!(!alcance.pode_conter("pagina:b/notas/x"));
+        assert!(!alcance.pode_conter("pagina:ab/x"));
+        assert!(!alcance.pode_conter("sessao:a"));
+        assert!(Alcance::Todos.pode_conter("pagina:b/x"));
+        assert!(!Alcance::Todos.pode_conter("observacao:s/1"));
     }
 
     /// C6: o trecho fica em volta da palavra achada, sem caixa e sem acento.

@@ -9,6 +9,7 @@ use porta::Configuracao;
 use serde_json::{Value, json};
 
 use crate::briefing;
+use crate::modelo;
 use crate::varredura::{self, Limites};
 
 /// O domínio vai dentro do binário: a memória de uma versão nunca abre com o domínio de outra.
@@ -20,6 +21,33 @@ pub const PROPOSITO: &str = "lembrar";
 pub const PROPOSITO_DE_ESQUECER: &str = "esquecer";
 pub const FONTE: &str = "memoria";
 pub const OCIOSO_MINUTOS_PADRAO: f64 = 30.0;
+
+/// O que a configuração escolhe da busca pelo sentido (spec 65).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sentido {
+    pub modelo: String,
+    /// O mais de threads que a vetorização usa.
+    pub threads: usize,
+}
+
+impl Sentido {
+    /// O que a configuração declarou em `sentido`; o que faltar, o padrão: o modelo do catálogo e metade dos núcleos,
+    /// no mínimo 1.
+    pub fn da_configuracao(configuracao: &Value, nucleos: usize) -> Sentido {
+        let sentido = &configuracao["sentido"];
+        Sentido {
+            modelo: sentido["modelo"]
+                .as_str()
+                .filter(|m| !m.trim().is_empty())
+                .unwrap_or(modelo::PADRAO)
+                .to_string(),
+            threads: sentido["threads"]
+                .as_u64()
+                .filter(|t| *t > 0)
+                .map_or((nucleos / 2).max(1), |t| t as usize),
+        }
+    }
+}
 
 /// Os bytes do token, antes de virarem hexadecimal.
 const BYTES_DO_TOKEN: usize = 32;
@@ -81,6 +109,11 @@ impl Diretorio {
         self.raiz.join("sessoes")
     }
 
+    /// Os arquivos do modelo de embeddings (spec 65).
+    pub fn modelo(&self) -> PathBuf {
+        self.raiz.join("modelo")
+    }
+
     /// Os padrões de caminho que a captura não observa.
     pub fn ignorar(&self) -> PathBuf {
         self.raiz.join("ignorar")
@@ -139,6 +172,12 @@ impl Diretorio {
             .map_or(briefing::CARACTERES_PADRAO, |c| c as usize)
     }
 
+    /// O modelo e as threads da busca pelo sentido.
+    pub fn sentido(&self) -> Sentido {
+        let nucleos = std::thread::available_parallelism().map_or(1, usize::from);
+        Sentido::da_configuracao(&self.configuracao_anterior(), nucleos)
+    }
+
     /// Os dias sem acesso depois dos quais a varredura arquiva uma sessão e uma nota.
     pub fn limites_da_varredura(&self) -> Limites {
         let configuracao = self.configuracao_anterior();
@@ -155,13 +194,14 @@ impl Diretorio {
     }
 
     /// Grava o domínio embutido e a configuração da porta, e devolve a configuração. Ela é refeita a cada subida para
-    /// acompanhar o binário; só `ocioso_minutos`, `briefing_caracteres` e os dias da varredura são mantidos, porque
-    /// são as escolhas do usuário.
+    /// acompanhar o binário; só `ocioso_minutos`, `briefing_caracteres`, os dias da varredura e `sentido` são mantidos,
+    /// porque são as escolhas do usuário.
     pub fn gerar_configuracao(&self, token: &str) -> io::Result<(Configuracao, f64)> {
         fs::write(self.dominio(), DOMINIO)?;
         let ocioso_minutos = self.ocioso_minutos();
         let briefing_caracteres = self.briefing_caracteres();
         let limites = self.limites_da_varredura();
+        let sentido = self.sentido();
         let texto = json!({
             "endereco": "127.0.0.1:0",
             "diretorio": self.registro(),
@@ -175,6 +215,7 @@ impl Diretorio {
             "briefing_caracteres": briefing_caracteres,
             "sessao_dias_sem_acesso": limites.sessao_em_dias(),
             "nota_dias_sem_acesso": limites.nota_em_dias(),
+            "sentido": {"modelo": sentido.modelo, "threads": sentido.threads},
         });
         // A configuração carrega o token: só o dono lê.
         gravar_privado(
@@ -235,6 +276,28 @@ mod testes {
     fn c4_sem_memoria_dir_e_a_pasta_pessoal() {
         let dir = resolver(None, Some("/home/a".into())).unwrap();
         assert_eq!(dir, PathBuf::from("/home/a").join(".memoria"));
+    }
+
+    /// Spec 65, C15: sem `sentido.threads`, metade dos núcleos, no mínimo 1; o modelo padrão é o e5 pequeno.
+    #[test]
+    fn spec65_c15_threads_padrao_e_metade_dos_nucleos() {
+        let vazia = json!({});
+        assert_eq!(Sentido::da_configuracao(&vazia, 8).threads, 4);
+        assert_eq!(Sentido::da_configuracao(&vazia, 1).threads, 1);
+        assert_eq!(Sentido::da_configuracao(&vazia, 3).threads, 1);
+        assert_eq!(Sentido::da_configuracao(&vazia, 8).modelo, modelo::PADRAO);
+        let escolhida = json!({"sentido": {"threads": 2, "modelo": "outro/modelo"}});
+        assert_eq!(
+            Sentido::da_configuracao(&escolhida, 8),
+            Sentido {
+                modelo: "outro/modelo".into(),
+                threads: 2
+            }
+        );
+        assert_eq!(
+            Sentido::da_configuracao(&json!({"sentido": {"threads": 0}}), 8).threads,
+            4
+        );
     }
 
     /// C5: o token tem 32 bytes aleatórios e não muda depois de criado.

@@ -64,9 +64,10 @@ pub fn servir(diretorio: &Diretorio) -> Result<(), Falha> {
     let (configuracao, ocioso_minutos) = diretorio.gerar_configuracao(&token)?;
     let ociosidade = Duration::from_secs_f64(ocioso_minutos * 60.0);
     sinal::instalar();
-    let porta = Porta::iniciar_com_rotas(
+    let porta = Porta::iniciar_embutida(
         configuracao,
         briefing::rotas(diretorio.briefing_caracteres()),
+        vetorizador(diretorio),
     )?;
     let anuncio = Anuncio {
         endereco: porta.endereco().to_string(),
@@ -113,6 +114,47 @@ pub fn servir(diretorio: &Diretorio) -> Result<(), Falha> {
     registrar(diretorio, &format!("memoria encerrada por {motivo}"));
     drop(trava);
     Ok(())
+}
+
+/// O modelo de embeddings, se o binário tem a feature `sentido` e a pasta tem os arquivos. Sem ele, a porta sobe sem
+/// vetores e a busca é só por palavra.
+#[cfg(feature = "sentido")]
+fn vetorizador(diretorio: &Diretorio) -> Option<porta::VetorizadorEmbutido> {
+    use std::sync::Arc;
+
+    use crate::sentido::{self, Sentido};
+
+    /// As relações que ganham vetor: o título e o corpo das páginas. As observações nunca, nem os metadados que elas
+    /// têm em claro (evento, ferramenta, origem).
+    const RELACOES_COM_SENTIDO: [&str; 2] = ["titulo", "corpo"];
+
+    let escolhido = diretorio.sentido();
+    // SAFETY: `servir` chama antes de subir a porta, com o processo ainda numa thread só.
+    unsafe { sentido::limitar_threads_do_processo(escolhido.threads) };
+    let pasta = diretorio.modelo();
+    let modelo = match crate::modelo::conferir(&pasta, &escolhido.modelo) {
+        Ok(modelo) => modelo,
+        Err(motivo) => {
+            registrar(diretorio, &format!("busca só por palavra: {motivo}"));
+            return None;
+        }
+    };
+    let carregado = Arc::new(Sentido::novo(&pasta, modelo, escolhido.threads));
+    if let Err(e) = Sentido::aquecer(&carregado) {
+        registrar(
+            diretorio,
+            &format!("o modelo carrega na primeira busca: {e}"),
+        );
+    }
+    Some(porta::VetorizadorEmbutido {
+        vetorizador: carregado,
+        relacoes: Some(RELACOES_COM_SENTIDO.iter().map(|r| r.to_string()).collect()),
+    })
+}
+
+#[cfg(not(feature = "sentido"))]
+fn vetorizador(_: &Diretorio) -> Option<porta::VetorizadorEmbutido> {
+    None
 }
 
 fn varrer(diretorio: &Diretorio, cliente: &Cliente, limites: &varredura::Limites) {

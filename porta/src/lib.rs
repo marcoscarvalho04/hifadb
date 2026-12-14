@@ -11,6 +11,8 @@ pub mod nos;
 mod titulares;
 mod vetores;
 
+pub use vetores::{Vetorizador, VetorizadorEmbutido};
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{self, BufReader};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -40,7 +42,7 @@ use http::{Falha, Pedido};
 use leitores::{Buscado, Leitores, Leitura, PedidoDeEntidades};
 use malha::Malha;
 use nos::{Mapa, No, Nos, ParticaoId, Vigente};
-use vetores::{Consulta, LeitorDeVetores, PedidoDeVetores, Servidor};
+use vetores::{Consulta, LeitorDeVetores, Lidas, PedidoDeVetores, Servidor};
 
 /// O mais que um pedido de avisos espera com a conexão aberta.
 const ESPERA_MAXIMA: Duration = Duration::from_secs(30);
@@ -135,8 +137,8 @@ struct Contexto {
     leituras: Sender<Leitura>,
     /// A thread dos avisos (spec 50).
     avisos: Sender<PedidoDeAvisos>,
-    /// A thread dos vetores e o servidor que vetoriza as consultas, se o nó tem vetores (spec 58).
-    vetores: Option<(Sender<PedidoDeVetores>, Servidor)>,
+    /// A thread dos vetores, quem vetoriza as consultas e até onde o índice gravou, se o nó tem vetores (specs 58 e 65).
+    vetores: Option<(Sender<PedidoDeVetores>, Arc<dyn Vetorizador>, Lidas)>,
     participantes: BTreeMap<String, Participante>,
     decidindo: Arc<AtomicBool>,
     /// Para onde mandar quem escreve numa réplica.
@@ -449,7 +451,17 @@ impl Porta {
     }
 
     /// Como `iniciar`, com as rotas de quem embute a porta.
-    pub fn iniciar_com_rotas(mut configuracao: Configuracao, rotas: Rotas) -> io::Result<Porta> {
+    pub fn iniciar_com_rotas(configuracao: Configuracao, rotas: Rotas) -> io::Result<Porta> {
+        Porta::iniciar_embutida(configuracao, rotas, None)
+    }
+
+    /// Como `iniciar_com_rotas`, com o vetorizador de quem embute a porta (spec 65). Ele vale no lugar do servidor de
+    /// vetores da configuração.
+    pub fn iniciar_embutida(
+        mut configuracao: Configuracao,
+        rotas: Rotas,
+        vetorizador: Option<VetorizadorEmbutido>,
+    ) -> io::Result<Porta> {
         let texto = std::fs::read_to_string(&configuracao.dominio)?;
         let dominio =
             Dominio::de_json(&texto).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
@@ -526,10 +538,17 @@ impl Porta {
         // O canal dos avisos existe antes do decisor, que os acorda a cada escrita (specs 35 e 50).
         let (avisos, para_os_avisos) = mpsc::channel();
         let (leituras, para_os_leitores) = mpsc::channel();
-        let vetores = configuracao.vetores.clone().map(|endereco| {
-            let (canal, para_os_vetores) = mpsc::channel();
-            (canal, para_os_vetores, Servidor::novo(endereco))
-        });
+        let vetores = vetorizador
+            .or_else(|| {
+                configuracao
+                    .vetores
+                    .clone()
+                    .map(|endereco| Servidor::novo(endereco).embutido())
+            })
+            .map(|embutido| {
+                let (canal, para_os_vetores) = mpsc::channel();
+                (canal, para_os_vetores, embutido, Lidas::default())
+            });
         let abertura = Abertura {
             avisos: avisos.clone(),
             diretorio: configuracao.diretorio.clone(),
@@ -569,9 +588,13 @@ impl Porta {
             ordens: ordens.clone(),
             leituras: leituras.clone(),
             avisos: avisos.clone(),
-            vetores: vetores
-                .as_ref()
-                .map(|(canal, _, servidor)| (canal.clone(), servidor.clone())),
+            vetores: vetores.as_ref().map(|(canal, _, embutido, lidas)| {
+                (
+                    canal.clone(),
+                    Arc::clone(&embutido.vetorizador),
+                    lidas.clone(),
+                )
+            }),
             participantes: configuracao.participantes,
             decidindo: Arc::clone(&papel.decidindo),
             decisor: configuracao.replica_de.map(|o| o.endereco),
@@ -613,14 +636,15 @@ impl Porta {
                 .spawn(move || leitor_de_avisos.rodar(para_os_avisos))?,
         );
         let vetores = match vetores {
-            Some((canal, para_os_vetores, servidor)) => {
+            Some((canal, para_os_vetores, embutido, lidas)) => {
                 let leitor = LeitorDeVetores::abrir(
                     Malha::nova(
                         Arc::clone(&contexto),
                         configuracao.diretorio.clone(),
                         contexto.mapa.atual().todas(),
                     ),
-                    servidor,
+                    &embutido,
+                    lidas,
                 )?;
                 auxiliares.push(
                     thread::Builder::new()
@@ -1278,7 +1302,7 @@ fn rotulo_de(contexto: &Contexto, entidade: &str, relacao: &str) -> Result<Value
 /// As entidades pelo sentido de um texto (spec 58). O texto é vetorizado aqui, na thread da conexão; o índice só
 /// recebe o vetor.
 fn semelhantes(contexto: &Contexto, quem: &Quem, pedido: &Pedido) -> Result<Saida, Saida> {
-    let Some((vetores, servidor)) = &contexto.vetores else {
+    let Some((vetores, vetorizador, _)) = &contexto.vetores else {
         return Err((404, erro("os vetores não estão configurados neste nó")));
     };
     let proposito = parametro(pedido, "proposito")?.to_string();
@@ -1286,16 +1310,9 @@ fn semelhantes(contexto: &Contexto, quem: &Quem, pedido: &Pedido) -> Result<Said
     let texto = parametro(pedido, "texto")?.to_string();
     let maximo = numero(pedido, "maximo", 10usize)?.clamp(1, 50);
     let especie = pedido.consulta.get("especie").cloned();
-    let vetor = servidor
-        .vetorizar(&[texto])
-        .map_err(|e| {
-            (
-                503,
-                erro(&format!("o servidor de vetores não respondeu: {e}")),
-            )
-        })?
-        .pop()
-        .ok_or_else(|| (503, erro("o servidor de vetores não devolveu o vetor")))?;
+    let vetor = vetorizador
+        .consulta(&texto)
+        .map_err(|e| (503, erro(&format!("a consulta não foi vetorizada: {e}"))))?;
     let achados = pedir(vetores, |r| {
         PedidoDeVetores::Semelhantes(
             Consulta {
@@ -1785,8 +1802,14 @@ fn responder(pedido: &Pedido, contexto: &Contexto) -> Result<Saida, Saida> {
             saude["atraso"]["busca"] = json!(atrasos.busca);
             saude["atraso"]["colunar"] = json!(atrasos.colunar);
             saude["atraso"]["avisos"] = json!(pedir(&contexto.avisos, PedidoDeAvisos::Atraso)?);
-            if let Some((vetores, _)) = &contexto.vetores {
-                saude["atraso"]["vetores"] = json!(pedir(vetores, PedidoDeVetores::Atraso)?);
+            if let Some((_, _, lidas)) = &contexto.vetores {
+                // O total de cada partição vem do decisor ou do nó dono: a malha não lê o diretório para isso.
+                let todas = Malha::nova(
+                    contexto.para_thread(),
+                    PathBuf::new(),
+                    contexto.mapa.atual().todas(),
+                );
+                saude["atraso"]["vetores"] = json!(lidas.atraso(&todas));
             }
             saude["atraso"]["encaminhador"] =
                 json!(contexto.atraso_do_encaminhador.load(Ordering::SeqCst));
