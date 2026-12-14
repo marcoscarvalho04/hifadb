@@ -24,7 +24,8 @@ registro, que é imutável e guarda o corpo das páginas sem cifra.
   valor sem aspas sai quando tem 6 caracteres ou mais e nenhum espaço. O nome da chave fica.
 - [ ] **C5** `[privacidade]` — Em `Authorization: Bearer <valor>`, `Authorization: Basic <valor>` e
   `Authorization: Token <valor>` (em qualquer caixa), o valor de 8 caracteres ou mais sai e vira
-  `[removido:autorizacao]`, seja ou não um JWT.
+  `[removido:autorizacao]`. Um JWT é a exceção: sai do mesmo jeito, mas segue sendo `[removido:jwt]`, como na spec 62
+  (`Authorization: Bearer <JWT>` vira `Authorization: Bearer [removido:jwt]`).
 - [ ] **C6** `[privacidade]` — Os prefixos `ghs_`, `gho_`, `ghu_`, `ghr_`, `AIza`, `ya29.`, `xapp-`, `xoxa-`, `xoxs-`,
   `ASIA`, `ATATT`, `ATBB`, `sk_live_`, `rk_live_`, `npm_`, `pypi-` e `SG.`, seguidos de 10 caracteres ou mais, viram
   `[removido:token]`, com a mesma regra de início de palavra de `ghp_`.

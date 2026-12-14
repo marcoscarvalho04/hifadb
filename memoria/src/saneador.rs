@@ -1030,6 +1030,27 @@ mod testes_spec69 {
         }
     }
 
+    /// C5: um JWT depois de `Authorization` sai como `jwt`, e não como `autorizacao` (a spec 62 manda; a 69 só
+    /// acrescenta os valores que não são JWT).
+    #[test]
+    fn c5_jwt_depois_de_authorization_segue_jwt() {
+        let jwt =
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        assert_eq!(
+            sanear(&format!("Authorization: Bearer {jwt}")),
+            "Authorization: Bearer [removido:jwt]"
+        );
+        assert_eq!(
+            sanear(&format!("{{\"Authorization\": \"Bearer {jwt}\"}}")),
+            "{\"Authorization\": \"Bearer [removido:jwt]\"}"
+        );
+        let (_, contagem) = sanear_com_contagem(&format!("Authorization: Bearer {jwt}"));
+        assert_eq!(
+            contagem.descricao().as_deref(),
+            Some("1 trecho removido (jwt: 1)")
+        );
+    }
+
     /// C10: os negativos ficam idênticos.
     #[test]
     fn c10_negativos_ficam_iguais() {
