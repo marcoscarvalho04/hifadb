@@ -1,5 +1,5 @@
 //! `memoria hook`: lê do stdin a entrada de um hook do Claude Code e a entrega à memória. Nunca atrapalha a sessão:
-//! sai sempre com código 0, em menos de 2 s, aconteça o que acontecer. Se o servidor não responde em 1,5 s, o evento
+//! sai sempre com código 0, em menos de 2 s, aconteça o que acontecer. Se o servidor não responde em 1 s, o evento
 //! vai para `<dir>/fila/`, que o servidor drena ao subir.
 //!
 //! No `SessionStart`, com o servidor no ar, o hook também fecha como interrompidas as sessões do projeto que ficaram
@@ -27,10 +27,13 @@ use crate::projeto;
 use crate::resumo::Anotacoes;
 use porta::http::codificar;
 
-/// O mais que o hook espera o servidor, contando a subida dele.
-const PRAZO_DO_SERVIDOR: Duration = Duration::from_millis(1_500);
-/// O mais que o processo vive. Abaixo dos 2 s prometidos, com folga para o sistema criar e encerrar o processo.
-const PRAZO_DO_PROCESSO: Duration = Duration::from_millis(1_800);
+/// O mais que o hook espera o servidor, contando a subida dele. Fica abaixo de 1,5 s para sobrar tempo de enfileirar
+/// antes de `PRAZO_DO_PROCESSO`: com a máquina carregada, gravar na fila leva centenas de milissegundos, e o evento
+/// que não chega à fila antes do prazo do processo se perde.
+const PRAZO_DO_SERVIDOR: Duration = Duration::from_millis(1_000);
+/// O mais que o processo vive. Os 2 s prometidos são de relógio e contam a criação e o encerramento do processo, que
+/// com a máquina carregada passam de 300 ms: a folga fica em meio segundo.
+const PRAZO_DO_PROCESSO: Duration = Duration::from_millis(1_500);
 /// O prazo de cada evento quando o servidor drena a fila: ali ninguém espera, e o servidor é do próprio processo.
 const PRAZO_DA_DRENAGEM: Duration = Duration::from_secs(10);
 const EXTENSAO_NA_FILA: &str = "json";

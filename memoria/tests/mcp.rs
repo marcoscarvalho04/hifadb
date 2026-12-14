@@ -527,8 +527,22 @@ fn c14_servidor_que_nao_sobe() {
     let (texto, erro) = s.chamar("memoria_recentes", json!({"projeto": "p"}));
     assert!(erro, "{texto}");
     assert!(texto.contains("não respondeu"), "{texto}");
+    // As ferramentas de specs seguintes se somam às cinco da 61 (ROTEIRO, lote 60–67, resolução 1):
+    // o que este critério cobra é que as cinco continuem listadas, não que sejam as únicas.
     let resposta = s.pedir("tools/list", json!({}));
-    assert_eq!(resposta["result"]["tools"].as_array().unwrap().len(), 5);
+    let ferramentas = resposta["result"]["tools"].as_array().unwrap();
+    for nome in [
+        "memoria_buscar",
+        "memoria_ler_pagina",
+        "memoria_escrever_pagina",
+        "memoria_recentes",
+        "memoria_por_que",
+    ] {
+        assert!(
+            ferramentas.iter().any(|f| f["name"] == nome),
+            "falta {nome}"
+        );
+    }
 }
 
 /// Contrato técnico: ferramenta desconhecida é erro JSON-RPC `-32602`.
