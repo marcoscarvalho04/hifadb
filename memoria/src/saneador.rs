@@ -421,7 +421,7 @@ fn e_marcador(valor: &[u8]) -> bool {
                 || (valor.starts_with(b"<") && valor.ends_with(b">"))
                 || valor.iter().all(|b| *b == b'*')
                 || (valor.len() >= 3 && valor.iter().all(|b| b.eq_ignore_ascii_case(&b'x')))
-                || ["changeme", "null", "none", "true", "false", "undefined"]
+                || ["changeme"]
                     .iter()
                     .any(|palavra| valor.eq_ignore_ascii_case(palavra.as_bytes()))))
 }
@@ -481,14 +481,27 @@ fn valor_depois_da_chave(
     if comeca_como_marcador(&bytes[inicio_do_valor..]) {
         return None;
     }
-    let tamanho = bytes[inicio_do_valor..]
-        .iter()
-        .take_while(|b| match aspa {
-            Some(aspa) => **b != aspa,
-            None if separador == b'=' => !b.is_ascii_whitespace() && !b"&;,\"'".contains(b),
-            None => !b.is_ascii_whitespace() && !b",;}\"'".contains(b),
-        })
-        .count();
+    let tamanho = match aspa {
+        // Entre aspas o valor vai até a aspa que fecha; `\"` dentro do valor não fecha.
+        Some(aspa) => {
+            let mut k = inicio_do_valor;
+            while k < bytes.len() && bytes[k] != aspa {
+                k += if bytes[k] == b'\\' && k + 1 < bytes.len() {
+                    2
+                } else {
+                    1
+                };
+            }
+            k.min(bytes.len()) - inicio_do_valor
+        }
+        None => bytes[inicio_do_valor..]
+            .iter()
+            .take_while(|b| match () {
+                () if separador == b'=' => !b.is_ascii_whitespace() && !b"&;,\"'".contains(b),
+                () => !b.is_ascii_whitespace() && !b",;}\"'".contains(b),
+            })
+            .count(),
+    };
     let valor = &bytes[inicio_do_valor..inicio_do_valor + tamanho];
     if valor.is_empty()
         || e_marcador(valor)
@@ -634,14 +647,15 @@ fn cartao_em(bytes: &[u8], i: usize) -> Option<(usize, String)> {
             quantos += 1;
             j += 1;
         }
-        if j - inicio_do_grupo < 3 {
+        let separado = matches!(bytes.get(j), Some(b' ' | b'-'))
+            && bytes.get(j + 1).is_some_and(u8::is_ascii_digit);
+        // Grupo de 1 ou 2 dígitos só vale como o último (`4222 2222 2222 2`).
+        if j == inicio_do_grupo || (j - inicio_do_grupo < 3 && separado) {
             return achado;
         }
         if quantos >= 13 && termina_sozinho(bytes, j) && luhn(&digitos[..quantos]) {
             achado = Some((j, removido("cartao")));
         }
-        let separado = matches!(bytes.get(j), Some(b' ' | b'-'))
-            && bytes.get(j + 1).is_some_and(u8::is_ascii_digit);
         if !separado {
             return achado;
         }
@@ -1028,6 +1042,34 @@ mod testes_spec69 {
         for (entrada, esperado) in positivos() {
             assert_eq!(sanear(entrada), esperado, "{entrada}");
         }
+    }
+
+    /// Ajustes pelo lado seguro depois do veredito: C2, C3, C4 e C7.
+    #[test]
+    fn ajustes_pelo_lado_seguro() {
+        // C2: só os marcadores de C10 ficam; `null`, `true` etc. depois de uma chave de segredo saem.
+        for valor in ["null", "none", "true", "false", "undefined"] {
+            assert_eq!(
+                sanear(&format!("password={valor}")),
+                "password=[removido:segredo]",
+                "{valor}"
+            );
+        }
+        assert_eq!(sanear("password=changeme"), "password=changeme");
+        // C3: aspa escapada não encerra o valor.
+        assert_eq!(
+            sanear(r#"{"password": "ab\"cd1234"}"#),
+            r#"{"password": "[removido:segredo]"}"#
+        );
+        // C4: sai a primeira palavra do valor sem aspas (6 ou mais caracteres); `token: o valor muda` fica.
+        assert_eq!(
+            sanear("password: correct horse"),
+            "password: [removido:segredo] horse"
+        );
+        assert_eq!(sanear("token: o valor muda"), "token: o valor muda");
+        // C7: o último grupo pode ter 1 ou 2 dígitos.
+        assert_eq!(sanear("4222 2222 2222 2"), "[removido:cartao]");
+        assert_eq!(sanear("4222 2222 2222 3"), "4222 2222 2222 3");
     }
 
     /// C5: um JWT depois de `Authorization` sai como `jwt`, e não como `autorizacao` (a spec 62 manda; a 69 só

@@ -16,12 +16,14 @@ registro, que é imutável e guarda o corpo das páginas sem cifra.
 - [ ] **C2** `[privacidade]` — Com `=`, o valor sai também depois de `pwd`, `passwd`, `apikey`, `api_key`, `api-key`,
   `accesskey`, `access_key`, `accesstoken`, `access_token`, `privatekey`, `private_key` e `credential`, em qualquer
   caixa e como fim de nome (`ConductorIntegrationOption__AccessToken=abc` e `DB_PWD=abc` perdem o valor; `mypwd=abc`
-  não).
+  não). Só os marcadores de C10 ficam: `null`, `none`, `true`, `false` e `undefined` depois da chave também saem.
 - [ ] **C3** `[privacidade]` — Em JSON, o valor entre aspas sai quando o nome da chave termina em um dos nomes de C2 ou
   em `password`, `secret` ou `token`, com aspas duplas ou simples e com ou sem espaço depois dos dois pontos:
-  `{"ClientSecret": "abc123"}` vira `{"ClientSecret": "[removido:segredo]"}`.
+  `{"ClientSecret": "abc123"}` vira `{"ClientSecret": "[removido:segredo]"}`. Uma aspa escapada (`\"`) dentro do valor
+  não o encerra.
 - [ ] **C4** `[privacidade]` — Em YAML e em arquivos `.env` com dois pontos (`senha_do_banco_password: abc12345`), o
-  valor sem aspas sai quando tem 6 caracteres ou mais e nenhum espaço. O nome da chave fica.
+  valor sem aspas sai quando a primeira palavra tem 6 caracteres ou mais (`password: correct horse` vira
+  `password: [removido:segredo] horse`); o que vem depois do primeiro espaço fica. O nome da chave fica.
 - [ ] **C5** `[privacidade]` — Em `Authorization: Bearer <valor>`, `Authorization: Basic <valor>` e
   `Authorization: Token <valor>` (em qualquer caixa), o valor de 8 caracteres ou mais sai e vira
   `[removido:autorizacao]`. Um JWT é a exceção: sai do mesmo jeito, mas segue sendo `[removido:jwt]`, como na spec 62
@@ -30,7 +32,7 @@ registro, que é imutável e guarda o corpo das páginas sem cifra.
   `ASIA`, `ATATT`, `ATBB`, `sk_live_`, `rk_live_`, `npm_`, `pypi-` e `SG.`, seguidos de 10 caracteres ou mais, viram
   `[removido:token]`, com a mesma regra de início de palavra de `ghp_`.
 - [ ] **C7** `[privacidade]` — Um número de cartão vira `[removido:cartao]` quando tem de 13 a 19 dígitos, com um
-  espaço ou um hífen opcional entre grupos, começa por um dígito de 2 a 6 e passa na verificação de Luhn: `4111 1111
+  espaço ou um hífen opcional entre grupos (só o último grupo pode ter 1 ou 2 dígitos: `4222 2222 2222 2`), começa por um dígito de 2 a 6 e passa na verificação de Luhn: `4111 1111
   1111 1111`, `4111-1111-1111-1111`, `5555555555554444` e `378282246310005`.
 - [ ] **C8** `[privacidade]` — Um CPF, com pontuação (`529.982.247-25`) ou só com os 11 dígitos, vira `[removido:cpf]`
   quando o dígito verificador confere e os dígitos não são todos iguais.
