@@ -22,6 +22,7 @@ use crate::diretorio::{Diretorio, NOME_DO_PARTICIPANTE, PROPOSITO, gravar_privad
 use crate::ferramentas::{
     EscritaDePagina, caminho_valido, entidade_da_pagina, escrita_de_pagina, instante_iso,
 };
+use crate::progresso::{Consolidado, MARGEM_DO_RELOGIO_MS, Progresso, posicao_do_id};
 use crate::resumo::{self, cortar_em_caracteres};
 use crate::saneador::sanear;
 
@@ -30,6 +31,9 @@ pub const PEDIDO: &str = include_str!("../consolidar.md");
 pub const TEMPO_LIMITE_PADRAO_SEGUNDOS: u64 = 300;
 
 const TIPO_CONSOLIDADA: &str = "sessao_consolidada";
+/// A consolidação que não rodou porque outra da mesma sessão está rodando. Não é falha da sessão, e não vai para
+/// `ultima_falha`.
+pub const OCUPADA: &str = "já há uma consolidação desta sessão em andamento";
 const TIPOS_ACEITOS: [&str; 4] = ["decisao", "armadilha", "procedimento", "nota"];
 /// Uma regra entra no briefing de toda sessão como norma: só o humano a escreve. A do executor fica como proposta.
 const TIPO_REGRA: &str = "regra";
@@ -113,6 +117,8 @@ pub struct Consolidacao {
     pub executor: String,
     /// Cada `SessionEnd` dispara a consolidação em segundo plano.
     pub automatico: bool,
+    /// Uma consolidação em segundo plano a cada tantas observações novas; `0` desliga (spec 70).
+    pub a_cada_observacoes: u64,
     pub tempo_limite: Duration,
 }
 
@@ -127,6 +133,8 @@ impl Consolidacao {
                 .unwrap_or(Executor::Claude.nome())
                 .to_string(),
             automatico: consolidar["automatico"].as_bool().unwrap_or(false),
+            // Só um inteiro maior ou igual a 0 vale: `-1`, `"abc"` e `1.5` ficam `0`.
+            a_cada_observacoes: consolidar["a_cada_observacoes"].as_u64().unwrap_or(0),
             tempo_limite: Duration::from_secs(
                 consolidar["tempo_limite_segundos"]
                     .as_u64()
@@ -137,11 +145,16 @@ impl Consolidacao {
     }
 
     pub fn para_configuracao(&self) -> Value {
-        json!({
+        let mut configuracao = json!({
             "executor": self.executor,
             "automatico": self.automatico,
             "tempo_limite_segundos": self.tempo_limite.as_secs(),
-        })
+        });
+        // O padrão (`0`, desligado) não vai para o arquivo: quem não configurou fica com a configuração de sempre.
+        if self.a_cada_observacoes > 0 {
+            configuracao["a_cada_observacoes"] = json!(self.a_cada_observacoes);
+        }
+        configuracao
     }
 }
 
@@ -160,6 +173,10 @@ pub struct RegistroDaSessao<'a> {
     pub projeto: &'a str,
     pub resumo: &'a str,
     pub observacoes: &'a [ObservacaoLida],
+    /// Rodada incremental: as páginas que as rodadas anteriores deixaram, com o corpo de agora (caminho, corpo).
+    pub paginas_anteriores: &'a [(String, String)],
+    /// Rodada incremental: as observações são só as novas desde a última consolidação.
+    pub incremental: bool,
 }
 
 /// O pedido inteiro, saneado: as observações já foram saneadas na captura, mas um padrão de segredo novo no saneador
@@ -172,6 +189,12 @@ pub fn montar_pedido(registro: &RegistroDaSessao) -> String {
         registro.projeto,
         registro.resumo.trim_end()
     );
+    if registro.incremental {
+        pedido.push_str(
+            "\n(Rodada incremental: só as observações novas desde a última consolidação. As páginas que as rodadas \
+anteriores deixaram estão abaixo; atualize uma com o mesmo caminho se o que aprendeu agora a muda.)\n",
+        );
+    }
     if registro.observacoes.is_empty() {
         pedido.push_str("\n(nenhuma)\n");
     }
@@ -185,6 +208,12 @@ pub fn montar_pedido(registro: &RegistroDaSessao) -> String {
             "\n### {}{ferramenta} ({})\n\n{}\n",
             observacao.evento, observacao.origem, observacao.texto
         ));
+    }
+    if !registro.paginas_anteriores.is_empty() {
+        pedido.push_str("\n## Páginas já gravadas desta sessão\n");
+        for (caminho, corpo) in registro.paginas_anteriores {
+            pedido.push_str(&format!("\n### {caminho}\n\n{}\n", corpo.trim_end()));
+        }
     }
     sanear(&pedido)
 }
@@ -473,7 +502,9 @@ pub fn consolidar_sessao(
     sessao: &str,
 ) -> Result<Consolidada, String> {
     let consolidada = consolidar(cliente, diretorio, sessao);
-    if let Err(erro) = &consolidada {
+    if let Err(erro) = &consolidada
+        && !erro.starts_with(OCUPADA)
+    {
         registrar_falha(diretorio, sessao, erro);
     }
     consolidada
@@ -505,13 +536,30 @@ fn consolidar(
             "a sessão {sessao} foi esquecida: não há o que consolidar"
         ));
     }
+    // Uma consolidação por sessão: a trava vale enquanto `_trava` vive, e o sistema a solta se o processo morre.
+    let progresso = Progresso::da_sessao(diretorio, &sessao);
+    let Some(_trava) = progresso
+        .travar()
+        .map_err(|e| format!("a trava da sessão {sessao} não abriu: {e}"))?
+    else {
+        return Err(format!("{OCUPADA}: {sessao}"));
+    };
+    let anterior = progresso.consolidado();
+    // A contagem do hook quando a rodada começa: o que chegar depois fica para a próxima.
+    let contagem_inicial = progresso.contagem();
     let resumo = resumo_da_sessao(cliente, &projeto, &sessao)?;
-    let observacoes = observacoes_da_sessao(cliente, &titular)?;
+    let lidas = observacoes_da_sessao(cliente, &titular, anterior.as_ref())?;
+    let paginas_anteriores = match &anterior {
+        Some(a) => corpos_das_paginas(cliente, &projeto, &a.paginas)?,
+        None => Vec::new(),
+    };
     let pedido = montar_pedido(&RegistroDaSessao {
         sessao: &sessao,
         projeto: &projeto,
         resumo: &resumo,
-        observacoes: &observacoes,
+        observacoes: &lidas.observacoes,
+        paginas_anteriores: &paginas_anteriores,
+        incremental: anterior.is_some(),
     });
     let saida = chamar(executor, &programa, &pedido, configuracao.tempo_limite)?;
     let paginas = interpretar(executor, &saida)?;
@@ -569,6 +617,30 @@ fn consolidar(
             "proposito": PROPOSITO,
         })),
     )?;
+    // O progresso é local e não é o que decide se a consolidação valeu: se não gravar, a próxima rodada lê de novo o
+    // que já leu, e as páginas não mudam (C9).
+    let mut deixadas = anterior
+        .as_ref()
+        .map_or_else(Vec::new, |a| a.paginas.clone());
+    for caminho in consolidada.gravadas.iter().chain(&consolidada.inalteradas) {
+        if !deixadas.contains(caminho) {
+            deixadas.push(caminho.clone());
+        }
+    }
+    let (instante, id) = lidas
+        .ate
+        .or_else(|| anterior.as_ref().map(|a| (a.instante, a.id.clone())))
+        .unzip();
+    if let (Some(instante), Some(id)) = (instante, id)
+        && let Err(e) = progresso.gravar_consolidado(&Consolidado {
+            instante,
+            id,
+            contagem: contagem_inicial,
+            paginas: deixadas,
+        })
+    {
+        eprintln!("memoria consolidar: o progresso da sessão não ficou gravado: {e}");
+    }
     Ok(consolidada)
 }
 
@@ -587,15 +659,56 @@ fn resumo_da_sessao(cliente: &Cliente, projeto: &str, sessao: &str) -> Result<St
     Ok(resumo::juntar(&corpo, trechos.as_deref()))
 }
 
-/// As observações da sessão na ordem em que foram capturadas, decifradas do cofre.
-fn observacoes_da_sessao(cliente: &Cliente, titular: &str) -> Result<Vec<ObservacaoLida>, String> {
-    let mut entradas: Vec<Value> = cliente
-        .atravessar(&[titular.to_string()], &["observacao_registrada"], 1)?
+/// O que uma rodada lê da sessão.
+struct Lidas {
+    observacoes: Vec<ObservacaoLida>,
+    /// O instante e o `id` da observação mais nova lida: o corte da rodada seguinte.
+    ate: Option<(i64, String)>,
+}
+
+/// Das entradas da travessia, as que o corte ainda não cobre: as de `id` maior que o dele na mesma partição. O servidor
+/// recebe o corte recuado pela margem do relógio, então volta com entradas que já foram lidas; o `id`, que só cresce
+/// na ordem da gravação, é o que as separa. Uma entrada sem `id`, ou de outra partição, entra: repetir não faz mal, e
+/// perder, sim.
+fn entradas_novas(entradas: Vec<Value>, corte: Option<&Consolidado>) -> Vec<Value> {
+    let Some((particao_do_corte, posicao_do_corte)) = corte.and_then(|c| posicao_do_id(&c.id))
+    else {
+        return entradas;
+    };
+    entradas
+        .into_iter()
+        .filter(|e| match e["id"].as_str().and_then(posicao_do_id) {
+            Some((particao, posicao)) => {
+                particao != particao_do_corte || posicao > posicao_do_corte
+            }
+            None => true,
+        })
+        .collect()
+}
+
+/// As observações da sessão na ordem em que foram capturadas, decifradas do cofre. Com corte, só as novas.
+fn observacoes_da_sessao(
+    cliente: &Cliente,
+    titular: &str,
+    corte: Option<&Consolidado>,
+) -> Result<Lidas, String> {
+    let todas = cliente.atravessar_desde(
+        &[titular.to_string()],
+        &["observacao_registrada"],
+        1,
+        corte.map(|c| c.instante - MARGEM_DO_RELOGIO_MS),
+    )?;
+    let da_sessao = todas
         .into_iter()
         .filter(|e| e["papeis"]["sessao"] == titular)
         .collect();
+    let mut entradas = entradas_novas(da_sessao, corte);
     entradas.sort_by_key(|e| e["instante"].as_i64().unwrap_or_default());
     entradas.dedup_by(|a, b| a["papeis"]["observacao"] == b["papeis"]["observacao"]);
+    let ate = entradas
+        .iter()
+        .filter_map(|e| Some((e["instante"].as_i64()?, e["id"].as_str()?.to_string())))
+        .max_by_key(|(instante, id)| (posicao_do_id(id).map_or(0, |(_, p)| p), *instante));
     let mut observacoes = Vec::new();
     for entrada in entradas {
         let dados = &entrada["dados"];
@@ -613,7 +726,23 @@ fn observacoes_da_sessao(cliente: &Cliente, titular: &str) -> Result<Vec<Observa
             texto,
         });
     }
-    Ok(observacoes)
+    Ok(Lidas { observacoes, ate })
+}
+
+/// Os corpos de agora das páginas que as rodadas anteriores deixaram. Uma página que sumiu fica de fora.
+fn corpos_das_paginas(
+    cliente: &Cliente,
+    projeto: &str,
+    caminhos: &[String],
+) -> Result<Vec<(String, String)>, String> {
+    let mut paginas = Vec::new();
+    for caminho in caminhos {
+        let corpo = cliente.ler(&entidade_da_pagina(projeto, caminho), "corpo")?;
+        if let Some(corpo) = corpo["v"].as_str() {
+            paginas.push((caminho.clone(), corpo.to_string()));
+        }
+    }
+    Ok(paginas)
 }
 
 /// O texto guardado no cofre, ou nada quando a sessão foi esquecida ou o cofre não o tem.
@@ -630,8 +759,9 @@ fn ler_cofre(cliente: &Cliente, referencia: &str) -> Result<Option<String>, Stri
     }
 }
 
-/// As sessões encerradas ou interrompidas, nem consolidadas nem esquecidas, na ordem das entidades.
-pub fn pendentes(memoria: &impl Pedidos) -> Result<Vec<String>, String> {
+/// As sessões encerradas ou interrompidas, nem esquecidas nem totalmente consolidadas, na ordem das entidades. Uma
+/// sessão consolidada no meio, com observações depois do corte, continua pendente (spec 70, C11).
+pub fn pendentes(memoria: &impl Pedidos, diretorio: &Diretorio) -> Result<Vec<String>, String> {
     let mut pendentes = Vec::new();
     for entidade in memoria.entidades("sessao")? {
         let estado = memoria.ler(&entidade, "estado_da_sessao")?;
@@ -640,17 +770,20 @@ pub fn pendentes(memoria: &impl Pedidos) -> Result<Vec<String>, String> {
         {
             continue;
         }
-        if !memoria.ler(&entidade, "consolidada_em")?.is_null()
+        let sessao = entidade
+            .strip_prefix("sessao:")
+            .unwrap_or(&entidade)
+            .to_string();
+        let consolidada = !memoria.ler(&entidade, "consolidada_em")?.is_null();
+        let com_observacoes_novas = Progresso::da_sessao(diretorio, &sessao)
+            .tem_observacoes_novas()
+            .unwrap_or(false);
+        if (consolidada && !com_observacoes_novas)
             || memoria.ler(&entidade, "esquecida")?["v"].as_bool() == Some(true)
         {
             continue;
         }
-        pendentes.push(
-            entidade
-                .strip_prefix("sessao:")
-                .unwrap_or(&entidade)
-                .to_string(),
-        );
+        pendentes.push(sessao);
     }
     Ok(pendentes)
 }
@@ -716,6 +849,8 @@ mod testes {
             projeto: "p",
             resumo: "# Sessão s1\n- prompts: 1 token=abc",
             observacoes: &observacoes,
+            paginas_anteriores: &[],
+            incremental: false,
         });
         assert!(pedido.starts_with(PEDIDO.trim_end()), "{pedido}");
         assert!(pedido.contains("# Sessão s1 do projeto p"), "{pedido}");
@@ -866,5 +1001,119 @@ mod testes {
         assert_eq!(achar_no_path("falso", Some(so_vazia)), None);
         assert_eq!(achar_no_path("falso", None), None);
         let _ = fs::remove_dir_all(&pasta);
+    }
+
+    fn entrada(id: &str, instante: i64) -> Value {
+        json!({"id": id, "instante": instante, "papeis": {"observacao": format!("o{id}")}})
+    }
+
+    fn corte(id: &str, instante: i64) -> Consolidado {
+        Consolidado {
+            instante,
+            id: id.into(),
+            contagem: 0,
+            paginas: vec![],
+        }
+    }
+
+    fn ids(entradas: &[Value]) -> Vec<&str> {
+        entradas.iter().map(|e| e["id"].as_str().unwrap()).collect()
+    }
+
+    /// C8: o servidor devolve também o que já foi lido, por causa da margem; só as de `id` maior que o do corte ficam.
+    #[test]
+    fn c8_so_as_de_id_maior_que_o_corte_ficam() {
+        let entradas = vec![
+            entrada("memoria/p0/10", 1000),
+            entrada("memoria/p0/11", 1001),
+            entrada("memoria/p0/12", 1002),
+        ];
+        let novas = entradas_novas(entradas, Some(&corte("memoria/p0/11", 1001)));
+        assert_eq!(ids(&novas), ["memoria/p0/12"]);
+    }
+
+    /// C8: sem corte, a sessão inteira.
+    #[test]
+    fn c8_sem_corte_todas_entram() {
+        let entradas = vec![entrada("memoria/p0/1", 1), entrada("memoria/p0/2", 2)];
+        assert_eq!(entradas_novas(entradas, None).len(), 2);
+    }
+
+    /// C17: o relógio voltou. A observação nova tem instante menor que o do corte, mas `id` maior: entra. E a antiga,
+    /// de `id` menor, fica de fora mesmo com um instante maior.
+    #[test]
+    fn c17_relogio_que_volta_nao_pula_nem_repete() {
+        let entradas = vec![
+            entrada("memoria/p0/20", 5000),
+            entrada("memoria/p0/21", 4970),
+            entrada("memoria/p0/19", 5010),
+        ];
+        let novas = entradas_novas(entradas, Some(&corte("memoria/p0/20", 5000)));
+        assert_eq!(ids(&novas), ["memoria/p0/21"]);
+    }
+
+    /// Mais vale repetir que perder: sem `id`, ou de outra partição, a entrada entra.
+    #[test]
+    fn entrada_sem_id_ou_de_outra_particao_entra() {
+        let entradas = vec![
+            json!({"instante": 1, "papeis": {"observacao": "a"}}),
+            entrada("memoria/p1/3", 2),
+        ];
+        assert_eq!(
+            entradas_novas(entradas, Some(&corte("memoria/p0/9", 1))).len(),
+            2
+        );
+    }
+
+    /// C8: a rodada incremental diz que é incremental e leva o corpo das páginas já gravadas; C16: saneado de novo.
+    #[test]
+    fn c8_c16_pedido_incremental_leva_as_paginas_anteriores_saneadas() {
+        let anteriores = [(
+            "notas/x".to_string(),
+            "um fato, password=hunter2".to_string(),
+        )];
+        let pedido = montar_pedido(&RegistroDaSessao {
+            sessao: "s1",
+            projeto: "p",
+            resumo: "# Sessão s1",
+            observacoes: &[],
+            paginas_anteriores: &anteriores,
+            incremental: true,
+        });
+        assert!(pedido.contains("Rodada incremental"), "{pedido}");
+        assert!(
+            pedido.contains("## Páginas já gravadas desta sessão"),
+            "{pedido}"
+        );
+        assert!(pedido.contains("### notas/x"), "{pedido}");
+        assert!(pedido.contains("um fato"), "{pedido}");
+        assert!(!pedido.contains("hunter2"), "{pedido}");
+    }
+
+    /// C1 e C2: só um inteiro maior ou igual a 0 vale; o resto é 0, e o valor volta na configuração.
+    #[test]
+    fn c1_c2_a_cada_observacoes_so_vale_inteiro_nao_negativo() {
+        let lido = |v: Value| {
+            Consolidacao::da_configuracao(&json!({"consolidar": {"a_cada_observacoes": v}}))
+        };
+        assert_eq!(lido(json!(40)).a_cada_observacoes, 40);
+        assert_eq!(lido(json!(0)).a_cada_observacoes, 0);
+        for invalido in [
+            json!(-1),
+            json!("abc"),
+            json!(1.5),
+            json!("40"),
+            json!(null),
+        ] {
+            assert_eq!(lido(invalido.clone()).a_cada_observacoes, 0, "{invalido}");
+        }
+        assert_eq!(
+            Consolidacao::da_configuracao(&json!({})).a_cada_observacoes,
+            0
+        );
+        assert_eq!(
+            lido(json!(40)).para_configuracao()["a_cada_observacoes"],
+            json!(40)
+        );
     }
 }

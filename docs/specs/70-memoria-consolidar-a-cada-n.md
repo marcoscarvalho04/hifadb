@@ -96,10 +96,15 @@ tudo de uma vez.
   tamanho do arquivo, em O(1). Um segundo arquivo guarda a contagem no início da última rodada bem-sucedida. Sessões
   abertas antes desta spec começam em 0 e disparam depois de N observações novas.
 - **O corte do pedido não é a contagem.** A contagem local só decide *quando* disparar. O corte do que entra no pedido
-  é o instante da observação mais nova incluída, gravado no fato `sessao_consolidada` (campo novo, `ate_instante`), que
-  `consolidar.rs` já escreve com `consolidada_em`.
-- **Trava por sessão:** trava de arquivo do sistema, liberada quando o processo termina ou morre, como a do servidor
-  (`servidor.rs`). Uma trava presa por um processo morto não pode bloquear a sessão para sempre.
+  é o instante e o `id` da observação mais nova incluída. **Implementado em arquivo local, e não no fato
+  `sessao_consolidada`:** `<dir>/sessoes/<id>/consolidado.json` guarda `instante`, `id`, a contagem do hook quando a
+  rodada começou e os caminhos das páginas que o consolidador deixou. Mudar o fato exigiria versionar o `dominio.json`
+  de um registro imutável. Se o arquivo se perde, a rodada seguinte lê a sessão inteira: custa mais, e não perde nada.
+- **Arquivos por sessão** (`memoria/src/progresso.rs`): `contagem` (1 byte por observação), `tentativa` (a contagem do
+  último disparo, escrita pelo hook), `consolidado.json` e `consolidando` (a trava).
+- **Trava por sessão:** `File::try_lock` num arquivo da sessão, liberada quando o processo termina ou morre, como a do
+  servidor (`servidor.rs`). Quem toma a trava é o próprio `consolidar`, então vale também para a chamada à mão; o hook
+  só olha se está livre antes de disparar. Uma trava presa por um processo morto não pode bloquear a sessão para sempre.
 - **Onde:** o disparo fica em `hook.rs`, no ponto onde hoje o `SessionEnd` dispara; o pedido incremental, a trava e a
   regra de pendentes ficam em `consolidar.rs`; a leitura de `a_cada_observacoes` e o `estado`, em `diretorio.rs` e
   `main.rs`.
@@ -134,7 +139,7 @@ tudo de uma vez.
 - O corte do pedido é pelo instante do servidor com o filtro `desde`, como proposto (C8).
 
 ## Perguntas em aberto
-- **O custo do `desde` no servidor.** O filtro devolve só as entradas do período (5 de 153), mas não medi o tempo da
+- **O custo do `desde` no servidor** (continua aberto depois da implementação). O filtro devolve só as entradas do período (5 de 153), mas não medi o tempo da
   chamada nem li se a travessia ainda percorre as ligações fora do período. Medir com uma sessão longa antes de fechar
   C14.
 - **A margem de 60 s.** É um palpite sobre o tamanho de um ajuste de relógio comum; ajustar se houver dado melhor.

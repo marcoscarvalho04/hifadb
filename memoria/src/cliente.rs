@@ -144,7 +144,19 @@ pub trait Pedidos {
         tipos: &[&str],
         saltos: u32,
     ) -> Result<Vec<Value>, String> {
-        let pedido = json!({
+        self.atravessar_desde(origens, tipos, saltos, None)
+    }
+
+    /// Como `atravessar`, só com as ligações de `desde` em diante (limite incluído), quando há `desde`: o servidor
+    /// filtra, e a sessão inteira não vem para ser filtrada depois (spec 70).
+    fn atravessar_desde(
+        &self,
+        origens: &[String],
+        tipos: &[&str],
+        saltos: u32,
+        desde: Option<i64>,
+    ) -> Result<Vec<Value>, String> {
+        let mut pedido = json!({
             "origens": origens,
             "proposito": PROPOSITO,
             "saltos": saltos,
@@ -154,6 +166,9 @@ pub trait Pedidos {
             "entidades": 1_000_000,
             "tempo_ms": 5_000,
         });
+        if let Some(desde) = desde {
+            pedido["desde"] = json!(desde);
+        }
         let resposta = self.pedir_json("POST", "/atravessar", Some(&pedido))?;
         Ok(resposta["detalhe"].as_array().cloned().unwrap_or_default())
     }

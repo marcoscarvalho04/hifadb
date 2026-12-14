@@ -20,6 +20,7 @@ mod ignorar;
 mod instalar;
 mod mcp;
 mod modelo;
+mod progresso;
 mod projeto;
 mod resumo;
 mod saneador;
@@ -215,7 +216,7 @@ fn consolidar(diretorio: &Diretorio, argumentos: &[String]) -> ExitCode {
             }
         };
     }
-    let pendentes = match consolidar::pendentes(&cliente) {
+    let pendentes = match consolidar::pendentes(&cliente, diretorio) {
         Ok(pendentes) => pendentes,
         Err(e) => {
             eprintln!("{e}");
@@ -333,7 +334,9 @@ fn ler_estado(diretorio: &Diretorio) -> io::Result<Value> {
         "paginas_arquivadas": marcadas("pagina", "arquivada")?,
         "sessoes_esquecidas": marcadas("sessao", "esquecida")?,
         "consolidacao": {
-            "pendentes": consolidar::pendentes(&cliente).map_err(io::Error::other)?.len(),
+            "pendentes": consolidar::pendentes(&cliente, diretorio).map_err(io::Error::other)?.len(),
+            "em_andamento": progresso::sessoes_em_andamento(diretorio),
+            "a_cada_observacoes": diretorio.consolidacao().a_cada_observacoes,
             "ultima_falha": consolidar::ultima_falha(diretorio),
         },
         "atraso": atraso,
