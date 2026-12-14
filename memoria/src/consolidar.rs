@@ -500,8 +500,9 @@ pub fn consolidar_sessao(
     cliente: &Cliente,
     diretorio: &Diretorio,
     sessao: &str,
+    modo: Modo,
 ) -> Result<Consolidada, String> {
-    let consolidada = consolidar(cliente, diretorio, sessao);
+    let consolidada = consolidar(cliente, diretorio, sessao, modo);
     if let Err(erro) = &consolidada
         && !erro.starts_with(OCUPADA)
     {
@@ -510,10 +511,20 @@ pub fn consolidar_sessao(
     consolidada
 }
 
+/// Como uma rodada manual ou final difere da periódica.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Modo {
+    /// `--tudo`: ignora o corte e relê a sessão inteira, como a primeira rodada.
+    pub tudo: bool,
+    /// `--esperar`: se há rodada em andamento, espera por ela em vez de sair; é a rodada final do `SessionEnd`.
+    pub esperar: bool,
+}
+
 fn consolidar(
     cliente: &Cliente,
     diretorio: &Diretorio,
     sessao: &str,
+    modo: Modo,
 ) -> Result<Consolidada, String> {
     let configuracao = diretorio.consolidacao();
     let executor = Executor::de_nome(&configuracao.executor)?;
@@ -539,12 +550,16 @@ fn consolidar(
     // Uma consolidação por sessão: a trava vale enquanto `_trava` vive, e o sistema a solta se o processo morre.
     let progresso = Progresso::da_sessao(diretorio, &sessao);
     let Some(_trava) = progresso
-        .travar()
+        .travar(modo.esperar)
         .map_err(|e| format!("a trava da sessão {sessao} não abriu: {e}"))?
     else {
         return Err(format!("{OCUPADA}: {sessao}"));
     };
-    let anterior = progresso.consolidado();
+    let anterior = if modo.tudo {
+        None
+    } else {
+        progresso.consolidado()
+    };
     // A contagem do hook quando a rodada começa: o que chegar depois fica para a próxima.
     let contagem_inicial = progresso.contagem();
     let resumo = resumo_da_sessao(cliente, &projeto, &sessao)?;
@@ -627,8 +642,9 @@ fn consolidar(
             deixadas.push(caminho.clone());
         }
     }
-    let (instante, id) = lidas
-        .ate
+    // Leitura cortada pelo servidor: o corte fica onde estava, para o que ficou de fora ser lido depois.
+    let novo_corte = if lidas.cortada { None } else { lidas.ate };
+    let (instante, id) = novo_corte
         .or_else(|| anterior.as_ref().map(|a| (a.instante, a.id.clone())))
         .unzip();
     if let (Some(instante), Some(id)) = (instante, id)
@@ -659,11 +675,18 @@ fn resumo_da_sessao(cliente: &Cliente, projeto: &str, sessao: &str) -> Result<St
     Ok(resumo::juntar(&corpo, trechos.as_deref()))
 }
 
+/// O `desde` que a travessia leva: o instante do corte recuado pela margem do relógio (C17). Sem corte, a sessão toda.
+fn desde_do_corte(corte: Option<&Consolidado>) -> Option<i64> {
+    corte.map(|c| c.instante - MARGEM_DO_RELOGIO_MS)
+}
+
 /// O que uma rodada lê da sessão.
 struct Lidas {
     observacoes: Vec<ObservacaoLida>,
     /// O instante e o `id` da observação mais nova lida: o corte da rodada seguinte.
     ate: Option<(i64, String)>,
+    /// O servidor cortou a travessia: o que ficou de fora não foi lido, então o corte não pode avançar (spec 70, C3).
+    cortada: bool,
 }
 
 /// Das entradas da travessia, as que o corte ainda não cobre: as de `id` maior que o dele na mesma partição. O servidor
@@ -692,11 +715,11 @@ fn observacoes_da_sessao(
     titular: &str,
     corte: Option<&Consolidado>,
 ) -> Result<Lidas, String> {
-    let todas = cliente.atravessar_desde(
+    let (todas, cortada) = cliente.atravessar_desde(
         &[titular.to_string()],
         &["observacao_registrada"],
         1,
-        corte.map(|c| c.instante - MARGEM_DO_RELOGIO_MS),
+        desde_do_corte(corte),
     )?;
     let da_sessao = todas
         .into_iter()
@@ -726,7 +749,16 @@ fn observacoes_da_sessao(
             texto,
         });
     }
-    Ok(Lidas { observacoes, ate })
+    if cortada {
+        eprintln!(
+            "memoria consolidar: o servidor cortou a leitura da sessão; o corte não avança, e a próxima rodada lê de novo"
+        );
+    }
+    Ok(Lidas {
+        observacoes,
+        ate,
+        cortada,
+    })
 }
 
 /// Os corpos de agora das páginas que as rodadas anteriores deixaram. Uma página que sumiu fica de fora.
@@ -807,10 +839,18 @@ pub fn ultima_falha(diretorio: &Diretorio) -> Value {
 }
 
 /// `memoria consolidar --sessao <id>` desligado do terminal: o hook sai no prazo dele, e o executor leva minutos.
-pub fn disparar_em_segundo_plano(diretorio: &Diretorio, sessao: &str) -> io::Result<()> {
+/// Com `esperar`, o filho espera a rodada que já corre em vez de sair (rodada final).
+pub fn disparar_em_segundo_plano(
+    diretorio: &Diretorio,
+    sessao: &str,
+    esperar: bool,
+) -> io::Result<()> {
     let mut comando = Command::new(std::env::current_exe()?);
+    comando.args(["consolidar", "--sessao", sessao]);
+    if esperar {
+        comando.arg("--esperar");
+    }
     comando
-        .args(["consolidar", "--sessao", sessao])
         .env("MEMORIA_DIR", &diretorio.raiz)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -829,6 +869,19 @@ fn agora() -> i64 {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    /// C17: o `desde` é o instante do corte menos 60 s, e sem corte não há `desde`.
+    #[test]
+    fn c17_desde_e_o_corte_recuado_pela_margem() {
+        let corte = Consolidado {
+            instante: 1_000_000,
+            id: "memoria/p0/9".into(),
+            contagem: 3,
+            paginas: Vec::new(),
+        };
+        assert_eq!(desde_do_corte(Some(&corte)), Some(940_000));
+        assert_eq!(desde_do_corte(None), None);
+    }
 
     fn envelope(resultado: &str) -> String {
         json!({"type": "result", "subtype": "success", "is_error": false, "result": resultado})

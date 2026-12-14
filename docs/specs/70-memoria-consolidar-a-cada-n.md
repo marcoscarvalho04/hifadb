@@ -51,7 +51,8 @@ tudo de uma vez.
 - [ ] **C2** `[confiabilidade]` — Um valor que não é inteiro maior ou igual a 0 (`-1`, `"abc"`, `1.5`) é tratado como
   `0`, e `memoria estado` mostra o valor efetivo.
 - [ ] **C3** `[dominio]` — Conta uma observação por `UserPromptSubmit`, `PostToolUse` e `PreCompact`. `SessionStart` e
-  `SessionEnd` não contam.
+  `SessionEnd` não contam. Só conta o que o servidor aceitou: o evento que foi para a fila conta quando a fila drena.
+  Se o servidor cortar a travessia (`interrompida` ou `acontecimentos_cortados`), o corte não avança.
 - [ ] **C4** `[dominio]` — Com N maior que 0, quando a sessão acumula N observações desde o último corte (ou desde o
   início, se nunca foi consolidada), o hook dispara `memoria consolidar --sessao <id>` em segundo plano, em processo
   destacado, sem passar do prazo atual do hook.
@@ -75,6 +76,9 @@ tudo de uma vez.
 - [ ] **C11** `[dominio]` — Uma sessão encerrada que já foi consolidada no meio, mas tem observações posteriores ao
   corte, volta a ser pendente: `memoria consolidar --pendentes` a inclui. Sem observações novas, não é pendente. No
   `SessionEnd`, com `consolidar.automatico = true`, a rodada final só é disparada se há observações novas.
+  Uma sessão consolidada antes desta spec, sem o progresso local (`consolidado.json`), não volta a ser pendente: sem
+  corte não há como saber o que é novo (regra deliberada; o `SessionEnd` já a trata como "nunca consolidada" e roda).
+  A rodada final espera a rodada em andamento da sessão (`--esperar`) em vez de sumir; a periódica só pula.
 - [ ] **C12** `[confiabilidade]` — Uma falha do disparo ou da consolidação não derruba o hook: ele sai com código 0, a
   falha vai para `ultima_falha` com o id da sessão, e o evento é gravado normalmente.
 - [ ] **C13** `[observabilidade]` — `memoria estado` mostra `consolidacao.em_andamento` (quantas sessões têm uma
@@ -129,6 +133,14 @@ tudo de uma vez.
 4. `memoria/src/diretorio.rs` e `memoria/src/main.rs`: `a_cada_observacoes` (C1, C2) e o `estado` (C13).
 5. `memoria/tests/consolidar.rs` e `memoria/tests/captura.rs`: C3 a C16 com o executor falso.
 6. `docs/ROTEIRO.md`: a linha da spec 70.
+
+## Ajustes depois do veredito (2026-12-14)
+- Corte não avança sobre travessia cortada pelo servidor; a rodada final espera a em andamento; a contagem só vale
+  depois da entrega ao servidor, e a fila drenada conta; `travar` tenta 3 vezes antes de dar ocupada.
+- `memoria consolidar --sessao <id> --tudo` ignora o corte e relê a sessão inteira (a repetida, sem ele, é incremental).
+- `--esperar` é opção interna do disparo do `SessionEnd`.
+- O disparo corre mais rápido que o índice: a observação que disparou a rodada pode não estar na leitura dela e entra na
+  seguinte (o `id` passa do corte). Não se perde e não se repete; o teste C4 afirma isso, não que ela esteja na primeira.
 
 ## Decisões do Marcos (2026-12-14)
 - O padrão do código é `0`: só consolida no fim. O valor dele é **40**.

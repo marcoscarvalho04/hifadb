@@ -16,6 +16,9 @@ use crate::diretorio::{Diretorio, gravar_privado};
 
 /// O quanto o corte recua ao pedir ao servidor: o relógio dele é o de parede e pode voltar. As observações que voltam
 /// por causa da margem e já foram consolidadas são descartadas pelo `id`.
+const TENTATIVAS_DA_TRAVA: u32 = 3;
+const INTERVALO_DA_TRAVA: std::time::Duration = std::time::Duration::from_millis(50);
+
 pub const MARGEM_DO_RELOGIO_MS: i64 = 60_000;
 
 /// Até onde a última consolidação bem-sucedida de uma sessão leu.
@@ -147,19 +150,33 @@ impl Progresso {
         Some(self.contagem() > consolidado.contagem)
     }
 
-    /// Toma a trava da sessão. `None` quando outra consolidação já a tem. A trava vale enquanto o `File` vive.
-    pub fn travar(&self) -> io::Result<Option<File>> {
+    /// Toma a trava da sessão. A trava vale enquanto o `File` vive.
+    /// - `esperar`: bloqueia até a rodada em andamento terminar; é a rodada final do `SessionEnd`, que não pode sumir.
+    /// - sem `esperar`: tenta algumas vezes e dá `None` se outra consolidação a tem; as tentativas cobrem o instante
+    ///   em que `em_andamento` ou `sessoes_em_andamento` seguram a trava só para olhar.
+    pub fn travar(&self, esperar: bool) -> io::Result<Option<File>> {
         fs::create_dir_all(&self.pasta)?;
         let arquivo = OpenOptions::new()
             .create(true)
             .truncate(false)
             .write(true)
             .open(self.trava_arquivo())?;
-        match arquivo.try_lock() {
-            Ok(()) => Ok(Some(arquivo)),
-            Err(fs::TryLockError::WouldBlock) => Ok(None),
-            Err(fs::TryLockError::Error(e)) => Err(e),
+        if esperar {
+            arquivo.lock()?;
+            return Ok(Some(arquivo));
         }
+        for tentativa in 0..TENTATIVAS_DA_TRAVA {
+            match arquivo.try_lock() {
+                Ok(()) => return Ok(Some(arquivo)),
+                Err(fs::TryLockError::WouldBlock) => {
+                    if tentativa + 1 < TENTATIVAS_DA_TRAVA {
+                        std::thread::sleep(INTERVALO_DA_TRAVA);
+                    }
+                }
+                Err(fs::TryLockError::Error(e)) => return Err(e),
+            }
+        }
+        Ok(None)
     }
 
     /// Alguma consolidação desta sessão está rodando agora. Sem arquivo, não está.
@@ -252,13 +269,40 @@ mod testes {
     fn c6_uma_trava_por_sessao() {
         let p = progresso("trava");
         assert!(!p.em_andamento());
-        let primeira = p.travar().unwrap();
+        let primeira = p.travar(false).unwrap();
         assert!(primeira.is_some());
         assert!(p.em_andamento());
-        assert!(p.travar().unwrap().is_none());
+        assert!(p.travar(false).unwrap().is_none());
+        assert!(p.em_andamento());
         drop(primeira);
         assert!(!p.em_andamento());
-        assert!(p.travar().unwrap().is_some());
+        assert!(p.travar(false).unwrap().is_some());
+    }
+
+    /// A rodada final espera a em andamento; a periódica tolera quem só olha a trava e desiste de quem a segura.
+    #[test]
+    fn c6_c11_travar_esperando_e_travar_com_tentativas() {
+        let p = progresso("trava-espera");
+        let segura = p.travar(false).unwrap().unwrap();
+        let solta = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            drop(segura);
+        });
+        let inicio = std::time::Instant::now();
+        let esperada = p.travar(true).unwrap();
+        assert!(esperada.is_some());
+        assert!(inicio.elapsed() >= std::time::Duration::from_millis(200));
+        solta.join().unwrap();
+        drop(esperada);
+
+        // Quem só olha segura a trava por um instante: as tentativas passam por ele.
+        let olhando = p.travar(false).unwrap().unwrap();
+        let solta = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            drop(olhando);
+        });
+        assert!(p.travar(false).unwrap().is_some());
+        solta.join().unwrap();
     }
 
     #[test]

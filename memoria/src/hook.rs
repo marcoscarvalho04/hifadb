@@ -208,6 +208,16 @@ fn agora() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
+/// Os eventos que viram `observacao_registrada` no servidor, os que a contagem da spec 70 conta.
+fn e_observacao(evento: &Evento) -> bool {
+    matches!(
+        evento.conteudo,
+        Conteudo::UserPromptSubmit { .. }
+            | Conteudo::PostToolUse { .. }
+            | Conteudo::PreCompact { .. }
+    )
+}
+
 /// Conta a observação e dispara a consolidação em segundo plano quando chega a hora (spec 70). Nada aqui espera o
 /// servidor: a contagem é o tamanho de um arquivo, e uma falha não impede o hook de sair no prazo.
 ///
@@ -218,17 +228,18 @@ fn agora() -> i64 {
 fn consolidar_se_for_a_hora(diretorio: &Diretorio, evento: &Evento, entregue: bool) {
     let progresso = Progresso::da_sessao(diretorio, &evento.sessao);
     let configuracao = diretorio.consolidacao();
-    let observacao = matches!(
-        evento.conteudo,
-        Conteudo::UserPromptSubmit { .. }
-            | Conteudo::PostToolUse { .. }
-            | Conteudo::PreCompact { .. }
-    );
-    if observacao && let Err(e) = progresso.contar_observacao() {
+    let observacao = e_observacao(evento);
+    // Só conta o que o servidor aceitou: o evento que foi para a fila conta quando a fila drena (`drenar`), e a
+    // consolidação nunca espera por uma observação que o servidor ainda não tem.
+    if observacao
+        && entregue
+        && let Err(e) = progresso.contar_observacao()
+    {
         eprintln!("memoria hook: a contagem de observações falhou: {e}");
         return;
     }
-    let hora = if matches!(evento.conteudo, Conteudo::SessionEnd { .. }) {
+    let final_da_sessao = matches!(evento.conteudo, Conteudo::SessionEnd { .. });
+    let hora = if final_da_sessao {
         configuracao.automatico && progresso.tem_observacoes_novas() != Some(false)
     } else {
         observacao
@@ -242,7 +253,9 @@ fn consolidar_se_for_a_hora(diretorio: &Diretorio, evento: &Evento, entregue: bo
     if let Err(e) = progresso.marcar_tentativa(progresso.contagem()) {
         eprintln!("memoria hook: a tentativa não ficou marcada: {e}");
     }
-    if let Err(e) = consolidar::disparar_em_segundo_plano(diretorio, &evento.sessao) {
+    if let Err(e) =
+        consolidar::disparar_em_segundo_plano(diretorio, &evento.sessao, final_da_sessao)
+    {
         eprintln!("memoria hook: a consolidação automática não foi disparada: {e}");
     }
 }
@@ -355,6 +368,12 @@ pub fn drenar(diretorio: &Diretorio, cliente: &Cliente) -> io::Result<Drenagem> 
                 Ok(()) => {
                     fs::remove_file(&arquivo)?;
                     drenagem.aplicados += 1;
+                    if e_observacao(&evento)
+                        && let Err(e) =
+                            Progresso::da_sessao(diretorio, &evento.sessao).contar_observacao()
+                    {
+                        eprintln!("memoria hook: a contagem de observações falhou: {e}");
+                    }
                 }
                 Err(Falha::Recusada(_)) => {
                     por_de_lado(&arquivo)?;

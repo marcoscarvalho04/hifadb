@@ -44,7 +44,7 @@ use ferramentas::Contexto;
 use servidor::Falha;
 
 const USO: &str = "uso: memoria <servir | estado | mcp | hook | varrer | esquecer --sessao <id> | esquecer --projeto <id> \
-| instalar [--codex] [--mcp [--sim]] [--hooks] | desinstalar [--codex] | modelo baixar | consolidar --sessao <id> | consolidar --pendentes>";
+| instalar [--codex] [--mcp [--sim]] [--hooks] | desinstalar [--codex] | modelo baixar | consolidar --sessao <id> [--tudo] | consolidar --pendentes>";
 
 /// O agente de cada escrita até o cliente MCP dizer o próprio nome no `initialize`.
 const AGENTE_DESCONHECIDO: &str = "desconhecido";
@@ -192,8 +192,21 @@ fn esquecer(diretorio: &Diretorio, argumentos: &[String]) -> ExitCode {
 
 fn consolidar(diretorio: &Diretorio, argumentos: &[String]) -> ExitCode {
     let argumentos: Vec<&str> = argumentos.iter().map(String::as_str).collect();
+    let mut modo = consolidar::Modo::default();
     let sessao = match argumentos.as_slice() {
-        ["--sessao", id] if !id.trim().is_empty() => Some(*id),
+        ["--sessao", id, opcoes @ ..] if !id.trim().is_empty() => {
+            for opcao in opcoes {
+                match *opcao {
+                    "--tudo" => modo.tudo = true,
+                    "--esperar" => modo.esperar = true,
+                    _ => {
+                        eprintln!("{USO}");
+                        return ExitCode::from(2);
+                    }
+                }
+            }
+            Some(*id)
+        }
         ["--pendentes"] => None,
         _ => {
             eprintln!("{USO}");
@@ -208,7 +221,7 @@ fn consolidar(diretorio: &Diretorio, argumentos: &[String]) -> ExitCode {
         }
     };
     if let Some(sessao) = sessao {
-        return match consolidar::consolidar_sessao(&cliente, diretorio, sessao) {
+        return match consolidar::consolidar_sessao(&cliente, diretorio, sessao, modo) {
             Ok(consolidada) => imprimir(&consolidada.json()),
             Err(e) => {
                 eprintln!("{e}");
@@ -227,7 +240,12 @@ fn consolidar(diretorio: &Diretorio, argumentos: &[String]) -> ExitCode {
     let mut consolidadas = Vec::new();
     let mut falhas = Vec::new();
     for sessao in pendentes {
-        match consolidar::consolidar_sessao(&cliente, diretorio, &sessao) {
+        match consolidar::consolidar_sessao(
+            &cliente,
+            diretorio,
+            &sessao,
+            consolidar::Modo::default(),
+        ) {
             Ok(consolidada) => consolidadas.push(consolidada.json()),
             Err(erro) => falhas.push(json!({"sessao": sessao, "erro": erro})),
         }
