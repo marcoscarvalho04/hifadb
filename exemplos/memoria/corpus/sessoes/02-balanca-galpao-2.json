@@ -1,0 +1,8 @@
+[
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000002", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000002.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "SessionStart", "source": "startup"},
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000002", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000002.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "UserPromptSubmit", "prompt": "a balança do galpão 2 está mandando peso de 48 toneladas, o que houve?"},
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000002", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000002.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "PostToolUse", "tool_name": "Grep", "tool_input": {"pattern": "baud", "path": "/trabalho/vindima/coletor"}, "tool_response": {}, "tool_use_id": "toolu_01"},
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000002", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000002.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "PostToolUse", "tool_name": "Edit", "tool_input": {"file_path": "/trabalho/vindima/coletor/serial.py", "old_string": "9600", "new_string": "4800"}, "tool_response": {}, "tool_use_id": "toolu_02"},
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000002", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000002.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "UserPromptSubmit", "prompt": "fixa o baud em 4800 para o galpão 2"},
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000002", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000002.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "SessionEnd", "reason": "prompt_input_exit"}
+]

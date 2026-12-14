@@ -1,0 +1,8 @@
+[
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000009", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000009.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "SessionStart", "source": "startup"},
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000009", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000009.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "UserPromptSubmit", "prompt": "o tanque T-2-04 está marcando temperatura alta demais"},
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000009", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000009.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "PostToolUse", "tool_name": "Grep", "tool_input": {"pattern": "T-2-04", "path": "/trabalho/vindima/coletor"}, "tool_response": {}, "tool_use_id": "toolu_01"},
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000009", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000009.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "PostToolUse", "tool_name": "Edit", "tool_input": {"file_path": "/trabalho/vindima/coletor/temperatura.py", "old_string": "CORRECOES = {}", "new_string": "CORRECOES = {'T-2-04': -1.5}"}, "tool_response": {}, "tool_use_id": "toolu_02"},
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000009", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000009.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "UserPromptSubmit", "prompt": "aplica a correção de -1,5 no coletor"},
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000009", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000009.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "SessionEnd", "reason": "prompt_input_exit"}
+]

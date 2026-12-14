@@ -1,0 +1,152 @@
+[
+  {
+    "id": "m01",
+    "texto": "Em que porta o PostgreSQL do Vindima escuta?",
+    "pagina": "decisoes/banco-de-dados",
+    "gabarito": {"valores": ["6543"]}
+  },
+  {
+    "id": "m02",
+    "texto": "Em que assunto do NATS o coletor publica cada leitura do pesador?",
+    "pagina": "decisoes/fila-de-mensagens",
+    "gabarito": {"valores": ["balanca.pesagem.v2"]}
+  },
+  {
+    "id": "m03",
+    "texto": "Abaixo de que teor de açúcar uma uva tinta é devolvida ao produtor?",
+    "pagina": "regras/brix-minimo",
+    "gabarito": {"valores": ["19,5", "19.5"]}
+  },
+  {
+    "id": "m04",
+    "texto": "Qual velocidade de comunicação o equipamento de pesagem do galpão 2 exige?",
+    "pagina": "armadilhas/balanca-serial",
+    "gabarito": {"valores": ["4800"]}
+  },
+  {
+    "id": "m05",
+    "texto": "Que opção do comando trava os valores por quilo quando o ano de colheita é encerrado?",
+    "pagina": "procedimentos/fechamento-safra",
+    "gabarito": {"valores": ["--congelar-precos", "congelar-precos"]}
+  },
+  {
+    "id": "m06",
+    "texto": "Que percentual do valor da uva o cooperado recebe no ato da entrega?",
+    "pagina": "decisoes/pagamento-produtores",
+    "gabarito": {"valores": ["40%", "40 %", "40 por cento"]}
+  },
+  {
+    "id": "m07",
+    "texto": "Quem é a enóloga-chefe?",
+    "pagina": "notas/contatos",
+    "gabarito": {"trechos": ["Ivone Tasca"]}
+  },
+  {
+    "id": "m08",
+    "texto": "Em que arquivo foi corrigido o defeito das cargas pesadas à noite que apareciam com a data do dia seguinte?",
+    "pagina": "armadilhas/fuso-horario",
+    "gabarito": {"valores": ["ingestao/relogio.py", "relogio.py"]}
+  },
+  {
+    "id": "m09",
+    "texto": "Por quantos minutos vale a senha temporária enviada ao produtor para entrar no aplicativo?",
+    "pagina": "decisoes/autenticacao",
+    "gabarito": {"valores": ["7", "sete"]}
+  },
+  {
+    "id": "m10",
+    "texto": "Qual é o nome da única máquina de produção onde a aplicação é publicada?",
+    "pagina": "procedimentos/deploy",
+    "gabarito": {"valores": ["socorro-app-02"]}
+  },
+  {
+    "id": "m11",
+    "texto": "Qual modo de arredondamento do Decimal o cálculo do pagamento usa?",
+    "pagina": "armadilhas/arredondamento",
+    "gabarito": {"valores": ["ROUND_HALF_EVEN"]}
+  },
+  {
+    "id": "m12",
+    "texto": "Que biblioteca gera os romaneios e os extratos impressos?",
+    "pagina": "decisoes/relatorios-pdf",
+    "gabarito": {"valores": ["WeasyPrint"]}
+  },
+  {
+    "id": "m13",
+    "texto": "Qual é o código da tabela que paga a uva que vai para suco?",
+    "pagina": "notas/variedades",
+    "gabarito": {"valores": ["TAB-ISA"]}
+  },
+  {
+    "id": "m14",
+    "texto": "A partir de quantos quilos uma entrega sai em duas notas?",
+    "pagina": "regras/limite-de-carga",
+    "gabarito": {"valores": ["14.500", "14500", "14 500", "14,5 mil"]}
+  },
+  {
+    "id": "m15",
+    "texto": "Por quantos dias as cópias de segurança diárias ficam no disco externo?",
+    "pagina": "procedimentos/backup",
+    "gabarito": {"valores": ["35"]}
+  },
+  {
+    "id": "m16",
+    "texto": "Em que dia e mês vence o certificado A1 das notas fiscais?",
+    "pagina": "armadilhas/certificado-nfe",
+    "gabarito": {"valores": ["18 de março", "18/03", "18/3"]}
+  },
+  {
+    "id": "m17",
+    "texto": "Qual porcentagem de cachos estragados na amostra faz a entrega ser rejeitada inteira?",
+    "pagina": "regras/sanidade",
+    "gabarito": {"valores": ["8%", "8 %", "8 por cento"]}
+  },
+  {
+    "id": "m18",
+    "texto": "Em que dia da semana os medidores de açúcar são aferidos?",
+    "pagina": "procedimentos/calibracao",
+    "gabarito": {"valores": ["segunda", "segunda-feira", "segundas"]}
+  },
+  {
+    "id": "m19",
+    "texto": "Quantas horas o nobreak segura o computador do sistema sem energia?",
+    "pagina": "decisoes/hospedagem",
+    "gabarito": {"valores": ["3", "três"]}
+  },
+  {
+    "id": "m20",
+    "texto": "Qual acréscimo sobre o preço base recebe a uva com mais de 22 graus de açúcar?",
+    "pagina": "regras/precos",
+    "gabarito": {"valores": ["12%", "12 %", "12 por cento"]}
+  },
+  {
+    "id": "m21",
+    "texto": "Que codificação faz a planilha aberta pela tesouraria mostrar os acentos certos?",
+    "pagina": "armadilhas/excel-exportacao",
+    "gabarito": {"valores": ["utf-8-sig"]}
+  },
+  {
+    "id": "m22",
+    "texto": "De que empresa a cooperativa compra o fermento?",
+    "pagina": "notas/fornecedores",
+    "gabarito": {"trechos": ["Enoquímica Serrana"]}
+  },
+  {
+    "id": "m23",
+    "texto": "Qual tanque tem o termômetro que marca a mais?",
+    "pagina": "armadilhas/temperatura-sensor",
+    "gabarito": {"valores": ["T-2-04"]}
+  },
+  {
+    "id": "m24",
+    "texto": "Quantas aprovações exige uma mudança no módulo que calcula quanto cada produtor recebe?",
+    "pagina": "regras/revisao-de-codigo",
+    "gabarito": {"valores": ["2", "duas"]}
+  },
+  {
+    "id": "m25",
+    "texto": "Em que porta sobe o servidor de desenvolvimento do make dev?",
+    "pagina": "procedimentos/rodar-local",
+    "gabarito": {"valores": ["8087"]}
+  }
+]

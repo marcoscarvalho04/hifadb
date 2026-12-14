@@ -1,0 +1,8 @@
+[
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000006", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000006.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "SessionStart", "source": "startup"},
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000006", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000006.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "UserPromptSubmit", "prompt": "os produtores não estão recebendo o SMS com a senha"},
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000006", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000006.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "PostToolUse", "tool_name": "Read", "tool_input": {"file_path": "/trabalho/vindima/app_produtor/sms.py"}, "tool_response": {}, "tool_use_id": "toolu_01"},
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000006", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000006.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "PostToolUse", "tool_name": "Edit", "tool_input": {"file_path": "/trabalho/vindima/app_produtor/sms.py", "old_string": "texto + link", "new_string": "texto"}, "tool_response": {}, "tool_use_id": "toolu_02"},
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000006", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000006.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "UserPromptSubmit", "prompt": "tira o link da mensagem e manda só os números"},
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000006", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000006.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "SessionEnd", "reason": "prompt_input_exit"}
+]

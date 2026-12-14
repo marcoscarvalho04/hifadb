@@ -1,0 +1,8 @@
+[
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000007", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000007.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "SessionStart", "source": "startup"},
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000007", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000007.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "UserPromptSubmit", "prompt": "a tesouraria reclamou que o CSV abre com acento errado no Excel"},
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000007", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000007.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "PostToolUse", "tool_name": "Edit", "tool_input": {"file_path": "/trabalho/vindima/relatorios/exportar.py", "old_string": "encoding='utf-8'", "new_string": "encoding='utf-8-sig'"}, "tool_response": {}, "tool_use_id": "toolu_01"},
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000007", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000007.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": {"command": "pytest tests/test_exportar.py"}, "tool_response": {}, "tool_use_id": "toolu_02"},
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000007", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000007.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "UserPromptSubmit", "prompt": "grava com utf-8-sig"},
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000007", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000007.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "SessionEnd", "reason": "prompt_input_exit"}
+]

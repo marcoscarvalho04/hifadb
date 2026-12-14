@@ -1,0 +1,8 @@
+[
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000005", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000005.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "SessionStart", "source": "startup"},
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000005", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000005.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "UserPromptSubmit", "prompt": "o PDF do romaneio saiu com quadrados no lugar dos acentos em produção"},
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000005", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000005.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "PostToolUse", "tool_name": "Read", "tool_input": {"file_path": "/trabalho/vindima/Dockerfile"}, "tool_response": {}, "tool_use_id": "toolu_01"},
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000005", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000005.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "PostToolUse", "tool_name": "Edit", "tool_input": {"file_path": "/trabalho/vindima/Dockerfile", "old_string": "apt-get install -y", "new_string": "apt-get install -y fonts-dejavu-core"}, "tool_response": {}, "tool_use_id": "toolu_02"},
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000005", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000005.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "UserPromptSubmit", "prompt": "adiciona fonts-dejavu-core no Dockerfile"},
+  {"session_id": "a1f0c3d2-1111-4a00-9000-000000000005", "transcript_path": "/trabalho/.claude/a1f0c3d2-1111-4a00-9000-000000000005.jsonl", "cwd": "/trabalho/vindima", "hook_event_name": "SessionEnd", "reason": "prompt_input_exit"}
+]
