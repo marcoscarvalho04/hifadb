@@ -68,19 +68,27 @@ impl Ambiente {
         self.servidores.last_mut().unwrap()
     }
 
-    /// Espera o `servidor.json` do processo `pid` aparecer.
-    fn anuncio(&self, pid: u32) -> Value {
+    /// Espera o `servidor.json` do processo `pid` aparecer. Se o processo sai antes, o prazo não é esperado à toa:
+    /// a falha diz como ele saiu e o que deixou no `servidor.log`.
+    fn anuncio(&mut self, pid: u32) -> Value {
         let prazo = Instant::now() + Duration::from_secs(20);
-        while Instant::now() < prazo {
+        let mut saida = None;
+        while Instant::now() < prazo && saida.is_none() {
             if let Ok(texto) = fs::read(self.raiz.join("servidor.json"))
                 && let Ok(anuncio) = serde_json::from_slice::<Value>(&texto)
                 && anuncio["pid"] == json!(pid)
             {
                 return anuncio;
             }
+            saida = self
+                .servidores
+                .iter_mut()
+                .find(|filho| filho.id() == pid)
+                .and_then(|filho| filho.try_wait().unwrap());
             thread::sleep(Duration::from_millis(20));
         }
-        panic!("o servidor {pid} não se anunciou");
+        let log = fs::read_to_string(self.raiz.join("servidor.log")).unwrap_or_default();
+        panic!("o servidor {pid} não se anunciou (saída: {saida:?}); servidor.log:\n{log}");
     }
 
     fn token(&self) -> String {

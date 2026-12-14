@@ -4,7 +4,7 @@
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Write};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use porta::Porta;
 use serde::{Deserialize, Serialize};
@@ -79,6 +79,7 @@ pub fn servir(diretorio: &Diretorio) -> Result<(), Falha> {
         &diretorio.servidor(),
         &serde_json::to_vec(&anuncio).map_err(io::Error::other)?,
     )?;
+    let anunciado = Instant::now();
     registrar(
         diretorio,
         &format!(
@@ -91,7 +92,9 @@ pub fn servir(diretorio: &Diretorio) -> Result<(), Falha> {
         if sinal::recebido() {
             break "pedido de encerrar";
         }
-        if porta.ociosa_ha() >= ociosidade {
+        // A ociosidade conta do anúncio em diante: antes dele ninguém podia achar o servidor, e uma partida lenta
+        // (drenar a fila, o `sync` do anúncio) não pode fazê-lo encerrar logo depois de anunciar.
+        if porta.ociosa_ha().min(anunciado.elapsed()) >= ociosidade {
             break "ociosidade";
         }
         thread::sleep(VOLTA);
