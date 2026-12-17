@@ -144,18 +144,26 @@ pub trait Pedidos {
         tipos: &[&str],
         saltos: u32,
     ) -> Result<Vec<Value>, String> {
-        let pedido = json!({
-            "origens": origens,
-            "proposito": PROPOSITO,
-            "saltos": saltos,
-            "tipos": tipos,
-            "detalhe": true,
-            "acontecimentos": 1_000_000,
-            "entidades": 1_000_000,
-            "tempo_ms": 5_000,
-        });
+        self.atravessar_desde(origens, tipos, saltos, None)
+            .map(|(entradas, _)| entradas)
+    }
+
+    /// Como `atravessar`, só com as ligações de `desde` em diante (limite incluído), quando há `desde`: o servidor
+    /// filtra, e a sessão inteira não vem para ser filtrada depois (spec 70). O segundo valor diz se o servidor cortou a
+    /// travessia (`interrompida` ou `acontecimentos_cortados`): quem avança um corte sobre ela perderia o que ficou de fora.
+    fn atravessar_desde(
+        &self,
+        origens: &[String],
+        tipos: &[&str],
+        saltos: u32,
+        desde: Option<i64>,
+    ) -> Result<(Vec<Value>, bool), String> {
+        let pedido = pedido_de_travessia(origens, tipos, saltos, desde);
         let resposta = self.pedir_json("POST", "/atravessar", Some(&pedido))?;
-        Ok(resposta["detalhe"].as_array().cloned().unwrap_or_default())
+        Ok((
+            resposta["detalhe"].as_array().cloned().unwrap_or_default(),
+            travessia_cortada(&resposta),
+        ))
     }
 
     /// A entrada do acontecimento que deu o valor vigente da relação, ou nulo.
@@ -270,4 +278,56 @@ pub(crate) fn desligar_do_terminal(comando: &mut Command) {
     use std::os::windows::process::CommandExt;
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     comando.creation_flags(DETACHED_PROCESS);
+}
+
+/// O corpo de `/atravessar`: `desde` só entra quando há.
+fn pedido_de_travessia(
+    origens: &[String],
+    tipos: &[&str],
+    saltos: u32,
+    desde: Option<i64>,
+) -> Value {
+    let mut pedido = json!({
+        "origens": origens,
+        "proposito": PROPOSITO,
+        "saltos": saltos,
+        "tipos": tipos,
+        "detalhe": true,
+        "acontecimentos": 1_000_000,
+        "entidades": 1_000_000,
+        "tempo_ms": 5_000,
+    });
+    if let Some(desde) = desde {
+        pedido["desde"] = json!(desde);
+    }
+    pedido
+}
+
+/// Se a resposta de `/atravessar` diz que o servidor parou antes de ler tudo.
+pub(crate) fn travessia_cortada(resposta: &Value) -> bool {
+    !resposta["interrompida"].is_null() || resposta["acontecimentos_cortados"] == json!(true)
+}
+
+#[cfg(test)]
+mod testes_da_travessia {
+    use super::*;
+
+    #[test]
+    fn pedido_leva_desde_so_quando_ha() {
+        let origens = ["sessao:s1".to_string()];
+        let sem = pedido_de_travessia(&origens, &["observacao_registrada"], 1, None);
+        assert!(sem.get("desde").is_none());
+        let com = pedido_de_travessia(&origens, &["observacao_registrada"], 1, Some(123_456));
+        assert_eq!(com["desde"], json!(123_456));
+        assert_eq!(com["detalhe"], json!(true));
+    }
+
+    #[test]
+    fn travessia_cortada_pelo_tempo_ou_pelo_limite() {
+        assert!(!travessia_cortada(
+            &json!({"interrompida": null, "acontecimentos_cortados": false})
+        ));
+        assert!(travessia_cortada(&json!({"interrompida": "tempo"})));
+        assert!(travessia_cortada(&json!({"acontecimentos_cortados": true})));
+    }
 }

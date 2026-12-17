@@ -27,6 +27,7 @@ use crate::cliente::{Cliente, ComPrazo, Pedidos};
 use crate::consolidar;
 use crate::diretorio::{self, Diretorio, gravar_privado};
 use crate::ignorar::Ignorar;
+use crate::progresso::Progresso;
 use crate::projeto;
 use crate::resumo::Anotacoes;
 use porta::http::codificar;
@@ -102,12 +103,7 @@ fn capturar_e_entregar(agente: Agente, inicio: Instant) -> Result<Option<String>
     anotar(&diretorio, &mut evento);
     let prazo = inicio + PRAZO_DO_SERVIDOR;
     let cliente = entregar(&diretorio, &evento, prazo)?;
-    if matches!(evento.conteudo, Conteudo::SessionEnd { .. })
-        && diretorio.consolidacao().automatico
-        && let Err(e) = consolidar::disparar_em_segundo_plano(&diretorio, &evento.sessao)
-    {
-        eprintln!("memoria hook: a consolidação automática não foi disparada: {e}");
-    }
+    consolidar_se_for_a_hora(&diretorio, &evento, cliente.is_some());
     match (&evento.conteudo, cliente) {
         (Conteudo::SessionStart, Some(cliente)) => {
             let memoria = ComPrazo {
@@ -210,6 +206,58 @@ fn agora() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// Os eventos que viram `observacao_registrada` no servidor, os que a contagem da spec 70 conta.
+fn e_observacao(evento: &Evento) -> bool {
+    matches!(
+        evento.conteudo,
+        Conteudo::UserPromptSubmit { .. }
+            | Conteudo::PostToolUse { .. }
+            | Conteudo::PreCompact { .. }
+    )
+}
+
+/// Conta a observação e dispara a consolidação em segundo plano quando chega a hora (spec 70). Nada aqui espera o
+/// servidor: a contagem é o tamanho de um arquivo, e uma falha não impede o hook de sair no prazo.
+///
+/// - A cada `a_cada_observacoes` observações novas, se o evento chegou ao servidor (C4, C5, C15) e não há consolidação
+///   da sessão rodando (C6). O disparo marca a contagem, e uma falha só se repete com mais N observações (C7).
+/// - No `SessionEnd`, com `consolidar.automatico`, a rodada final só sai se há observações que a última consolidação
+///   não leu; uma sessão nunca consolidada sai como sempre saiu (C11).
+fn consolidar_se_for_a_hora(diretorio: &Diretorio, evento: &Evento, entregue: bool) {
+    let progresso = Progresso::da_sessao(diretorio, &evento.sessao);
+    let configuracao = diretorio.consolidacao();
+    let observacao = e_observacao(evento);
+    // Só conta o que o servidor aceitou: o evento que foi para a fila conta quando a fila drena (`drenar`), e a
+    // consolidação nunca espera por uma observação que o servidor ainda não tem.
+    if observacao
+        && entregue
+        && let Err(e) = progresso.contar_observacao()
+    {
+        eprintln!("memoria hook: a contagem de observações falhou: {e}");
+        return;
+    }
+    let final_da_sessao = matches!(evento.conteudo, Conteudo::SessionEnd { .. });
+    let hora = if final_da_sessao {
+        configuracao.automatico && progresso.tem_observacoes_novas() != Some(false)
+    } else {
+        observacao
+            && entregue
+            && progresso.devida(configuracao.a_cada_observacoes)
+            && !progresso.em_andamento()
+    };
+    if !hora {
+        return;
+    }
+    if let Err(e) = progresso.marcar_tentativa(progresso.contagem()) {
+        eprintln!("memoria hook: a tentativa não ficou marcada: {e}");
+    }
+    if let Err(e) =
+        consolidar::disparar_em_segundo_plano(diretorio, &evento.sessao, final_da_sessao)
+    {
+        eprintln!("memoria hook: a consolidação automática não foi disparada: {e}");
+    }
 }
 
 /// Anota o que o resumo da sessão pede, e põe no `SessionEnd` o resumo montado. Uma anotação que falha não impede a
@@ -320,6 +368,12 @@ pub fn drenar(diretorio: &Diretorio, cliente: &Cliente) -> io::Result<Drenagem> 
                 Ok(()) => {
                     fs::remove_file(&arquivo)?;
                     drenagem.aplicados += 1;
+                    if e_observacao(&evento)
+                        && let Err(e) =
+                            Progresso::da_sessao(diretorio, &evento.sessao).contar_observacao()
+                    {
+                        eprintln!("memoria hook: a contagem de observações falhou: {e}");
+                    }
                 }
                 Err(Falha::Recusada(_)) => {
                     por_de_lado(&arquivo)?;
