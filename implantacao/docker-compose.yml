@@ -1,12 +1,12 @@
 # Três nós da porta, cada um num container com volume próprio (spec 27). O mapa de partições está em config/.
 # Os tokens são de demonstração: numa implantação real, cada configuração vem de um segredo.
-name: novo-db
+name: hifadb
 
 x-no: &no
   build:
     context: ..
     dockerfile: Dockerfile
-  image: novo-db/porta:local
+  image: hifadb/porta:local
   init: true
   restart: "no"
 

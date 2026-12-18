@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import pytest
 
-from ecossistema import Ecossistema
-from ecossistema.cartorio import Cartorio, Marketplace
-from ecossistema.compromisso import Banco, brl, registrar_dominio
+from hifadb import Ecossistema
+from hifadb.cartorio import Cartorio, Marketplace
+from hifadb.compromisso import Banco, brl, registrar_dominio
 
 CARTAO = "cartao:4411"
 MARIA = "pessoa:Maria"

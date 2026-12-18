@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from conformidade import RAIZ, executar  # noqa: E402
 
-from ecossistema import valor_para_json  # noqa: E402
+from hifadb import valor_para_json  # noqa: E402
 
 CENARIOS = ("02-compromisso.json", "05-valores.json")
 

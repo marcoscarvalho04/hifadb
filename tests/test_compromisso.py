@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from conftest import SETE_DIAS
 
-from ecossistema.compromisso import brl
+from hifadb.compromisso import brl
 
 
 def test_c1_reserva_compromete_o_valor(cenario):

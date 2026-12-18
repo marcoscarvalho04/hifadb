@@ -88,8 +88,8 @@ def test_registro_de_referencia_e_lido_pela_referencia(registro, tmp_path):
     import shutil
 
     from conformidade import RelogioDeCenario
-    from ecossistema import Ecossistema, valor_para_json
-    from ecossistema.dominio import carregar_dominio
+    from hifadb import Ecossistema, valor_para_json
+    from hifadb.dominio import carregar_dominio
 
     esperado = json.loads((registro / "esperado.json").read_text(encoding="utf-8"))
     shutil.copytree(registro / "dados", tmp_path / "dados")
@@ -102,8 +102,8 @@ def test_registro_de_referencia_e_lido_pela_referencia(registro, tmp_path):
 def test_referencia_le_segmentos_fechados(tmp_path):
     """Spec 04: um registro dividido em segmentos pelo núcleo em Rust é lido inteiro pela referência."""
     from conformidade import RelogioDeCenario
-    from ecossistema import Ecossistema, valor_para_json
-    from ecossistema.dominio import carregar_dominio
+    from hifadb import Ecossistema, valor_para_json
+    from hifadb.dominio import carregar_dominio
 
     origem = RAIZ / "registros" / "05-valores" / "dados" / "cadastro" / "p0.jsonl"
     linhas = origem.read_text(encoding="utf-8").splitlines(keepends=True)

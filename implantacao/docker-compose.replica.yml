@@ -6,7 +6,7 @@ services:
     command: ["/config/no-b-com-replica.json"]
     volumes: ["dados-b:/dados", "arrendamento-b:/arrendamento", "./config:/config:ro"]
   no-b-replica:
-    image: novo-db/porta:local
+    image: hifadb/porta:local
     init: true
     restart: "no"
     command: ["/config/no-b-replica.json"]

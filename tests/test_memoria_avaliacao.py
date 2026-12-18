@@ -40,7 +40,7 @@ def test_c1_corpus_com_40_paginas_e_10_sessoes():
 
 def test_c1_corpus_sem_dado_de_trabalho_real():
     texto = texto_do_corpus()
-    proibidos = ["novo-db-ideia", "ecossistema", "C:\\", "C:/", "/home/", "/Users/", "\\Users\\"]
+    proibidos = ["novo-db-ideia", "ecossistema", "hifadb", "micelio", "C:\\", "C:/", "/home/", "/Users/", "\\Users\\"]
     nome_do_git = subprocess.run(["git", "config", "user.name"], cwd=RAIZ, capture_output=True, text=True).stdout
     proibidos += [parte for parte in re.split(r"[\s.]+", nome_do_git) if len(parte) >= 4]
     for proibido in proibidos:

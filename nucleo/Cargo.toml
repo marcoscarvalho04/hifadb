@@ -3,7 +3,7 @@ name = "nucleo"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "Núcleo de partição do ecossistema de informação"
+description = "Hifa: o núcleo de partição"
 publish = false
 
 [dependencies]

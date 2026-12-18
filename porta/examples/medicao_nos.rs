@@ -469,7 +469,7 @@ fn leitura_remota(s: &mut String, dono: &str, replica: &str) {
 }
 
 /// A marca que pede a quem roda a medição para desligar a máquina do nó (spec 33).
-const DESLIGUE: &str = "=== novo-db: desligue o no-b ===";
+const DESLIGUE: &str = "=== hifadb: desligue o no-b ===";
 
 fn pedir_a(
     cliente: &porta::http::Cliente,

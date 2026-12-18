@@ -7,7 +7,7 @@ import json
 import pytest
 from conftest import SETE_DIAS, RelogioManual
 
-from ecossistema import (
+from hifadb import (
     BOOLEANO,
     INSTANTE,
     TEXTO,
@@ -29,8 +29,8 @@ from ecossistema import (
     TipoReferencia,
     TipoRegistro,
 )
-from ecossistema.avisos import Avisos
-from ecossistema.cartorio import DESFEITO
+from hifadb.avisos import Avisos
+from hifadb.cartorio import DESFEITO
 
 CADASTRO = "sistema:cadastro"
 MARIA = "pessoa:Maria"

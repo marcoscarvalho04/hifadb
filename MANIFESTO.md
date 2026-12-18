@@ -1,4 +1,4 @@
-# Manifesto: um ecossistema de informação para a era dos agentes
+# Manifesto do Hifa: um ecossistema de informação para a era dos agentes
 
 > Um ecossistema em que cada dado **é verdade no presente**, **existe em suas ligações**, **lembra como chegou lá**
 > e **carrega as regras e o significado que o governam**. Um sistema que só precisa do dado o recebe **literal e direto**.
