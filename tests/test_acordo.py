@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from conftest import CARTAO, SETE_DIAS
 
-from ecossistema import Booleano
-from ecossistema.cartorio import CONFIRMADO, DESFEITO, EM_ANDAMENTO
-from ecossistema.compromisso import AUTORIZADOR, BANCO, EMISSOR, brl
+from hifadb import Booleano
+from hifadb.cartorio import CONFIRMADO, DESFEITO, EM_ANDAMENTO
+from hifadb.compromisso import AUTORIZADOR, BANCO, EMISSOR, brl
 
 
 def test_c7_acordo_com_todos_os_passos_fica_confirmado(cenario):

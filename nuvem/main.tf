@@ -19,7 +19,7 @@ provider "google" {
   region  = var.regiao
   zone    = var.zona
   default_labels = {
-    novo-db = "testes"
+    hifadb = "testes"
   }
 }
 
@@ -100,7 +100,7 @@ resource "google_project_service" "api" {
 }
 
 resource "google_artifact_registry_repository" "imagens" {
-  repository_id = "novo-db-testes"
+  repository_id = "hifadb-testes"
   format        = "DOCKER"
   location      = var.regiao
   depends_on    = [google_project_service.api]
@@ -108,8 +108,8 @@ resource "google_artifact_registry_repository" "imagens" {
 
 # A conta das VMs: só lê as imagens do repositório.
 resource "google_service_account" "vms" {
-  account_id   = "novo-db-testes"
-  display_name = "VMs de teste do novo-db (spec 31)"
+  account_id   = "hifadb-testes"
+  display_name = "VMs de teste do hifadb (spec 31)"
   depends_on   = [google_project_service.api]
 }
 
@@ -122,7 +122,7 @@ resource "google_artifact_registry_repository_iam_member" "leitura" {
 
 # O arrendamento do nó B e da réplica dele (spec 33). O destroy apaga o balde com o que estiver nele.
 resource "google_storage_bucket" "arrendamento" {
-  name                        = "${var.projeto}-novo-db-arrendamento"
+  name                        = "${var.projeto}-hifadb-arrendamento"
   location                    = var.local_do_balde == "" ? var.regiao : var.local_do_balde
   force_destroy               = true
   uniform_bucket_level_access = true
@@ -138,14 +138,14 @@ resource "google_storage_bucket_iam_member" "arrendamento" {
 }
 
 resource "google_compute_network" "rede" {
-  name                    = "novo-db-testes"
+  name                    = "hifadb-testes"
   auto_create_subnetworks = false
   depends_on              = [google_project_service.api]
 }
 
 # Sem IP externo, as VMs chegam ao Artifact Registry pelo acesso privado às APIs do Google.
 resource "google_compute_subnetwork" "nos" {
-  name                     = "novo-db-testes"
+  name                     = "hifadb-testes"
   network                  = google_compute_network.rede.id
   ip_cidr_range            = "10.10.0.0/24"
   private_ip_google_access = true
@@ -154,7 +154,7 @@ resource "google_compute_subnetwork" "nos" {
 # A sub-rede da réplica, quando ela está em outra região (spec 41): uma VPC é global, a sub-rede é por região.
 resource "google_compute_subnetwork" "replica" {
   count                    = local.outra_regiao ? 1 : 0
-  name                     = "novo-db-testes-replica"
+  name                     = "hifadb-testes-replica"
   network                  = google_compute_network.rede.id
   region                   = local.regiao_da_replica
   ip_cidr_range            = "10.10.1.0/24"
@@ -163,11 +163,11 @@ resource "google_compute_subnetwork" "replica" {
 
 # A única entrada aberta: a porta 7000, de dentro da sub-rede. Não há SSH; a testadora fala pela porta serial.
 resource "google_compute_firewall" "porta" {
-  name          = "novo-db-testes-porta"
+  name          = "hifadb-testes-porta"
   network       = google_compute_network.rede.id
   direction     = "INGRESS"
   source_ranges = concat([google_compute_subnetwork.nos.ip_cidr_range], google_compute_subnetwork.replica[*].ip_cidr_range)
-  target_tags   = ["novo-db"]
+  target_tags   = ["hifadb"]
   allow {
     protocol = "tcp"
     ports    = ["7000"]
@@ -179,7 +179,7 @@ resource "google_compute_instance" "no" {
   name         = each.key
   machine_type = var.tipo_de_maquina
   zone         = lookup(local.zona_de, each.key, var.zona)
-  tags         = ["novo-db"]
+  tags         = ["hifadb"]
 
   boot_disk {
     initialize_params {
@@ -225,7 +225,7 @@ resource "google_compute_instance" "no" {
 resource "google_compute_instance" "testadora" {
   name         = "testadora"
   machine_type = coalesce(var.tipo_da_testadora, var.tipo_de_maquina)
-  tags         = ["novo-db"]
+  tags         = ["hifadb"]
 
   boot_disk {
     initialize_params {

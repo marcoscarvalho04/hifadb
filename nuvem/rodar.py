@@ -28,8 +28,8 @@ from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
 RAIZ = AQUI.parent
-FIM = "=== novo-db: fim ==="
-DESLIGUE = "=== novo-db: desligue o no-b ==="
+FIM = "=== hifadb: fim ==="
+DESLIGUE = "=== hifadb: desligue o no-b ==="
 NOS_DA_TROCA = ("no-a", "no-b", "no-b-replica", "no-c")
 PRAZO_DOS_TESTES = 30 * 60
 # A testadora dos arranjos tem mais núcleos que os nós: os 64 chamadores não podem ser o gargalo (spec 37).
@@ -131,12 +131,12 @@ class Rodada:
                 serial = self.serial("testadora")
                 print(f"  esperando a testadora ({time.monotonic() - inicio:.0f} s)", flush=True)
 
-            codificada, saida = trecho(serial, "=== novo-db: medicao ===\n", "=== novo-db: medicao saiu com ")
+            codificada, saida = trecho(serial, "=== hifadb: medicao ===\n", "=== hifadb: medicao saiu com ")
             medicao = base64.b64decode("".join(codificada.split())).decode("utf-8").strip()
             print(medicao)
             if saida != "0":
                 # Sem medição, o arquivo não é gravado; o que ajuda a entender a falha vem antes do destroy.
-                erros, _ = trecho(serial, "=== novo-db: erros ===\n", FIM)
+                erros, _ = trecho(serial, "=== hifadb: erros ===\n", FIM)
                 print(f"a medição saiu com {saida}:\n{erros}")
                 for no in nos:
                     print(f"--- fim da porta serial de {no} ---")

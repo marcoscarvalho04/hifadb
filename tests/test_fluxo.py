@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from conftest import CARTAO, MARIA
 
-from ecossistema.avisos import Avisos
-from ecossistema.compromisso import brl
-from ecossistema.fluxo import Leitor
-from ecossistema.vizinhanca import Vizinhanca
+from hifadb.avisos import Avisos
+from hifadb.compromisso import brl
+from hifadb.fluxo import Leitor
+from hifadb.vizinhanca import Vizinhanca
 
 
 def _chave_do_cartao(cenario):

@@ -2,14 +2,14 @@
 # A testadora (specs 31, 33 e 37): espera a imagem, roda a medição e a troca de decisor contra os nós pelos nomes
 # internos, e escreve tudo na porta serial entre marcas, para o rodar.py ler sem SSH.
 write_files:
-  - path: /etc/novo-db/mapa.json
+  - path: /etc/hifadb/mapa.json
     encoding: b64
     content: ${mapa}
-  - path: /etc/novo-db/testar.sh
+  - path: /etc/hifadb/testar.sh
     permissions: "0755"
     content: |
       #!/bin/bash
-      export HOME=/var/lib/novo-db/home
+      export HOME=/var/lib/hifadb/home
       mkdir -p "$HOME"
       docker-credential-gcr configure-docker --registries ${registro} || exit 1
       # Sem a imagem ainda, a unidade tenta de novo.
@@ -17,36 +17,36 @@ write_files:
       # A saída de erro vai também à porta serial enquanto roda: a marca de desligar o nó B (spec 33) chega ao
       # rodar.py no meio da medição.
       # O mapa vem da rodada: o dos nós do arranjo (spec 37), ou o de implantacao/config.
-      docker run --rm --network host -v /etc/novo-db:/etc/novo-db:ro ${imagem} medicao_nos \
-        --contra ${contra} --mapa /etc/novo-db/mapa.json \
+      docker run --rm --network host -v /etc/hifadb:/etc/hifadb:ro ${imagem} medicao_nos \
+        --contra ${contra} --mapa /etc/hifadb/mapa.json \
         --rotulo "${rotulo}" ${medicao} > /tmp/medicao.md 2> >(tee /tmp/medicao.err > /dev/ttyS0)
       saida=$?
       sleep 1
       {
         # Em base64: a porta serial não leva os acentos intactos.
-        echo "=== novo-db: medicao ==="
+        echo "=== hifadb: medicao ==="
         base64 -w 0 /tmp/medicao.md
         echo
-        echo "=== novo-db: medicao saiu com $saida ==="
-        echo "=== novo-db: erros ==="
+        echo "=== hifadb: medicao saiu com $saida ==="
+        echo "=== hifadb: erros ==="
         tail -n 40 /tmp/medicao.err
-        echo "=== novo-db: fim ==="
+        echo "=== hifadb: fim ==="
       } > /dev/ttyS0 2>&1
       exit 0
-  - path: /etc/systemd/system/novo-db-testes.service
+  - path: /etc/systemd/system/hifadb-testes.service
     content: |
       [Unit]
-      Description=testes do novo-db
+      Description=testes do hifadb
       Wants=network-online.target
       After=network-online.target docker.service
       Requires=docker.service
 
       [Service]
       Type=oneshot
-      ExecStart=/bin/bash /etc/novo-db/testar.sh
+      ExecStart=/bin/bash /etc/hifadb/testar.sh
       Restart=on-failure
       RestartSec=10
 
 runcmd:
   - systemctl daemon-reload
-  - systemctl start --no-block novo-db-testes.service
+  - systemctl start --no-block hifadb-testes.service

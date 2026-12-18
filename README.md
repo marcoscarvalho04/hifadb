@@ -1,4 +1,4 @@
-# Ecossistema de informação
+# Hifa
 
 > Um modo de guardar dados pensado para sistemas **e** agentes. Cada dado é verdade no presente, existe em suas
 > ligações, lembra como chegou lá e carrega as regras e o significado que o governam.
@@ -7,7 +7,7 @@ Bancos de dados nasceram num mundo em que guardar era caro e só quem já conhec
 parte do contrário. Guardar é barato, o recurso escasso é a atenção, e quem lê muitas vezes é um agente que sabe *o que
 quer saber*, mas não *onde* está a resposta.
 
-O ecossistema guarda **acontecimentos**. Deles saem o estado vigente, o histórico, as ligações entre entidades e o
+O Hifa guarda **acontecimentos**. Deles saem o estado vigente, o histórico, as ligações entre entidades e o
 "por quê" de cada valor. Sistemas leem o dado literal e direto. Agentes navegam pelo que o conecta, e o próprio domínio
 explica a eles o significado de cada relação, sem manual escrito à mão.
 
@@ -68,14 +68,14 @@ Medidos em Rust, numa máquina com disco local, salvo indicação. A tabela comp
 ### Um agente sobre dados reais
 
 Os dados abertos da Câmara dos Deputados de 2024 (cerca de 420 mil acontecimentos: deputados, votações, votos,
-proposições e despesas) foram carregados no ecossistema e num SQLite com esquema relacional comum. Um agente com Claude
+proposições e despesas) foram carregados no Hifa e num SQLite com esquema relacional comum. Um agente com Claude
 respondeu às mesmas perguntas com gabarito nas duas bases
 ([medição mais recente](docs/medicoes/2026-12-13-sentido.md)).
 
 | Base | 25 perguntas por nome | 13 perguntas por sentido |
 |---|---|---|
-| Ecossistema com `semelhantes` | 25/25, 1,6 chamadas | 13/13, 3,5 chamadas |
-| Ecossistema | 25/25, 1,7 chamadas | 13/13, 5,2 chamadas |
+| Hifa com `semelhantes` | 25/25, 1,6 chamadas | 13/13, 3,5 chamadas |
+| Hifa | 25/25, 1,7 chamadas | 13/13, 5,2 chamadas |
 | SQLite | 25/25 | 12/13 |
 | RAG comum (top 10 por embedding) | 5/25 | 7/13 |
 
@@ -86,7 +86,7 @@ respondeu às mesmas perguntas com gabarito nas duas bases
 | `nucleo/` | Núcleo de partição em Rust: decisão, registro, segmentos, fotografias, índices, leitores e vetores |
 | `porta/` | A porta HTTP. Cada processo é um nó, e `GET /ver` serve o visualizador |
 | `cofre/` | O cofre por titular e por finalidade |
-| `src/ecossistema/`, `tests/` | Implementação de referência em Python e testes de ponta a ponta |
+| `src/hifadb/`, `tests/` | Implementação de referência em Python e testes de ponta a ponta |
 | `conformidade/` | Domínios, cenários e registros de referência, independentes de linguagem |
 | `vetores/` | Servidor local de embeddings (BAAI/bge-m3, CPU, sem rede) |
 | `exemplos/camara/` | Carga dos dados abertos da Câmara, o agente e a avaliação |
@@ -194,4 +194,4 @@ pedido como malformado. Codifique os parâmetros em UTF-8, ou faça o pedido a p
 
 ## Licença
 
-Distribuído sob a licença MIT. Veja [LICENSE](LICENSE).
+O Hifa é distribuído sob a licença MIT. Veja [LICENSE](LICENSE).

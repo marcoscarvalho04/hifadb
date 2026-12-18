@@ -19,7 +19,7 @@ from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
 COMPOSE = ["docker", "compose", "-f", str(AQUI / "docker-compose.yml")]
-IMAGEM = "novo-db/porta:local"
+IMAGEM = "hifadb/porta:local"
 NOS = {"a": "http://127.0.0.1:7001", "b": "http://127.0.0.1:7002", "c": "http://127.0.0.1:7003"}
 PARTICOES_DO_BANCO = 3
 DONO_DO_BANCO = {0: "a", 1: "b", 2: "c"}

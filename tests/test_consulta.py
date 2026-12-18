@@ -5,9 +5,9 @@ from __future__ import annotations
 import pytest
 from conftest import CARTAO, LOJA, MARIA
 
-from ecossistema import Acontecimento, Permissao, TipoDeAcontecimento
-from ecossistema.consulta import Orcamento, atravessar, por_que
-from ecossistema.vizinhanca import Vizinhanca
+from hifadb import Acontecimento, Permissao, TipoDeAcontecimento
+from hifadb.consulta import Orcamento, atravessar, por_que
+from hifadb.vizinhanca import Vizinhanca
 
 CADASTRO = "sistema:cadastro_comunidade"
 IGREJA = "comunidade:igreja-X"

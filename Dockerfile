@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# A porta do ecossistema numa imagem só; cada nó é um container dela com a própria configuração (spec 27).
+# A porta do Hifa numa imagem só; cada nó é um container dela com a própria configuração (spec 27).
 
 FROM rust:1-slim-bookworm AS construcao
 WORKDIR /fonte

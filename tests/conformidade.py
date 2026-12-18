@@ -6,8 +6,8 @@ import json
 import tempfile
 from pathlib import Path
 
-from ecossistema import Acontecimento, Decisao, Ecossistema, valor_de_json, valor_para_json
-from ecossistema.dominio import carregar_dominio
+from hifadb import Acontecimento, Decisao, Ecossistema, valor_de_json, valor_para_json
+from hifadb.dominio import carregar_dominio
 
 RAIZ = Path(__file__).resolve().parents[1] / "conformidade"
 
