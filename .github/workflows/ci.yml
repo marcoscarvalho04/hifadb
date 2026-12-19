@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# A new push to the same branch or pull request cancels the run that is still going.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  lint:
+    name: Format and clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  rust:
+    name: Rust tests (${{ matrix.os }})
+    needs: lint
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows is where the project is developed day to day; Linux is where the Docker image runs.
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --locked --no-fail-fast
+
+  python:
+    name: Python reference
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+      # test_vetores.py needs torch and the embedding model in the local Hugging Face cache, so it stays out of CI.
+      # test_camara.py skips itself without the data excerpt in tests/dados/camara/.
+      - run: uv run --locked pytest -q --ignore=tests/test_vetores.py
+
+  docker:
+    name: Docker image
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the gate image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: hifa-porta:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Start a node from the image
+        run: |
+          docker run -d --name no-a -p 7001:7000 \
+            -v "$PWD/implantacao/config:/config:ro" hifa-porta:ci /config/no-a.json
+          for i in $(seq 1 30); do
+            if curl -fs -H "Authorization: Bearer t-leitor" http://127.0.0.1:7001/saude > /dev/null; then echo "node is up"; exit 0; fi
+            sleep 1
+          done
+          docker logs no-a
+          exit 1

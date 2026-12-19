@@ -1,5 +1,7 @@
 # Hifa
 
+[English](README.md) · **Português**
+
 > Um modo de guardar dados pensado para sistemas **e** agentes. Cada dado é verdade no presente, existe em suas
 > ligações, lembra como chegou lá e carrega as regras e o significado que o governam.
 
@@ -86,6 +88,7 @@ respondeu às mesmas perguntas com gabarito nas duas bases
 | `nucleo/` | Núcleo de partição em Rust: decisão, registro, segmentos, fotografias, índices, leitores e vetores |
 | `porta/` | A porta HTTP. Cada processo é um nó, e `GET /ver` serve o visualizador |
 | `cofre/` | O cofre por titular e por finalidade |
+| `memoria/` | A memória dos agentes: o binário `memoria`, um servidor local por diretório com ferramentas MCP e hooks para o Claude Code e o Codex |
 | `src/hifadb/`, `tests/` | Implementação de referência em Python e testes de ponta a ponta |
 | `conformidade/` | Domínios, cenários e registros de referência, independentes de linguagem |
 | `vetores/` | Servidor local de embeddings (BAAI/bge-m3, CPU, sem rede) |
@@ -115,7 +118,8 @@ cargo test --workspace                          # núcleo, porta e cofre, inclus
 uv run --group agente --group vetores pytest -q # referência em Python e testes de ponta a ponta
 ```
 
-Os testes do servidor de vetores usam o modelo real e precisam dele no cache local do Hugging Face.
+Os testes do servidor de vetores usam o modelo real e precisam dele no cache local do Hugging Face. Os testes da
+carga da Câmara (`tests/test_camara.py`) precisam do recorte em `tests/dados/camara/` e são pulados sem ele.
 
 ### Subir uma porta
 
@@ -191,6 +195,11 @@ O Rust usa o linker MSVC e precisa das bibliotecas x64 do Visual Studio (compone
 
 No terminal do Windows, acentos numa URL passada ao `curl` podem sair na codificação do console, e a porta recusa o
 pedido como malformado. Codifique os parâmetros em UTF-8, ou faça o pedido a partir de um script.
+
+## Contribuindo
+
+Veja [CONTRIBUTING](CONTRIBUTING.md), o [código de conduta](CODE_OF_CONDUCT.md) e a
+[política de segurança](SECURITY.md). As mudanças estão no [CHANGELOG](CHANGELOG.md).
 
 ## Licença
 
