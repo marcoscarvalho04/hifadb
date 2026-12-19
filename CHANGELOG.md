@@ -12,7 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - First public version of Hifa (formerly Micélio): the partition core in Rust (`nucleo`), the HTTP gate (`porta`),
   the per-subject vault (`cofre`), memory for coding agents (`memoria`) and the reference implementation in Python
   (`hifadb`), as described by specs 01 to 70 in `docs/specs/`.
-- Continuous integration on GitHub Actions: formatting, clippy, Rust tests on Linux and Windows, the Python reference
+- Continuous integration on GitHub Actions: formatting, clippy, Rust tests on Linux, the Python reference
   tests and a build and smoke test of the Docker image.
 - README in English, with the Portuguese version in `README.pt-BR.md`.
 - Contribution guide, security policy, code of conduct and this changelog.
