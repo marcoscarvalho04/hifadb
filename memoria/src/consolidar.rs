@@ -448,8 +448,10 @@ fn grupo_proprio(_: &mut Command) {}
 fn encerrar(filho: &mut Child) {
     let pid = filho.id().to_string();
     #[cfg(unix)]
+    // O `--` separa o grupo (pid negativo) das opções: sem ele, o `kill` do procps lê `-{pid}` como opção, sai com 0 e
+    // não encerra nada.
     let arvore = Command::new("kill")
-        .args(["-KILL", &format!("-{pid}")])
+        .args(["-s", "KILL", "--", &format!("-{pid}")])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
