@@ -7,6 +7,8 @@ COPY Cargo.toml Cargo.lock ./
 COPY nucleo nucleo
 COPY porta porta
 COPY cofre cofre
+# O workspace declara a memória como membro: sem ela, o cargo não carrega o workspace, mesmo construindo só a porta.
+COPY memoria memoria
 # O build.rs do núcleo gera os testes de conformidade a partir destes arquivos.
 COPY conformidade conformidade
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
