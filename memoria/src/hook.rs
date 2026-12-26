@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 
 use crate::briefing;
 use crate::captura::{self, Agente, Conteudo, Evento, Falha, SESSAO_ABERTA};
-use crate::cliente::{Cliente, ComPrazo, Pedidos};
+use crate::cliente::{Cliente, ComPrazo, Pedidos, esperar_a_vizinhanca};
 use crate::consolidar;
 use crate::diretorio::{self, Diretorio, gravar_privado};
 use crate::ignorar::Ignorar;
@@ -144,6 +144,10 @@ fn interromper_abertas(
     memoria: &ComPrazo,
     evento: &Evento,
 ) -> Result<(), String> {
+    // A travessia só vê o `SessionStart` de outra sessão depois que a vizinhança o alcança. A espera fica na metade do
+    // que sobra do prazo do hook, para o briefing ainda caber nele.
+    let sobra = memoria.prazo.saturating_duration_since(Instant::now());
+    esperar_a_vizinhanca(memoria, sobra / 2);
     let entradas = memoria.atravessar(
         &[projeto::entidade(&evento.projeto)],
         &["sessao_iniciada", "sessao_encerrada"],

@@ -230,6 +230,28 @@ impl Pedidos for Cliente {
     }
 }
 
+/// Espera, até `limite`, o leitor de vizinhança alcançar o fim do registro. A travessia lê por ele, e ele acompanha o
+/// registro depois da escrita: logo depois de uma escrita confirmada, a travessia ainda pode não a ver, e numa máquina
+/// carregada esse atraso passa de segundos. Devolve se alcançou; sem alcançar no limite, quem chamou segue com o que a
+/// travessia tiver, como antes.
+pub fn esperar_a_vizinhanca(memoria: &impl Pedidos, limite: Duration) -> bool {
+    let prazo = Instant::now() + limite;
+    loop {
+        let alcancou = memoria
+            .pedir_json("GET", "/saude", None)
+            .is_ok_and(|saude| saude["atraso"]["vizinhanca"].as_u64() == Some(0));
+        if alcancou {
+            return true;
+        }
+        if Instant::now() >= prazo {
+            return false;
+        }
+        thread::sleep(INTERVALO_DA_VIZINHANCA);
+    }
+}
+
+const INTERVALO_DA_VIZINHANCA: Duration = Duration::from_millis(20);
+
 /// Um cliente cujos pedidos desistem todos no mesmo prazo: o do hook.
 pub struct ComPrazo<'a> {
     pub cliente: &'a Cliente,

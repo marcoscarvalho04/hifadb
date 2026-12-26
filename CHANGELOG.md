@@ -23,4 +23,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - On Linux, `memoria consolidar` now stops an executor that passes its time limit, together with its child
   processes. The group kill was missing a `--`, so `kill` from procps read the negative pid as an option and stopped
   nothing.
+- `memoria consolidar` and the `SessionStart` hook wait for the neighbourhood reader to catch up with the log before
+  traversing it, so a busy machine no longer makes them miss events that were just written (spec 71).
 - `tests/test_camara.py` is skipped when the data excerpt in `tests/dados/camara/` is missing, instead of failing.
