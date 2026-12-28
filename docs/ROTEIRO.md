@@ -289,6 +289,7 @@ consolidação chama o `claude` ou o `codex` já instalados.
 | 67-memoria-avaliacao | Perguntas com gabarito ao Claude Code com e sem a memória | 65, 66 |
 | 69-memoria-saneador-ampliado | Saneador com URI, JSON, YAML, Authorization, mais tokens, cartão, CPF e CNPJ; contagem na escrita | 62, 68 |
 | 70-memoria-consolidar-a-cada-n | Consolidação em segundo plano a cada N observações novas, incremental e com uma por sessão | 66 |
+| 71-memoria-esperar-a-vizinhanca | Consolidação e fechamento de sessões interrompidas esperam o leitor de vizinhança antes da travessia | 70 |
 
 ### Leitura do lote 60–67 (tensões com implementação que atende os dois lados)
 

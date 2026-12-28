@@ -272,7 +272,7 @@ impl Agrupamento {
     fn json(&self) -> Value {
         let aceitas = self.aceitas.load(Ordering::Relaxed);
         let numa_particao = self.numa_particao.load(Ordering::Relaxed);
-        let fracao = (aceitas > 0).then(|| numa_particao as f64 / aceitas as f64);
+        let fracao = (aceitas > 0).then_some(numa_particao as f64 / aceitas as f64);
         json!({
             "aceitas": aceitas,
             "numa_particao": numa_particao,

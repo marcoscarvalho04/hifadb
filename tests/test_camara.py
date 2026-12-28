@@ -24,6 +24,9 @@ import fontes  # noqa: E402
 import sqlite as base  # noqa: E402
 
 RECORTE = RAIZ / "tests" / "dados" / "camara"
+if not RECORTE.is_dir():
+    # O recorte fica fora do git (`dados/` no .gitignore): sem ele, o módulo é pulado em vez de dar erro em cada teste.
+    pytest.skip("recorte da Câmara não montado em tests/dados/camara/", allow_module_level=True)
 CARGO = shutil.which("cargo") or str(Path.home() / ".cargo" / "bin" / "cargo")
 SALLES = "deputado:220633"
 VOTACAO = "votacao:2432975-44"

@@ -1,197 +1,245 @@
 # Hifa
 
-> Um modo de guardar dados pensado para sistemas **e** agentes. Cada dado é verdade no presente, existe em suas
-> ligações, lembra como chegou lá e carrega as regras e o significado que o governam.
+**English** · [Português](README.pt-BR.md)
 
-Bancos de dados nasceram num mundo em que guardar era caro e só quem já conhecia o esquema fazia perguntas. Este projeto
-parte do contrário. Guardar é barato, o recurso escasso é a atenção, e quem lê muitas vezes é um agente que sabe *o que
-quer saber*, mas não *onde* está a resposta.
+[![CI](https://github.com/marcoscarvalho04/hifadb/actions/workflows/ci.yml/badge.svg)](https://github.com/marcoscarvalho04/hifadb/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-O Hifa guarda **acontecimentos**. Deles saem o estado vigente, o histórico, as ligações entre entidades e o
-"por quê" de cada valor. Sistemas leem o dado literal e direto. Agentes navegam pelo que o conecta, e o próprio domínio
-explica a eles o significado de cada relação, sem manual escrito à mão.
+> A way of storing data designed for systems **and** agents. Every piece of data is true in the present, lives in its
+> connections, remembers how it got there, and carries the rules and the meaning that govern it.
 
-## Destaques
+Databases were born in a world where storage was expensive and only people who already knew the schema asked
+questions. This project starts from the opposite premise. Storage is cheap, attention is the scarce resource, and the
+reader is often an agent that knows *what it wants to know* but not *where* the answer lives.
 
-- **O registro é o banco.** Escritas são acontecimentos imutáveis com tempo do mundo e tempo do registro. O estado
-  vigente é uma projeção, e `GET /por-que` responde qual acontecimento, autor e fonte produziram cada valor.
-- **Partições com decisor único.** Cada partição decide suas escritas sem transação distribuída. A escala vem de
-  dividir, e não de coordenar.
-- **Leitores do fluxo.** Vizinhança, avisos, inferência, projeção colunar, índice de palavras e índice de sentido
-  acompanham o registro de forma assíncrona, e o atraso de cada um é visível em `/saude`.
-- **Consulta com orçamento.** Travessias e buscas declaram quanto podem gastar e devolvem o que examinaram, o que
-  cortaram e onde continuar.
-- **Acesso por propósito.** Todo pedido declara um propósito. O que ele não alcança fica oculto, e não apenas
-  filtrado na apresentação.
-- **Conteúdo pessoal fora da estrutura.** Titulares têm identificadores opacos. O conteúdo pessoal vive num cofre,
-  cifrado por titular e por finalidade, e esquecer um titular é apagar a chave dele.
-- **Achar pelo sentido.** `GET /semelhantes` acha entidades pelo significado do texto. O modelo de embeddings roda
-  localmente na CPU, sem rede, e nunca recebe conteúdo pessoal.
-- **Distribuição provada.** Nós em containers e em VMs, réplica com troca de decisor por arrendamento, réplica em outra
-  região e partição que muda de nó sem parar nenhum.
+Hifa stores **events**. From them come the current state, the history, the links between entities and the "why" behind
+every value. Systems read the data literally and directly. Agents navigate what connects it, and the domain itself
+explains to them what each relation means, with no hand-written manual.
 
-## Arquitetura em uma tela
+> **Language note.** Hifa was designed and written in Brazilian Portuguese. Identifiers, HTTP routes, specs and most
+> documentation are in Portuguese (`ler` = read, `escrever` = write, `porta` = gate, `cofre` = vault,
+> `acontecimento` = event, `proposito` = purpose). This README and the contribution guides are in English; issues and
+> pull requests are welcome in either language.
+
+## Highlights
+
+- **The log is the database.** Writes are immutable events with world time and record time. The current state is a
+  projection, and `GET /por-que` ("why") answers which event, author and source produced each value.
+- **Partitions with a single decider.** Each partition decides its own writes with no distributed transaction. Scale
+  comes from splitting, not from coordinating.
+- **Stream readers.** Neighbourhood, notifications, inference, columnar projection, keyword index and semantic index
+  follow the log asynchronously, and the lag of each one is visible at `/saude` ("health").
+- **Queries with a budget.** Traversals and searches declare how much they may spend and return what they examined,
+  what they cut and where to continue.
+- **Access by purpose.** Every request declares a purpose. Whatever that purpose does not reach stays hidden, not merely
+  filtered at presentation time.
+- **Personal content outside the structure.** Data subjects get opaque identifiers. Personal content lives in a vault,
+  encrypted per subject and per purpose, and forgetting a subject means deleting their key.
+- **Find by meaning.** `GET /semelhantes` ("similar") finds entities by the meaning of their text. The embedding model
+  runs locally on the CPU, with no network, and never receives personal content.
+- **Proven distribution.** Nodes in containers and in VMs, a replica with decider failover through a lease, a replica
+  in another region, and partitions that move between nodes without stopping any of them.
+- **Memory for coding agents.** The `memoria` binary gives Claude Code and Codex a local, per-directory memory built on
+  Hifa, exposed as MCP tools and fed by session hooks.
+
+## Architecture on one screen
 
 ```
-  sistemas ─┐                                          ┌─ leitores do fluxo
-            │   ┌────────────────────────────────┐     │   vizinhança · avisos · inferência
-  agentes ──┼──▶│ porta HTTP (token + propósito) │     │   colunar · palavras · sentido
+  systems ──┐                                          ┌─ stream readers
+            │   ┌────────────────────────────────┐     │   neighbourhood · notifications · inference
+  agents ───┼──▶│ HTTP gate (token + purpose)    │     │   columnar · keywords · meaning
             │   └───────────────┬────────────────┘     │
             │                   ▼                      │
             │   ┌────────────────────────────────┐     │
-            │   │ partições, cada uma com decisor│─────┘ fluxo de mudanças
-            │   │ registro em segmentos,         │
-            │   │ fotografias e índices          │
+            │   │ partitions, each with a decider│─────┘ change stream
+            │   │ log in segments,               │
+            │   │ snapshots and indexes          │
             │   └───────────────┬────────────────┘
             │                   ▼
-            └──────────▶ cofre por titular (conteúdo pessoal cifrado)
+            └──────────▶ per-subject vault (encrypted personal content)
 ```
 
-Os princípios estão no [MANIFESTO](MANIFESTO.md), a representação no
-[MODELO DE REPRESENTAÇÃO](MODELO-DE-REPRESENTACAO.md), e o desenho e os números na [ARQUITETURA](ARQUITETURA.md).
+The principles are in the [MANIFESTO](MANIFESTO.md), the representation in the
+[MODELO DE REPRESENTAÇÃO](MODELO-DE-REPRESENTACAO.md), and the design and the numbers in the
+[ARQUITETURA](ARQUITETURA.md) (all in Portuguese).
 
-## Números
+## Numbers
 
-Medidos em Rust, numa máquina com disco local, salvo indicação. A tabela completa e as fontes estão na
-[ARQUITETURA, seção 12](ARQUITETURA.md#12-metas-de-desenho).
+Measured in Rust, on a machine with a local disk, unless stated otherwise. The full table and its sources are in
+[ARQUITETURA, section 12](ARQUITETURA.md#12-metas-de-desenho).
 
-| Operação | Medido |
+| Operation | Measured |
 |---|---|
-| Leitura do estado vigente | 0,5 µs de mediana, com 1 milhão de entradas |
-| Escrita pela porta | 0,53 ms de mediana, 2,0 ms de p99 |
-| Vazão de uma partição pela porta, com lote | 21.908 escritas/s |
-| Aviso entregue depois da escrita | 2,44 ms de mediana |
-| Recuperação com fotografia | 122 ms, com 1 milhão de entradas |
-| Três nós em VMs separadas (GCP) | 1,92 vez a vazão de um nó |
-| Troca de decisor entre regiões | 7,0 s, sem perder escrita confirmada |
+| Read of the current state | 0.5 µs median, with 1 million entries |
+| Write through the gate | 0.53 ms median, 2.0 ms p99 |
+| Throughput of one partition through the gate, batched | 21,908 writes/s |
+| Notification delivered after the write | 2.44 ms median |
+| Recovery from a snapshot | 122 ms, with 1 million entries |
+| Three nodes on separate VMs (GCP) | 1.92× the throughput of one node |
+| Decider failover across regions | 7.0 s, with no confirmed write lost |
 
-### Um agente sobre dados reais
+### An agent over real data
 
-Os dados abertos da Câmara dos Deputados de 2024 (cerca de 420 mil acontecimentos: deputados, votações, votos,
-proposições e despesas) foram carregados no Hifa e num SQLite com esquema relacional comum. Um agente com Claude
-respondeu às mesmas perguntas com gabarito nas duas bases
-([medição mais recente](docs/medicoes/2026-12-13-sentido.md)).
+The 2024 open data of Brazil's Chamber of Deputies (about 420 thousand events: deputies, roll calls, votes, bills and
+expenses) was loaded into Hifa and into a SQLite database with an ordinary relational schema. An agent running Claude
+answered the same questions, with an answer key, against both
+([latest measurement](docs/medicoes/2026-12-13-sentido.md)).
 
-| Base | 25 perguntas por nome | 13 perguntas por sentido |
+| Database | 25 questions by name | 13 questions by meaning |
 |---|---|---|
-| Hifa com `semelhantes` | 25/25, 1,6 chamadas | 13/13, 3,5 chamadas |
-| Hifa | 25/25, 1,7 chamadas | 13/13, 5,2 chamadas |
+| Hifa with `semelhantes` | 25/25, 1.6 calls | 13/13, 3.5 calls |
+| Hifa | 25/25, 1.7 calls | 13/13, 5.2 calls |
 | SQLite | 25/25 | 12/13 |
-| RAG comum (top 10 por embedding) | 5/25 | 7/13 |
+| Plain RAG (top 10 by embedding) | 5/25 | 7/13 |
 
-## Estrutura do repositório
+## Repository layout
 
-| Caminho | O que é |
+| Path | What it is |
 |---|---|
-| `nucleo/` | Núcleo de partição em Rust: decisão, registro, segmentos, fotografias, índices, leitores e vetores |
-| `porta/` | A porta HTTP. Cada processo é um nó, e `GET /ver` serve o visualizador |
-| `cofre/` | O cofre por titular e por finalidade |
-| `src/hifadb/`, `tests/` | Implementação de referência em Python e testes de ponta a ponta |
-| `conformidade/` | Domínios, cenários e registros de referência, independentes de linguagem |
-| `vetores/` | Servidor local de embeddings (BAAI/bge-m3, CPU, sem rede) |
-| `exemplos/camara/` | Carga dos dados abertos da Câmara, o agente e a avaliação |
-| `Dockerfile`, `implantacao/` | Imagem da porta, três nós em containers e a réplica do nó b |
-| `nuvem/` | Terraform e rodada de medição em VMs spot do GCP |
-| `docs/formato-do-registro.md` | O formato gravado em disco, o contrato entre implementações |
-| `docs/specs/` | Cada demanda como spec, com o veredito independente ao lado |
-| `docs/medicoes/` | Medições datadas, de onde saem os números acima |
-| `docs/ROTEIRO.md` | A ordem das specs e as decisões tomadas pelo caminho |
+| `nucleo/` | The partition core in Rust: decision, log, segments, snapshots, indexes, readers and vectors |
+| `porta/` | The HTTP gate. Each process is a node, and `GET /ver` serves the browser viewer |
+| `cofre/` | The vault, per subject and per purpose |
+| `memoria/` | Memory for coding agents: the `memoria` binary, a local server per directory with MCP tools and hooks for Claude Code and Codex |
+| `src/hifadb/`, `tests/` | Reference implementation in Python and end-to-end tests |
+| `conformidade/` | Language-independent domains, scenarios and reference logs |
+| `vetores/` | Local embedding server (BAAI/bge-m3, CPU, no network) |
+| `exemplos/camara/` | Loading the Chamber of Deputies open data, the agent and its evaluation |
+| `exemplos/memoria/` | Evaluation of the agent memory, with a synthetic corpus |
+| `Dockerfile`, `implantacao/` | The gate image, three nodes in containers and the replica of node b |
+| `nuvem/` | Terraform and a measurement run on GCP spot VMs |
+| `docs/formato-do-registro.md` | The on-disk format, the contract between implementations |
+| `docs/specs/` | Every change as a spec, with the independent verdict next to it |
+| `docs/medicoes/` | Dated measurements, the source of the numbers above |
+| `docs/ROTEIRO.md` | The order of the specs and the decisions made along the way |
 
-## Começando
+## Getting started
 
-### Requisitos
+### Requirements
 
-- Rust estável (edição 2024) e Cargo
-- Python 3.12+ e [uv](https://docs.astral.sh/uv/)
-- Docker, só para os cenários com vários nós
-- gcloud e Terraform, só para a medição na nuvem
+- Stable Rust (edition 2024) and Cargo
+- Python 3.12+ and [uv](https://docs.astral.sh/uv/)
+- Docker, only for the multi-node scenarios
+- gcloud and Terraform, only for the cloud measurement
 
-### Testes
+### Tests
 
 ```sh
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                          # núcleo, porta e cofre, inclusive os cenários de conformidade
-uv run --group agente --group vetores pytest -q # referência em Python e testes de ponta a ponta
+cargo test --workspace                          # core, gate, vault and memory, including the conformance scenarios
+uv run --group agente --group vetores pytest -q # Python reference and end-to-end tests
 ```
 
-Os testes do servidor de vetores usam o modelo real e precisam dele no cache local do Hugging Face.
+The embedding server tests use the real model and need it in the local Hugging Face cache. The Chamber of Deputies
+loading tests (`tests/test_camara.py`) need the data excerpt in `tests/dados/camara/` and are skipped without it. CI
+runs everything else on every pull request.
 
-### Subir uma porta
+### Run a gate
 
-A porta lê um arquivo de configuração com endereço, diretório, domínio, partições por fonte e participantes, cada
-participante com seu token e seus propósitos:
+The gate reads a configuration file with an address, a directory, a domain, partitions per source and participants,
+each participant with its token and its purposes:
 
 ```sh
 cargo run --release -p porta -- exemplos/camara/no.json
 ```
 
-Todo pedido leva o token de um participante e declara um propósito:
+Every request carries a participant's token and declares a purpose:
 
 ```sh
 curl -H "Authorization: Bearer <token>" \
   "http://127.0.0.1:7400/ler?entidade=deputado:220633&relacao=nome&proposito=consultar"
 ```
 
-As rotas cobrem escrita (`/escrever`, `/lote`), leitura (`/ler`, `/por-que`, `/buscar`, `/semelhantes`,
-`/atravessar`, `/agregar`), o domínio (`/dominio`, `/especies`, `/entidades`), avisos (`/inscrever`, `/avisos`),
-titulares (`/titular`, `/cofre`, `/esquecer`), a operação (`/saude`, `/mapa`, `/mover`, `/cotas`) e o visualizador
-(`/ver`).
+The routes cover writing (`/escrever`, `/lote`), reading (`/ler`, `/por-que`, `/buscar`, `/semelhantes`,
+`/atravessar`, `/agregar`), the domain (`/dominio`, `/especies`, `/entidades`), notifications (`/inscrever`,
+`/avisos`), data subjects (`/titular`, `/cofre`, `/esquecer`), operations (`/saude`, `/mapa`, `/mover`, `/cotas`) and
+the viewer (`/ver`).
 
-### O exemplo da Câmara
+### Docker
+
+The `Dockerfile` builds the gate. Each node is a container of the same image, with its configuration and domain
+mounted under `/config` and its data in the `/dados` volume. To start one node with the example configuration:
 
 ```sh
-python exemplos/camara/baixar.py 2024               # baixa os dados abertos para dados/camara/2024/
+docker build -t hifa-porta .
+docker run --rm -p 7001:7000 -v "$PWD/implantacao/config:/config:ro" -v hifa-dados:/dados hifa-porta /config/no-a.json
+```
+
+Inside the container the configuration's `endereco` must listen on `0.0.0.0:7000` and its `diretorio` should be
+`/dados`, as in `implantacao/config/`. `docker build --target testador .` builds the measurement client used by the
+multi-node runs.
+
+### The Chamber of Deputies example
+
+```sh
+python exemplos/camara/baixar.py 2024               # downloads the open data into dados/camara/2024/
 cargo run --release -p porta -- exemplos/camara/no.json
-python exemplos/camara/carregar.py                  # carrega pela porta, de forma idempotente
-python exemplos/camara/sqlite.py                    # monta o SQLite de comparação
-uv run --group vetores python vetores/servir.py     # opcional: o índice de sentido
+python exemplos/camara/carregar.py                  # loads through the gate, idempotently
+python exemplos/camara/sqlite.py                    # builds the SQLite baseline
+uv run --group vetores python vetores/servir.py     # optional: the semantic index
 uv run --group agente python exemplos/camara/avaliar.py --base ecossistema,sqlite
 ```
 
-A avaliação chama a API da Anthropic e precisa de credencial (`ANTHROPIC_API_KEY`). Uma rodada completa custa poucos
-dólares.
+The evaluation calls the Anthropic API and needs a key (`ANTHROPIC_API_KEY`). A full round costs a few dollars.
 
-### Vários nós
+### Several nodes
 
 ```sh
-python implantacao/cenario.py        # três nós em containers, conferidos de fora
-python implantacao/troca.py          # o nó b com réplica em outro container, e a troca de decisor
+python implantacao/cenario.py        # three nodes in containers, checked from outside
+python implantacao/troca.py          # node b with a replica in another container, and decider failover
 cargo run --release --example medicao_nos -p porta -- --containers
-python nuvem/rodar.py                # mede três nós em VMs spot do GCP e derruba tudo no fim
+python nuvem/rodar.py                # measures three nodes on GCP spot VMs and tears everything down at the end
 ```
 
-Para deixar os três nós no ar, use `python implantacao/cenario.py --manter` ou
-`docker compose -f implantacao/docker-compose.yml up -d --build`. Os nós ficam em `localhost:7001`, `7002` e `7003`,
-e o mapa de partições está em `implantacao/config/`. Para subir também a réplica do nó b (porta `7004`), acrescente
-`-f implantacao/docker-compose.replica.yml` ao comando.
+To keep the three nodes running, use `python implantacao/cenario.py --manter` or
+`docker compose -f implantacao/docker-compose.yml up -d --build`. The nodes listen on `localhost:7001`, `7002` and
+`7003`, and the partition map is in `implantacao/config/`. To also start node b's replica (port `7004`), add
+`-f implantacao/docker-compose.replica.yml` to the command.
 
-## Como o projeto é desenvolvido
+### Memory for coding agents
 
-Cada mudança começa como uma spec em `docs/specs/`, com no máximo 15 critérios falsificáveis. A implementação vem com
-testes, e um revisor independente, que não viu a implementação acontecer, julga critério por critério num veredito
-gravado ao lado da spec. Quando o critério depende do mundo real (rede, nuvem, um modelo, um navegador), a execução
-real faz parte da prova. As decisões tomadas pelo caminho ficam no [ROTEIRO](docs/ROTEIRO.md).
+```sh
+cargo install --path memoria          # add --features sentido for search by meaning inside the binary
+memoria instalar --mcp                # registers the MCP tools in Claude Code (add --codex for Codex)
+memoria instalar --hooks              # captures sessions through the hooks
+memoria estado                        # what the memory holds, starting the local server if needed
+```
 
-O comportamento do núcleo também é descrito como dado em `conformidade/`. As implementações em Python e em Rust
-executam os mesmos cenários, e o núcleo em Rust abre os registros gravados pela referência e lê deles o que
-`esperado.json` pede.
+The memory lives only on your machine, in `~/.memoria` (or `MEMORIA_DIR`), and consolidation calls the `claude` or `codex`
+command you already have installed. Specs 60 to 70 in `docs/specs/` describe it in full.
 
-## Privacidade
+## How the project is developed
 
-- Identificadores nunca carregam conteúdo pessoal. Titulares recebem identificadores opacos emitidos pelo cofre.
-- Nenhum CPF ou nome de pessoa física entra na estrutura. O conteúdo pessoal fica cifrado no cofre e só é decifrado
-  quando o propósito do pedido alcança aquele titular.
-- O índice de sentido não vetoriza conteúdo pessoal, e o modelo roda local, sem enviar texto a serviços externos.
+Every change starts as a spec in `docs/specs/`, with at most 15 falsifiable criteria. The implementation comes with
+tests, and an independent reviewer, who did not watch the implementation happen, judges it criterion by criterion in
+a verdict stored next to the spec. When a criterion depends on the real world (network, cloud, a model, a browser), the
+real run is part of the proof. The decisions made along the way are in the [ROTEIRO](docs/ROTEIRO.md).
 
-## Notas para Windows
+The core's behaviour is also described as data in `conformidade/`. The Python and Rust implementations run the same
+scenarios, and the Rust core opens the logs written by the reference and reads from them what `esperado.json` asks
+for.
 
-O Rust usa o linker MSVC e precisa das bibliotecas x64 do Visual Studio (componente "MSVC x64/x86 build tools"). Se
-`cargo` falhar com `LNK1104: msvcrt.lib`, rode-o num prompt `x64 Native Tools` de uma instalação completa.
+## Privacy
 
-No terminal do Windows, acentos numa URL passada ao `curl` podem sair na codificação do console, e a porta recusa o
-pedido como malformado. Codifique os parâmetros em UTF-8, ou faça o pedido a partir de um script.
+- Identifiers never carry personal content. Data subjects get opaque identifiers issued by the vault.
+- No personal tax number (CPF) or natural person's name enters the structure. Personal content stays encrypted in the
+  vault and is decrypted only when the request's purpose reaches that subject.
+- The semantic index does not embed personal content, and the model runs locally, without sending text to external
+  services.
 
-## Licença
+## Notes for Windows
 
-O Hifa é distribuído sob a licença MIT. Veja [LICENSE](LICENSE).
+Rust uses the MSVC linker and needs the Visual Studio x64 libraries (the "MSVC x64/x86 build tools" component). If
+`cargo` fails with `LNK1104: msvcrt.lib`, run it from an `x64 Native Tools` prompt of a full installation.
+
+In the Windows terminal, accented characters in a URL passed to `curl` may come out in the console encoding, and the
+gate rejects the request as malformed. Encode the parameters as UTF-8, or make the request from a script.
+
+## Contributing
+
+See [CONTRIBUTING](CONTRIBUTING.md), the [Code of Conduct](CODE_OF_CONDUCT.md) and the
+[security policy](SECURITY.md). Changes are listed in the [CHANGELOG](CHANGELOG.md).
+
+## License
+
+Hifa is distributed under the MIT license. See [LICENSE](LICENSE).

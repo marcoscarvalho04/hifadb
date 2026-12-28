@@ -1040,13 +1040,14 @@ fn c14_hook_no_prazo_com_dez_mil_observacoes() {
 fn c10_a_sessao_do_executor_nao_conta_observacoes() {
     let a = Ambiente::novo("recursao", json!({"a_cada_observacoes": 2}));
     a.responder("claude", &banco());
-    a.sessao("s1", "qualquer coisa", false);
+    // O `hook.json` vem antes da sessão: a consolidação automática pode chamar o executor antes de a sessão voltar.
     fs::write(
         a.bin.join("hook.json"),
         json!({"session_id": "do-executor", "hook_event_name": "UserPromptSubmit", "prompt": "x", "cwd": a.trabalho})
             .to_string(),
     )
     .unwrap();
+    a.sessao("s1", "qualquer coisa", false);
     esperar_chamadas(&a, 1);
     esperar("o hook da sessão do executor ter rodado", || {
         a.arquivo_do_executor("hook_rodou.txt").is_some()

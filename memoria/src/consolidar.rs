@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::captura::{self, SESSAO_ENCERRADA, SESSAO_INTERROMPIDA};
-use crate::cliente::{Cliente, Pedidos, desligar_do_terminal, recusa};
+use crate::cliente::{Cliente, Pedidos, desligar_do_terminal, esperar_a_vizinhanca, recusa};
 use crate::diretorio::{Diretorio, NOME_DO_PARTICIPANTE, PROPOSITO, gravar_privado};
 use crate::ferramentas::{
     EscritaDePagina, caminho_valido, entidade_da_pagina, escrita_de_pagina, instante_iso,
@@ -48,6 +48,8 @@ const STATUS_ESQUECIDO: u16 = 410;
 const STATUS_SEM_CONTEUDO: u16 = 404;
 /// O mais que se espera a saída de um executor que já terminou: um neto que herdou o pipe não pode prender o comando.
 const ESPERA_DA_SAIDA: Duration = Duration::from_secs(5);
+/// Quanto a rodada espera o leitor de vizinhança alcançar o registro antes de ler as observações da sessão.
+const ESPERA_DA_VIZINHANCA: Duration = Duration::from_secs(30);
 const INTERVALO_DA_ESPERA: Duration = Duration::from_millis(50);
 
 /// O agente de linha de comando que escreve as páginas.
@@ -448,8 +450,10 @@ fn grupo_proprio(_: &mut Command) {}
 fn encerrar(filho: &mut Child) {
     let pid = filho.id().to_string();
     #[cfg(unix)]
+    // O `--` separa o grupo (pid negativo) das opções: sem ele, o `kill` do procps lê `-{pid}` como opção, sai com 0 e
+    // não encerra nada.
     let arvore = Command::new("kill")
-        .args(["-KILL", &format!("-{pid}")])
+        .args(["-s", "KILL", "--", &format!("-{pid}")])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
@@ -562,6 +566,13 @@ fn consolidar(
     };
     // A contagem do hook quando a rodada começa: o que chegar depois fica para a próxima.
     let contagem_inicial = progresso.contagem();
+    // As observações vêm pela travessia: a rodada automática dispara logo depois da escrita que a contou, e sem
+    // esperar a vizinhança ela pode ler zero observações, ficar sem corte e não gravar o progresso.
+    if !esperar_a_vizinhanca(cliente, ESPERA_DA_VIZINHANCA) {
+        eprintln!(
+            "memoria consolidar: a vizinhança não alcançou o registro a tempo; a rodada lê o que ela tiver"
+        );
+    }
     let resumo = resumo_da_sessao(cliente, &projeto, &sessao)?;
     let lidas = observacoes_da_sessao(cliente, &titular, anterior.as_ref())?;
     let paginas_anteriores = match &anterior {
