@@ -131,8 +131,9 @@ uv run --group agente --group vetores pytest -q # Python reference and end-to-en
 ```
 
 The embedding server tests use the real model and need it in the local Hugging Face cache. The Chamber of Deputies
-loading tests (`tests/test_camara.py`) need the data excerpt in `tests/dados/camara/` and are skipped without it. CI
-runs everything else on every pull request.
+loading tests (`tests/test_camara.py`) need the data excerpt in `tests/dados/camara/` and are skipped without it.
+The excerpt is not part of the repository because it contains CPFs and names of private individuals taken from the
+open data. CI runs everything else on every pull request.
 
 ### Run a gate
 
