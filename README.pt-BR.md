@@ -120,6 +120,7 @@ uv run --group agente --group vetores pytest -q # referência em Python e testes
 
 Os testes do servidor de vetores usam o modelo real e precisam dele no cache local do Hugging Face. Os testes da
 carga da Câmara (`tests/test_camara.py`) precisam do recorte em `tests/dados/camara/` e são pulados sem ele.
+O recorte não vem no repositório porque contém CPFs e nomes de pessoas físicas tirados dos dados abertos.
 
 ### Subir uma porta
 
